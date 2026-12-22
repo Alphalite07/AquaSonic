@@ -1,0 +1,13 @@
+[package]
+name = "aquasonic-detect"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aquasonic-core.workspace = true
+aquasonic-dsp.workspace = true
+rayon.workspace = true
+serde.workspace = true

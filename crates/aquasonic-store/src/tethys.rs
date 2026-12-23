@@ -67,6 +67,7 @@ pub fn export_tethys_xml(
     writeln!(w, "  <Algorithm>").map_err(io_err)?;
     writeln!(w, "    <Software>AquaSonic</Software>").map_err(io_err)?;
     writeln!(w, "    <Version>1.0.0</Version>").map_err(io_err)?;
+    writeln!(w, "    <Reference>https://doi.org/10.5281/zenodo.25562296</Reference>").map_err(io_err)?;
     writeln!(w, "  </Algorithm>").map_err(io_err)?;
     writeln!(w, "  <OnEffort>").map_err(io_err)?;
 

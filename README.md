@@ -8,6 +8,8 @@
 [![CI](https://github.com/Alphalite07/AquaSonic/actions/workflows/ci.yml/badge.svg)](https://github.com/Alphalite07/AquaSonic/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/badge/release-v1.0.0%20(2027)-0ea5e9.svg)](https://github.com/Alphalite07/AquaSonic/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e.svg)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25562296.svg)](https://doi.org/10.5281/zenodo.25562296)
+[![ORCID](https://img.shields.io/badge/ORCID-0009--0009--1770--7700-A6CE39.svg?logo=orcid&logoColor=white)](https://orcid.org/0009-0009-1770-7700)
 
 **AquaSonic** is a dedicated, standalone desktop & CLI acoustics software suite written natively in **Rust**. It unifies the proven workflows and verified physics of **Scripps Triton**, **Cornell Raven Pro / Raven Expedition / Raven Intelligence / BirdNET**, **PAMGuard**, and **Sonic Visualiser** into one fast, crash-transparent application that colleagues can run with **zero MATLAB, zero MATLAB Runtime (MCR), zero Python setup, and zero CUDA headaches**.
 
@@ -70,3 +72,25 @@ AquaSonic/
     ├── aquasonic-ai/        # Pure-Rust tract-onnx, BirdNET Geo-Filter, Agile MLP & 2D CNN trainers, ONNX writer, PAMGuard DL & Flowchart DAG
     ├── aquasonic-cli/       # Multi-core headless CLI (`aquasonic`) + full 10-crate torture & parity test suite
     └── aquasonic-app/       # Standalone Pro Studio GUI (`aquasonic-gui`) — Multi-Window, 4 Themes, 11 Interfaces, Flowchart UI, 3D Surface
+
+---
+
+## Citation
+
+If you use **AquaSonic** in your research, publications, or acoustic monitoring workflows, please cite:
+
+> Saravanan, A. (2026). *AquaSonic: A Cross-Platform, MATLAB-Independent Native Rust Bioacoustics and Marine Passive Acoustic Monitoring (PAM) Workstation* (Version 1.0.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25562296
+
+```bibtex
+@software{saravanan_2026_aquasonic,
+  author       = {Saravanan, Anbu},
+  title        = {{AquaSonic: A Cross-Platform, MATLAB-Independent Native Rust Bioacoustics and Marine Passive Acoustic Monitoring (PAM) Workstation}},
+  version      = {1.0.0},
+  year         = {2026},
+  publisher    = {Zenodo},
+  doi          = {10.5281/zenodo.25562296},
+  url          = {https://doi.org/10.5281/zenodo.25562296}
+}
+```
+
+**Author:** Anbu Saravanan — [ORCID: 0009-0009-1770-7700](https://orcid.org/0009-0009-1770-7700)

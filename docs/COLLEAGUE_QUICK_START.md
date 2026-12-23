@@ -1,5 +1,7 @@
 # AquaSonic v1.0.0 (2027) — Colleague Quick-Start Guide (No MATLAB Needed!)
 
+**Author:** Anbu Saravanan ([ORCID: 0009-0009-1770-7700](https://orcid.org/0009-0009-1770-7700)) | **DOI:** [10.5281/zenodo.25562296](https://doi.org/10.5281/zenodo.25562296)
+
 Welcome to **AquaSonic v1.0.0** — a fast, standalone desktop bioacoustics & marine PAM workbench for **Windows, macOS, and Linux**. No MATLAB, no MATLAB Runtime, no Python, and no CUDA installation required.
 
 ## 1. Launch

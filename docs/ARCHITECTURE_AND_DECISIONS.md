@@ -1,5 +1,7 @@
 # AquaSonic — Architecture Decision Record (ADR), Legacy Rationale & Limitations Registry
 
+**Author:** Anbu Saravanan ([ORCID: 0009-0009-1770-7700](https://orcid.org/0009-0009-1770-7700)) | **DOI:** [10.5281/zenodo.25562296](https://doi.org/10.5281/zenodo.25562296)
+
 **Project:** AquaSonic (`https://github.com/Alphalite07/AquaSonic`)  
 **Platforms:** Windows (`x86_64`), macOS (Universal `arm64` + `x86_64`), Linux (`x86_64`)  
 **Goal:** A standalone, MATLAB-independent, cross-platform desktop & CLI Acoustics Workstation combining Scripps **Triton**, Cornell **Raven Pro / Expedition / Intelligence / BirdNET**, **PAMGuard**, and **Sonic Visualiser**, built natively in Rust with verified physics, universal audio ingestion, built-in AI inference & training, and zero silent errors.

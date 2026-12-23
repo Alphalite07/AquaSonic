@@ -25,7 +25,7 @@ pub fn export_pdf_report(bundle: &AnalysisReportBundle, path: &Path) -> StoreRes
         42.0,
         756.0,
         "1 1 1 rg",
-        "AquaSonic — Scientific Acoustics Report",
+        "AquaSonic v1.0.0 — Scientific Acoustics Report (DOI: 10.5281/zenodo.25562296)",
     );
     push_text(
         &mut cur,

@@ -1,21 +1,29 @@
 param(
-    [string]$OutDir = "dist\AquaSonic-Windows-Standalone",
+    [string]$OutDir = "dist\AquaSonic-v1.0.0-windows-x86_64",
     [string]$ModelsDir = "",
     [string]$FfmpegExe = ""
 )
 
 $ErrorActionPreference = "Stop"
-Write-Host "=== Building AquaSonic Release Binaries (GUI + CLI) ===" -ForegroundColor Cyan
+Write-Host "=== Building AquaSonic v1.0.0 Release Binaries (GUI + CLI) ===" -ForegroundColor Cyan
 cargo build --release -p aquasonic-app -p aquasonic-cli
 
 if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
-New-Item -ItemType Directory -Force -Path "$OutDir\docs", "$OutDir\models", "$OutDir\bin" | Out-Null
+New-Item -ItemType Directory -Force -Path "$OutDir\docs", "$OutDir\assets\demo", "$OutDir\models", "$OutDir\bin" | Out-Null
 
+# Core native executables
 Copy-Item "target\release\aquasonic-gui.exe" "$OutDir\"
 Copy-Item "target\release\aquasonic.exe" "$OutDir\"
-Copy-Item "docs\ARCHITECTURE_AND_DECISIONS.md" "$OutDir\docs\"
-Copy-Item "docs\COLLEAGUE_QUICK_START.md" "$OutDir\docs\"
-Copy-Item "README.md" "$OutDir\"
+
+# Complete documentation + Illustrated Colleague Tutorial (PDF & DOCX) + Citation metadata
+Copy-Item "README.md", "LICENSE", "CITATION.cff" "$OutDir\"
+Copy-Item "docs\*.md" "$OutDir\docs\" -ErrorAction SilentlyContinue
+Copy-Item "docs\*.pdf" "$OutDir\docs\" -ErrorAction SilentlyContinue
+Copy-Item "docs\*.docx" "$OutDir\docs\" -ErrorAction SilentlyContinue
+
+# Logo & lightweight real bioacoustic demo clips
+if (Test-Path "assets\logo.svg") { Copy-Item "assets\logo.svg" "$OutDir\assets\" }
+if (Test-Path "assets\demo") { Copy-Item "assets\demo\*" "$OutDir\assets\demo\" -ErrorAction SilentlyContinue }
 
 if ($ModelsDir -ne "" -and (Test-Path $ModelsDir)) {
     Write-Host "Bundling offline ONNX models from $ModelsDir..." -ForegroundColor Green

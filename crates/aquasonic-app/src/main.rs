@@ -6,6 +6,7 @@ mod canvas;
 mod colormap;
 mod crash;
 mod flowchart_ui;
+mod icon;
 mod theme;
 
 use app::AquaSonicApp;
@@ -15,10 +16,12 @@ fn main() -> eframe::Result<()> {
     crash::install_panic_hook();
     let log = DiagnosticLog::new();
 
+    let app_icon = std::sync::Arc::new(icon::build_app_icon());
     let make_options = |renderer: eframe::Renderer| eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1520.0, 940.0])
             .with_min_inner_size([1024.0, 660.0])
+            .with_icon(app_icon.clone())
             .with_drag_and_drop(true),
         renderer,
         ..Default::default()

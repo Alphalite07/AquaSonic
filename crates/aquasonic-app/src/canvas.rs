@@ -547,9 +547,10 @@ pub fn draw_welch_spectrum_canvas(
     painter.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
 }
 
-/// GLITCH-FREE 3D Spectrogram Surface Engine (v1.0.0):
-/// Uses exact camera-quadrant topological grid ordering (mathematically ZERO Z-fighting at any 360° angle!),
-/// safe near-plane clamping, directional Blinn-Phong lighting, scroll zoom, right-click pan & 3D labeled axis cage!
+/// GLITCH-FREE 3D Spectrogram Surface Engine (v1.0.0 — Pure GPU Indexed Triangle Mesh):
+/// • Uses a single `egui::Mesh` of pure un-stroked triangles -> ZERO miter laser spikes mathematically!
+/// • Exact camera-quadrant topological back-to-front traversal -> ZERO Z-fighting at any 360° angle!
+/// • 3x3 gentle spatial smoothing + per-vertex Gouraud Blinn-Phong lighting -> silky sculptural terrain!
 #[allow(clippy::too_many_arguments)]
 pub fn draw_3d_waterfall_canvas(
     ui: &mut Ui,
@@ -572,7 +573,7 @@ pub fn draw_3d_waterfall_canvas(
     painter.text(
         pos2(rect.left() + 12.0, rect.top() + 8.0),
         Align2::LEFT_TOP,
-        "Glitch-Free 3D Surface Spectrogram — Left-Drag: Orbit | Right-Drag: Pan | Scroll: Zoom",
+        "3D Surface Spectrogram — Left-Drag: Orbit | Right-Drag: Pan | Scroll: Zoom",
         FontId::proportional(11.5),
         Color32::from_rgb(185, 220, 250),
     );
@@ -595,12 +596,18 @@ pub fn draw_3d_waterfall_canvas(
     }
 
     let Some(sp) = spec else {
-        painter.text(rect.center(), Align2::CENTER_CENTER, "Open an audio file to explore the 3D Spectrogram", FontId::proportional(13.0), Color32::GRAY);
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "Open an audio file to explore the 3D Spectrogram",
+            FontId::proportional(13.0),
+            Color32::GRAY,
+        );
         return;
     };
 
-    let nx = sp.ntime.min(72);
-    let ny = sp.nfreq.min(56);
+    let nx = sp.ntime.min(96);
+    let ny = sp.nfreq.min(72);
     if nx < 2 || ny < 2 {
         return;
     }
@@ -609,23 +616,45 @@ pub fn draw_3d_waterfall_canvas(
     let span = (max_db - min_db).max(1.0);
     let (cy, sy) = (yaw_rad.cos(), yaw_rad.sin());
     let (cp, sp_ang) = (pitch_rad.cos(), pitch_rad.sin());
-    let scale = rect.width().min(rect.height()) * 0.38 * (*zoom);
-    let center = pos2(rect.center().x + pan_xy[0], rect.center().y + rect.height() * 0.07 + pan_xy[1]);
+    let scale = rect.width().min(rect.height()) * 0.39 * (*zoom);
+    let center = pos2(
+        rect.center().x + pan_xy[0],
+        rect.center().y + rect.height() * 0.08 + pan_xy[1],
+    );
 
-    // Safe perspective projection with near-plane clamp (prevents explosion/inversion glitches!)
     let project = |gx: f32, gy: f32, gz: f32| -> Pos2 {
         let rx = gx * cy - gy * sy;
         let ry = gx * sy + gy * cy;
         let depth = ry * cp - gz * sp_ang;
         let sy_2d = ry * sp_ang + gz * cp;
-        let persp = (3.4 / (3.4 + depth * 0.30).max(1.2)).clamp(0.45, 1.85);
+        let persp = (3.6 / (3.6 + depth * 0.28).max(1.5)).clamp(0.55, 1.65);
         pos2(center.x + rx * scale * persp, center.y - sy_2d * scale * persp)
     };
 
-    // Draw clean 3D Bounding Axis Cage on the floor & back wall
+    // 1. Sample normalized heightfield & apply 1 pass of gentle 3x3 smoothing so noisy bins sculpt cleanly
+    let mut raw_h = vec![vec![0.0f32; ny]; nx];
+    for ix in 0..nx {
+        let col = (ix * (sp.ntime - 1)) / (nx - 1);
+        for iy in 0..ny {
+            let bin = (iy * (sp.nfreq - 1)) / (ny - 1);
+            let db = sp.psd_db_f32[col * sp.nfreq + bin];
+            let norm = if db.is_finite() { ((db - min_db) / span).clamp(0.0, 1.0) } else { 0.0 };
+            raw_h[ix][iy] = norm;
+        }
+    }
+    let mut smooth_h = raw_h.clone();
+    for ix in 1..(nx - 1) {
+        for iy in 1..(ny - 1) {
+            smooth_h[ix][iy] = 0.40 * raw_h[ix][iy]
+                + 0.10 * (raw_h[ix - 1][iy] + raw_h[ix + 1][iy] + raw_h[ix][iy - 1] + raw_h[ix][iy + 1])
+                + 0.05 * (raw_h[ix - 1][iy - 1] + raw_h[ix + 1][iy - 1] + raw_h[ix - 1][iy + 1] + raw_h[ix + 1][iy + 1]);
+        }
+    }
+
+    // 2. Draw clean 3D Coordinate Bounding Cage
     let floor_z = -0.35f32;
     let ceil_z = 0.65f32;
-    let cage_stroke = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(120, 155, 195, 110));
+    let cage_stroke = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(120, 165, 210, 115));
     let c00 = project(-1.0, -1.0, floor_z);
     let c10 = project(1.0, -1.0, floor_z);
     let c11 = project(1.0, 1.0, floor_z);
@@ -634,93 +663,87 @@ pub fn draw_3d_waterfall_canvas(
     painter.line_segment([c10, c11], cage_stroke);
     painter.line_segment([c11, c01], cage_stroke);
     painter.line_segment([c01, c00], cage_stroke);
-    // Vertical dB pillar at origin corner
-    let z_top = project(-1.0, -1.0, ceil_z);
-    painter.line_segment([c00, z_top], cage_stroke);
+    painter.line_segment([c00, project(-1.0, -1.0, ceil_z)], cage_stroke);
 
-    // 3D Axis Labels
     let t_end = sp.times_sec.last().copied().unwrap_or(1.0);
     let f_max = sp.freqs_hz.last().copied().unwrap_or(1.0);
     painter.text(project(0.0, -1.16, floor_z), Align2::CENTER_CENTER, format!("Time (0 -> {:.2} s)", t_end), FontId::monospace(10.0), Color32::from_rgb(160, 200, 235));
     painter.text(project(-1.18, 0.0, floor_z), Align2::CENTER_CENTER, format!("Freq (0 -> {})", format_freq(f_max)), FontId::monospace(10.0), Color32::from_rgb(160, 200, 235));
-    painter.text(project(-1.08, -1.08, ceil_z + 0.05), Align2::CENTER_CENTER, format!("{:.0} dB", max_db), FontId::monospace(10.0), Color32::from_rgb(245, 215, 110));
+    painter.text(project(-1.08, -1.08, ceil_z + 0.06), Align2::CENTER_CENTER, format!("{:.0} dB", max_db), FontId::monospace(10.0), Color32::from_rgb(245, 215, 110));
 
-    // Precompute 3D vertex positions and heights
-    let mut pts = vec![vec![(Pos2::ZERO, 0.0f32, 0.0f32); ny]; nx];
+    // 3. Precompute projected 2D vertex positions + per-vertex Gouraud shaded colors
+    let light = [-0.45f32, -0.35, 0.82];
+    let mut vpos = vec![vec![Pos2::ZERO; ny]; nx];
+    let mut vcol = vec![vec![Color32::BLACK; ny]; nx];
+
     for ix in 0..nx {
-        let col = (ix * (sp.ntime - 1)) / (nx - 1);
         let gx = (ix as f32 / (nx - 1) as f32) * 2.0 - 1.0;
+        let ix_l = ix.saturating_sub(1);
+        let ix_r = (ix + 1).min(nx - 1);
         for iy in 0..ny {
-            let bin = (iy * (sp.nfreq - 1)) / (ny - 1);
             let gy = (iy as f32 / (ny - 1) as f32) * 2.0 - 1.0;
-            let db = sp.psd_db_f32[col * sp.nfreq + bin];
-            let norm = ((db - min_db) / span).clamp(0.0, 1.0);
+            let iy_d = iy.saturating_sub(1);
+            let iy_u = (iy + 1).min(ny - 1);
+
+            let norm = smooth_h[ix][iy];
             let gz = floor_z + norm * (ceil_z - floor_z);
-            pts[ix][iy] = (project(gx, gy, gz), gz, norm);
+            vpos[ix][iy] = project(gx, gy, gz);
+
+            let dz_dx = (smooth_h[ix_r][iy] - smooth_h[ix_l][iy]) * (nx as f32 * 0.25);
+            let dz_dy = (smooth_h[ix][iy_u] - smooth_h[ix][iy_d]) * (ny as f32 * 0.25);
+            let len = (dz_dx * dz_dx + dz_dy * dz_dy + 1.0).sqrt();
+            let ndl = ((-dz_dx * light[0] - dz_dy * light[1] + light[2]) / len).clamp(0.0, 1.0);
+            let shade = 0.62 + 0.44 * ndl;
+            let base = lut[(norm * 255.0).round() as usize];
+            vcol[ix][iy] = Color32::from_rgb(
+                ((base.r() as f32) * shade).min(255.0) as u8,
+                ((base.g() as f32) * shade).min(255.0) as u8,
+                ((base.b() as f32) * shade).min(255.0) as u8,
+            );
         }
     }
 
-    // EXACT CAMERA-QUADRANT TOPOLOGICAL ORDER (ZERO Z-FIGHTING MATHEMATICALLY!)
-    // Depth = (gx*sin(yaw) + gy*cos(yaw))*cos(pitch). Larger depth = further back -> draw FIRST!
-    let ix_order: Vec<usize> = if sy >= 0.0 {
-        (0..(nx - 1)).rev().collect()
-    } else {
-        (0..(nx - 1)).collect()
-    };
-    let iy_order: Vec<usize> = if cy >= 0.0 {
-        (0..(ny - 1)).rev().collect()
-    } else {
-        (0..(ny - 1)).collect()
-    };
+    // Exact camera-quadrant topological order (back-to-front, ZERO Z-fighting!)
+    let ix_order: Vec<usize> = if sy >= 0.0 { (0..(nx - 1)).rev().collect() } else { (0..(nx - 1)).collect() };
+    let iy_order: Vec<usize> = if cy >= 0.0 { (0..(ny - 1)).rev().collect() } else { (0..(ny - 1)).collect() };
 
-    // Light direction for subtle Blinn-Phong 3D surface relief
-    let light = [-0.45f32, -0.35, 0.82];
+    match mode {
+        Surface3dMode::ShadedSolid => {
+            // SINGLE GPU MESH of pure un-stroked triangles -> ZERO miter laser spikes!
+            let mut mesh = egui::Mesh::default();
+            mesh.vertices.reserve((nx - 1) * (ny - 1) * 4);
+            mesh.indices.reserve((nx - 1) * (ny - 1) * 6);
 
-    for &ix in &ix_order {
-        for &iy in &iy_order {
-            let (p00, z00, n00) = pts[ix][iy];
-            let (p10, z10, n10) = pts[ix + 1][iy];
-            let (p11, z11, n11) = pts[ix + 1][iy + 1];
-            let (p01, z01, n01) = pts[ix][iy + 1];
-
-            let avg_n = 0.25 * (n00 + n10 + n11 + n01);
-            let base_c = lut[(avg_n * 255.0).round() as usize];
-
-            // Compute discrete surface normal in grid space for directional shading
-            let dz_dx = (z10 - z00) * (nx as f32 * 0.5);
-            let dz_dy = (z01 - z00) * (ny as f32 * 0.5);
-            let len = (dz_dx * dz_dx + dz_dy * dz_dy + 1.0).sqrt();
-            let nx_v = -dz_dx / len;
-            let ny_v = -dz_dy / len;
-            let nz_v = 1.0 / len;
-            let ndl = (nx_v * light[0] + ny_v * light[1] + nz_v * light[2]).clamp(0.0, 1.0);
-            let shade = 0.62 + 0.46 * ndl;
-            let lit = Color32::from_rgb(
-                ((base_c.r() as f32) * shade).min(255.0) as u8,
-                ((base_c.g() as f32) * shade).min(255.0) as u8,
-                ((base_c.b() as f32) * shade).min(255.0) as u8,
-            );
-
-            match mode {
-                Surface3dMode::ShadedSolid => {
-                    // Self-colored 0.6px hairline stroke closes sub-pixel seams cleanly with ZERO black moiré!
-                    painter.add(egui::Shape::convex_polygon(
-                        vec![p00, p10, p11, p01],
-                        lit,
-                        Stroke::new(0.6_f32, lit),
-                    ));
+            for &ix in &ix_order {
+                for &iy in &iy_order {
+                    let base = mesh.vertices.len() as u32;
+                    mesh.colored_vertex(vpos[ix][iy], vcol[ix][iy]);
+                    mesh.colored_vertex(vpos[ix + 1][iy], vcol[ix + 1][iy]);
+                    mesh.colored_vertex(vpos[ix + 1][iy + 1], vcol[ix + 1][iy + 1]);
+                    mesh.colored_vertex(vpos[ix][iy + 1], vcol[ix][iy + 1]);
+                    mesh.add_triangle(base, base + 1, base + 2);
+                    mesh.add_triangle(base, base + 2, base + 3);
                 }
-                Surface3dMode::WireframeMesh => {
-                    painter.add(egui::Shape::convex_polygon(
-                        vec![p00, p10, p11, p01],
-                        Color32::from_rgba_unmultiplied(lit.r(), lit.g(), lit.b(), 35),
-                        Stroke::new(0.8_f32, base_c),
-                    ));
+            }
+            painter.add(egui::Shape::mesh(mesh));
+        }
+        Surface3dMode::WireframeMesh => {
+            // Pure line segments (zero miter joins!)
+            for ix in 0..nx {
+                for iy in 0..(ny - 1) {
+                    painter.line_segment([vpos[ix][iy], vpos[ix][iy + 1]], Stroke::new(1.0_f32, vcol[ix][iy]));
                 }
-                Surface3dMode::WaterfallSlices => {
-                    // Draw clean time-slice ridge lines
-                    let _ = (z11, p10);
-                    painter.line_segment([p00, p01], Stroke::new(1.4_f32, base_c));
+            }
+            for iy in (0..ny).step_by(2) {
+                for ix in 0..(nx - 1) {
+                    painter.line_segment([vpos[ix][iy], vpos[ix + 1][iy]], Stroke::new(0.8_f32, vcol[ix][iy]));
+                }
+            }
+        }
+        Surface3dMode::WaterfallSlices => {
+            for &ix in &ix_order {
+                for iy in 0..(ny - 1) {
+                    painter.line_segment([vpos[ix][iy], vpos[ix][iy + 1]], Stroke::new(1.5_f32, vcol[ix][iy]));
                 }
             }
         }

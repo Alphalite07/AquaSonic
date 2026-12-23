@@ -98,6 +98,8 @@ pub struct AquaSonicApp {
     workspace: WorkspaceInterface,
     mem_cfg: MemoryBudgetConfig,
     show_settings_window: bool,
+    show_sidebar: bool,
+    show_sidebar: bool,
     detached: DetachedWindows,
 
     // Active loaded media
@@ -228,6 +230,8 @@ impl AquaSonicApp {
             workspace: WorkspaceInterface::StudioPro,
             mem_cfg,
             show_settings_window: false,
+            show_sidebar: true,
+            show_sidebar: true,
             detached: DetachedWindows::default(),
             pager: None,
             mipmap: None,
@@ -795,10 +799,11 @@ impl eframe::App for AquaSonicApp {
         // =========================================================================
         egui::TopBottomPanel::top("studio_top_bar").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
+                crate::icon::draw_toolbar_logo(ui, accent);
                 ui.label(RichText::new("AquaSonic v1.0").strong().size(15.0).color(accent));
                 ui.separator();
 
-                if ui.button("📂 Open").clicked() {
+                if ui.button(if self.show_sidebar { "◀ Sidebar" } else { "▶ Sidebar" }).clicked() { self.show_sidebar = !self.show_sidebar; } if ui.button(if self.show_sidebar { "◀ Sidebar" } else { "▶ Sidebar" }).clicked() { self.show_sidebar = !self.show_sidebar; } if ui.button("📂 Open").clicked() {
                     if let Some(p) = rfd::FileDialog::new().set_title("Open Any Audio / LTSA / .tf").pick_file() {
                         self.open_path(p);
                     }
@@ -823,7 +828,7 @@ impl eframe::App for AquaSonicApp {
                     });
 
                 // User-Selectable Multi-Window Pop-Out Menu!
-                ui.menu_button("⧉ Pop Out Windows", |ui| {
+                ui.menu_button("Pop Out Windows", |ui| {
                     ui.checkbox(&mut self.detached.spectrogram, "Detached Spectrogram Window");
                     ui.checkbox(&mut self.detached.ltsa, "Detached LTSA Overview Window");
                     ui.checkbox(&mut self.detached.surface_3d, "Detached 3D Surface Window");
@@ -926,7 +931,7 @@ impl eframe::App for AquaSonicApp {
         // =========================================================================
         // LEFT SCIENTIFIC CONTROL SIDEBAR (All Triton Remoras + PAMGuard + Calibration + Exports)
         // =========================================================================
-        egui::SidePanel::left("studio_sidebar").default_width(275.0).resizable(true).show(ctx, |ui| {
+        if self.show_sidebar { if self.show_sidebar { egui::SidePanel::left("studio_sidebar").default_width(275.0).resizable(true).show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if let Some(ref pg) = self.pager {
                     if pg.source.meta.is_lossy {
@@ -1146,7 +1151,7 @@ impl eframe::App for AquaSonicApp {
                     ui.selectable_value(&mut self.dock_tab, BottomDockTab::Console, "Diagnostics & Error Console");
                     ui.selectable_value(&mut self.dock_tab, BottomDockTab::SelectionTable, format!("Selection Table ({})", self.selections.len()));
                     ui.selectable_value(&mut self.dock_tab, BottomDockTab::MetricsAndCache, "ISO Metrics & RAM Telemetry");
-                    if ui.small_button("⧉ Pop Out Console").clicked() { self.detached.console = true; } if let Some(ref cp) = self.prior_crash_log { ui.separator(); ui.label(RichText::new(format!("Prior crash log: {}", cp.display())).color(Color32::from_rgb(255, 165, 90)).small()); }
+                    if ui.small_button("Pop Out Console").clicked() { self.detached.console = true; } if let Some(ref cp) = self.prior_crash_log { ui.separator(); ui.label(RichText::new(format!("Prior crash log: {}", cp.display())).color(Color32::from_rgb(255, 165, 90)).small()); }
                 });
                 ui.separator();
                 match self.dock_tab {
@@ -1181,8 +1186,8 @@ impl eframe::App for AquaSonicApp {
                     } else {
                         ui.horizontal(|ui| {
                             ui.strong("Studio Spectrogram");
-                            if ui.small_button("⧉ Pop Out Spectrogram").clicked() { self.detached.spectrogram = true; }
-                            if ui.small_button("⧉ Pop Out 3D").clicked() { self.detached.surface_3d = true; }
+                            if ui.small_button("Pop Out Spectrogram").clicked() { self.detached.spectrogram = true; }
+                            if ui.small_button("Pop Out 3D").clicked() { self.detached.surface_3d = true; }
                         });
                         pending_action = draw_spectrogram_canvas(ui, (ui.available_height().max(320.0) * 0.62).max(200.0), "High-Resolution Spectrogram (Drag box to log | Drag colorbar for dB | Scroll to zoom)", self.spec_tex.as_ref(), self.spec.as_ref(), self.view_start_sec, view_end, nyq, self.log_freq, self.min_db, self.max_db, self.colormap, &self.selections, playhead, &mut self.hover_time, &mut self.sel_drag);
                     }
@@ -1222,7 +1227,7 @@ impl eframe::App for AquaSonicApp {
                     ui.horizontal(|ui| {
                         ui.strong("PAMGuard Bearing-Time & Acoustic Modular View");
                         if ui.button("Open Visual Flowchart").clicked() { self.workspace = WorkspaceInterface::FlowchartBuilder; }
-                        if ui.small_button("⧉ Pop Out Bearing-Time").clicked() { self.detached.bearing = true; }
+                        if ui.small_button("Pop Out Bearing-Time").clicked() { self.detached.bearing = true; }
                     });
                     if let Some(j) = draw_bearing_time_canvas(ui, (h * 0.42).max(160.0), &self.bearings_bt, total_dur) {
                         pending_action = CanvasAction::JumpToTime(j);
@@ -1234,7 +1239,7 @@ impl eframe::App for AquaSonicApp {
                     ui.horizontal(|ui| {
                         ui.strong("Triton LabelVis / DetEdit & PAMGuard Click QA Dashboard");
                         if ui.button("Run SPICE + PAMGuard Classifier").clicked() { self.run_detector("SPICE_PAMGUARD"); }
-                        if ui.small_button("⧉ Pop Out LabelVis").clicked() { self.detached.labelvis = true; }
+                        if ui.small_button("Pop Out LabelVis").clicked() { self.detached.labelvis = true; }
                     });
                     ui.separator();
                     draw_labelvis_click_qa(ui, &self.classified_clicks, self.colormap);
@@ -1265,7 +1270,7 @@ impl eframe::App for AquaSonicApp {
                         ui.selectable_value(&mut self.surface_3d_mode, Surface3dMode::WireframeMesh, "Wireframe Mesh");
                         ui.selectable_value(&mut self.surface_3d_mode, Surface3dMode::WaterfallSlices, "Waterfall Slices");
                         if ui.button("Reset Camera").clicked() { self.yaw_3d = 0.65; self.pitch_3d = 0.55; self.zoom_3d = 1.0; self.pan_3d = [0.0, 0.0]; }
-                        if ui.small_button("⧉ Pop Out 3D").clicked() { self.detached.surface_3d = true; }
+                        if ui.small_button("Pop Out 3D").clicked() { self.detached.surface_3d = true; }
                     });
                     let h = ui.available_height().max(320.0);
                     draw_3d_waterfall_canvas(ui, h, self.spec.as_ref(), self.min_db, self.max_db, self.colormap, self.surface_3d_mode, &mut self.yaw_3d, &mut self.pitch_3d, &mut self.zoom_3d, &mut self.pan_3d);
@@ -1540,7 +1545,7 @@ impl AquaSonicApp {
             }
             if ui.button("Clear").clicked() { self.log.clear(); }
         });
-        egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
             for entry in self.log.snapshot() {
                 let show = match entry.severity {
                     DiagnosticSeverity::Info => self.show_info,

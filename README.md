@@ -1,4 +1,6 @@
-# AquaSonic v1.0.0 (2027)
+<p align="center">
+  <img src="assets/logo.svg" width="110" alt="AquaSonic Logo"/>
+</p># AquaSonic v1.0.0 
 
 **Cross-Platform, MATLAB-Independent Native Rust Bioacoustics & Marine Passive Acoustic Monitoring (PAM) Workstation**  
 *Windows (`x86_64`) • macOS (Universal Apple Silicon + Intel) • Linux (`x86_64`)*

@@ -19,6 +19,8 @@ pub struct FlowchartStudioState {
     pub wiring_from_node: Option<usize>,
     pub last_reports: HashMap<usize, NodeRunReport>,
     pub pan_offset: [f32; 2],
+    pub zoom: f32,
+    pub needs_fit_view: bool,
 }
 
 impl Default for FlowchartStudioState {
@@ -29,14 +31,48 @@ impl Default for FlowchartStudioState {
             dragging_node: None,
             wiring_from_node: None,
             last_reports: HashMap::new(),
-            pan_offset: [0.0, 0.0],
+            pan_offset: [20.0, 20.0],
+            zoom: 0.90,
+            needs_fit_view: true,
         }
     }
 }
 
 impl FlowchartStudioState {
-    /// Render the full interactive Flowchart Toolbar, Node Palette, Bézier Graph Canvas & Parameter Inspector.
-    /// Returns `Some(FlowExecutionResult)` whenever the user clicks **▶ Run Flowchart** and execution succeeds!
+    /// Fit all flowchart nodes cleanly inside `canvas_size` with comfortable padding.
+    pub fn fit_to_view(&mut self, canvas_size: egui::Vec2) {
+        if self.graph.nodes.is_empty() || canvas_size.x < 100.0 || canvas_size.y < 100.0 {
+            return;
+        }
+        let node_w = 172.0f32;
+        let node_h = 68.0f32;
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+
+        for n in &self.graph.nodes {
+            min_x = min_x.min(n.pos[0]);
+            min_y = min_y.min(n.pos[1]);
+            max_x = max_x.max(n.pos[0] + node_w);
+            max_y = max_y.max(n.pos[1] + node_h);
+        }
+
+        let pad = 42.0f32;
+        let graph_w = (max_x - min_x).max(100.0);
+        let graph_h = (max_y - min_y).max(100.0);
+        let zx = (canvas_size.x - 2.0 * pad) / graph_w;
+        let zy = (canvas_size.y - 2.0 * pad) / graph_h;
+        self.zoom = zx.min(zy).clamp(0.45, 1.25);
+
+        // Center the fitted graph inside the canvas
+        let scaled_w = graph_w * self.zoom;
+        let scaled_h = graph_h * self.zoom;
+        self.pan_offset[0] = (canvas_size.x - scaled_w) * 0.5 - min_x * self.zoom;
+        self.pan_offset[1] = (canvas_size.y - scaled_h) * 0.5 - min_y * self.zoom;
+        self.needs_fit_view = false;
+    }
+
     pub fn render(
         &mut self,
         ui: &mut Ui,
@@ -51,13 +87,17 @@ impl FlowchartStudioState {
 
         // Top Flowchart Toolbar
         ui.horizontal_wrapped(|ui| {
-            ui.strong("PAMGuard-Style Visual Model & DSP Flowchart");
+            ui.strong("Visual Model Flowchart");
             ui.separator();
 
-            if ui
-                .add_enabled(pager.is_some(), egui::Button::new("▶ Run Flowchart on Active Window"))
-                .clicked()
-            {
+            let run_btn = ui
+                .add_enabled(
+                    pager.is_some(),
+                    egui::Button::new("▶ Run Flowchart"),
+                )
+                .on_disabled_hover_text("Open an audio file first (Open button or Drag & Drop) to run this flowchart.");
+
+            if run_btn.clicked() {
                 if let Some(pg) = pager {
                     let sr = pg.source.meta.sample_rate as f64;
                     let s0 = (view_start_sec * sr).round() as u64;
@@ -73,7 +113,6 @@ impl FlowchartStudioState {
                         Ok(samples0) => {
                             match self.graph.execute(&samples0, ch1.as_deref(), sr, loaded_onnx) {
                                 Ok(mut res) => {
-                                    // Offset detection timestamps to absolute timeline position
                                     for d in &mut res.detections {
                                         d.start_sec += view_start_sec;
                                         d.end_sec += view_start_sec;
@@ -115,23 +154,26 @@ impl FlowchartStudioState {
                 if ui.button("Marine PAM All-in-One").clicked() {
                     self.graph = FlowGraph::preset_marine_pam();
                     self.last_reports.clear();
+                    self.needs_fit_view = true;
                     ui.close_menu();
                 }
                 if ui.button("Beaked Whale Sweep + Bearing").clicked() {
                     self.graph = FlowGraph::preset_beaked_whale_bearing();
                     self.last_reports.clear();
+                    self.needs_fit_view = true;
                     ui.close_menu();
                 }
                 if ui.button("Hybrid BLED + BirdNET/ONNX").clicked() {
                     self.graph = FlowGraph::preset_hybrid_ai();
                     self.last_reports.clear();
+                    self.needs_fit_view = true;
                     ui.close_menu();
                 }
             });
 
             ui.menu_button("+ Add Node", |ui| {
-                let px = 140.0 + (self.graph.nodes.len() as f32 * 28.0) % 400.0;
-                let py = 80.0 + (self.graph.nodes.len() as f32 * 36.0) % 240.0;
+                let px = 160.0 + (self.graph.nodes.len() as f32 * 30.0) % 420.0;
+                let py = 90.0 + (self.graph.nodes.len() as f32 * 36.0) % 240.0;
                 if ui.button("Decimator").clicked() {
                     self.graph.add_node("Decimate 2x", FlowNodeKind::Decimator { factor: 2 }, [px, py]);
                     ui.close_menu();
@@ -194,6 +236,18 @@ impl FlowchartStudioState {
                 }
             });
 
+            if ui.button("Fit View").clicked() {
+                self.needs_fit_view = true;
+            }
+            if ui.button("-").clicked() {
+                self.zoom = (self.zoom * 0.85).clamp(0.4, 2.0);
+            }
+            ui.monospace(format!("{:.0}%", self.zoom * 100.0));
+            if ui.button("+").clicked() {
+                self.zoom = (self.zoom * 1.15).clamp(0.4, 2.0);
+            }
+
+            ui.separator();
             if ui.button("Save .aqflow").clicked() {
                 if let Some(p) = rfd::FileDialog::new().set_file_name("pipeline.aqflow.json").save_file() {
                     if let Err(e) = self.graph.save_json(&p) {
@@ -207,13 +261,15 @@ impl FlowchartStudioState {
                         Ok(g) => {
                             self.graph = g;
                             self.last_reports.clear();
+                            self.needs_fit_view = true;
                         }
                         Err(e) => log.error(Subsystem::Ai, Some(p), None, e.to_string(), None),
                     }
                 }
             }
+
             if self.wiring_from_node.is_some() {
-                ui.label(RichText::new("Wiring mode: Click any target node's LEFT input port ● (Esc to cancel)").color(Color32::YELLOW));
+                ui.label(RichText::new("Wiring: Click any target node's LEFT white port (Esc to cancel)").color(Color32::YELLOW));
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     self.wiring_from_node = None;
                 }
@@ -221,16 +277,23 @@ impl FlowchartStudioState {
         });
         ui.separator();
 
-        // Split: Left Interactive Node Graph Canvas (74%) | Right Selected Node Inspector (26%)
+        // Split: Left Interactive Node Graph Canvas | Right Selected Node Inspector
         let total_w = ui.available_width();
-        let canvas_h = ui.available_height().max(320.0);
-        ui.horizontal_top(|ui| {
-            let canvas_w = (total_w - 255.0).max(320.0);
-            self.draw_graph_canvas(ui, vec2(canvas_w, canvas_h));
+        let canvas_h = ui.available_height().max(300.0);
+        let inspector_w = 240.0f32;
+        let canvas_w = (total_w - inspector_w - 12.0).max(280.0);
 
+        if self.needs_fit_view {
+            self.fit_to_view(vec2(canvas_w, canvas_h));
+        }
+
+        ui.horizontal_top(|ui| {
+            self.draw_graph_canvas(ui, vec2(canvas_w, canvas_h));
             ui.vertical(|ui| {
-                ui.set_width(245.0);
-                self.draw_node_inspector(ui);
+                ui.set_width(inspector_w);
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.draw_node_inspector(ui);
+                });
             });
         });
 
@@ -241,13 +304,31 @@ impl FlowchartStudioState {
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let p = ui.painter_at(rect);
 
-        // Dark studio dotted grid canvas
+        // Scroll-wheel zoom anchored smoothly around the mouse cursor
+        if resp.hovered() {
+            let sc = ui.input(|i| i.smooth_scroll_delta.y);
+            if sc.abs() > 0.5 {
+                let old_z = self.zoom;
+                let new_z = (old_z * if sc > 0.0 { 1.08 } else { 0.92 }).clamp(0.4, 2.0);
+                if let Some(mp) = resp.hover_pos() {
+                    let rel_x = mp.x - rect.left();
+                    let rel_y = mp.y - rect.top();
+                    let world_x = (rel_x - self.pan_offset[0]) / old_z;
+                    let world_y = (rel_y - self.pan_offset[1]) / old_z;
+                    self.pan_offset[0] = rel_x - world_x * new_z;
+                    self.pan_offset[1] = rel_y - world_y * new_z;
+                }
+                self.zoom = new_z;
+            }
+        }
+
+        // Dark studio dotted grid canvas (scales with zoom!)
         p.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(10, 14, 21));
-        let grid_step = 24.0;
+        let grid_step = (24.0 * self.zoom).clamp(12.0, 48.0);
         let dot_col = Color32::from_rgb(32, 43, 60);
-        let mut gx = rect.left() + (self.pan_offset[0].rem_euclid(grid_step));
+        let mut gx = rect.left() + self.pan_offset[0].rem_euclid(grid_step);
         while gx < rect.right() {
-            let mut gy = rect.top() + (self.pan_offset[1].rem_euclid(grid_step));
+            let mut gy = rect.top() + self.pan_offset[1].rem_euclid(grid_step);
             while gy < rect.bottom() {
                 p.circle_filled(pos2(gx, gy), 1.0, dot_col);
                 gy += grid_step;
@@ -255,24 +336,19 @@ impl FlowchartStudioState {
             gx += grid_step;
         }
 
-        // Right-mouse drag pans the flowchart canvas
-        if resp.dragged_by(egui::PointerButton::Secondary) {
-            let d = resp.drag_delta();
-            self.pan_offset[0] += d.x;
-            self.pan_offset[1] += d.y;
-        }
-
-        let node_w = 172.0f32;
-        let node_h = 68.0f32;
+        let z = self.zoom;
+        let node_w = 172.0 * z;
+        let node_h = 68.0 * z;
         let to_screen = |pos: [f32; 2]| -> Pos2 {
-            pos2(rect.left() + pos[0] + self.pan_offset[0], rect.top() + pos[1] + self.pan_offset[1])
+            pos2(
+                rect.left() + pos[0] * z + self.pan_offset[0],
+                rect.top() + pos[1] * z + self.pan_offset[1],
+            )
         };
 
-        // Precompute node screen rects & port centers
         let mut node_rects: HashMap<usize, Rect> = HashMap::new();
         for n in &self.graph.nodes {
-            let tl = to_screen(n.pos);
-            node_rects.insert(n.id, Rect::from_min_size(tl, vec2(node_w, node_h)));
+            node_rects.insert(n.id, Rect::from_min_size(to_screen(n.pos), vec2(node_w, node_h)));
         }
 
         // 1. Draw glowing Cubic Bézier Edges
@@ -281,22 +357,19 @@ impl FlowchartStudioState {
             if let (Some(&r_from), Some(&r_to)) = (node_rects.get(&edge.from_node), node_rects.get(&edge.to_node)) {
                 let p0 = pos2(r_from.right(), r_from.center().y);
                 let p1 = pos2(r_to.left(), r_to.center().y);
-                let dx = ((p1.x - p0.x).abs() * 0.5).max(45.0);
-                let c1 = pos2(p0.x + dx, p0.y);
-                let c2 = pos2(p1.x - dx, p1.y);
+                let dx = ((p1.x - p0.x).abs() * 0.5).max(38.0 * z);
                 let bez = CubicBezierShape::from_points_stroke(
-                    [p0, c1, c2, p1],
+                    [p0, pos2(p0.x + dx, p0.y), pos2(p1.x - dx, p1.y), p1],
                     false,
                     Color32::TRANSPARENT,
-                    Stroke::new(2.2_f32, Color32::from_rgb(56, 189, 248)),
+                    Stroke::new((2.2 * z).max(1.2), Color32::from_rgb(56, 189, 248)),
                 );
                 p.add(bez);
 
-                // Midpoint right-click deletes a wire cleanly
                 let mid = pos2(0.5 * (p0.x + p1.x), 0.5 * (p0.y + p1.y));
                 if resp.secondary_clicked() {
                     if let Some(cp) = resp.interact_pointer_pos() {
-                        if cp.distance(mid) < 12.0 {
+                        if cp.distance(mid) < 14.0 {
                             edge_to_delete = Some(e_idx);
                         }
                     }
@@ -307,11 +380,11 @@ impl FlowchartStudioState {
             self.graph.edges.remove(idx);
         }
 
-        // Preview live wire while user is connecting ports
+        // Preview live wire while connecting ports
         if let Some(from_id) = self.wiring_from_node {
             if let (Some(&rf), Some(mouse)) = (node_rects.get(&from_id), resp.hover_pos()) {
                 let p0 = pos2(rf.right(), rf.center().y);
-                let dx = ((mouse.x - p0.x).abs() * 0.5).max(40.0);
+                let dx = ((mouse.x - p0.x).abs() * 0.5).max(36.0 * z);
                 p.add(CubicBezierShape::from_points_stroke(
                     [p0, pos2(p0.x + dx, p0.y), pos2(mouse.x - dx, mouse.y), mouse],
                     false,
@@ -321,7 +394,7 @@ impl FlowchartStudioState {
             }
         }
 
-        // 2. Handle clicks & drags on nodes and input/output ports
+        // 2. Clicks, Port Wiring, Node Dragging & Left/Right Canvas Panning!
         let ptr_pos = resp.interact_pointer_pos();
         if resp.clicked() {
             if let Some(mp) = ptr_pos {
@@ -330,12 +403,12 @@ impl FlowchartStudioState {
                     let nr = node_rects[&n.id];
                     let out_port = pos2(nr.right(), nr.center().y);
                     let in_port = pos2(nr.left(), nr.center().y);
-                    if mp.distance(out_port) < 11.0 {
+                    if mp.distance(out_port) < 12.0 {
                         self.wiring_from_node = Some(n.id);
                         handled_port = true;
                         break;
                     }
-                    if mp.distance(in_port) < 11.0 {
+                    if mp.distance(in_port) < 12.0 {
                         if let Some(from_id) = self.wiring_from_node.take() {
                             self.graph.connect(from_id, n.id);
                             handled_port = true;
@@ -370,57 +443,64 @@ impl FlowchartStudioState {
             }
         }
         if resp.dragged_by(egui::PointerButton::Primary) {
+            let delta = resp.drag_delta();
             if let Some(drag_id) = self.dragging_node {
-                let delta = resp.drag_delta();
                 if let Some(node) = self.graph.nodes.iter_mut().find(|n| n.id == drag_id) {
-                    node.pos[0] += delta.x;
-                    node.pos[1] += delta.y;
+                    node.pos[0] += delta.x / z;
+                    node.pos[1] += delta.y / z;
                 }
+            } else {
+                // Dragging empty background pans smoothly!
+                self.pan_offset[0] += delta.x;
+                self.pan_offset[1] += delta.y;
             }
+        }
+        if resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle) {
+            let delta = resp.drag_delta();
+            self.pan_offset[0] += delta.x;
+            self.pan_offset[1] += delta.y;
         }
         if resp.drag_stopped() {
             self.dragging_node = None;
         }
 
-        // 3. Paint Node Cards + Ports + Live Run Telemetry Badges
+        // 3. Paint Node Cards + Ports + Run Badges
         for n in &self.graph.nodes {
             let nr = node_rects[&n.id];
             let [r, g, b] = n.kind.category_color_rgb();
             let header_col = Color32::from_rgb(r, g, b);
             let is_sel = self.selected_node == Some(n.id);
 
-            let card_bg = if n.enabled {
-                Color32::from_rgb(20, 27, 40)
-            } else {
-                Color32::from_rgb(16, 18, 22)
-            };
+            let card_bg = if n.enabled { Color32::from_rgb(20, 27, 40) } else { Color32::from_rgb(16, 18, 22) };
             p.rect_filled(nr, CornerRadius::same(6), card_bg);
-            // Colored header bar
-            let hdr_rect = Rect::from_min_size(nr.min, vec2(nr.width(), 20.0));
-            p.rect_filled(hdr_rect, CornerRadius::same(5), Color32::from_rgba_unmultiplied(r, g, b, 190));
+            let hdr_h = (20.0 * z).max(14.0);
+            p.rect_filled(
+                Rect::from_min_size(nr.min, vec2(nr.width(), hdr_h)),
+                CornerRadius::same(5),
+                Color32::from_rgba_unmultiplied(r, g, b, 195),
+            );
 
             p.text(
-                pos2(nr.left() + 8.0, nr.top() + 10.0),
+                pos2(nr.left() + 7.0 * z, nr.top() + hdr_h * 0.5),
                 Align2::LEFT_CENTER,
                 &n.title,
-                FontId::proportional(11.0),
+                FontId::proportional((11.0 * z).clamp(8.5, 14.0)),
                 Color32::WHITE,
             );
             p.text(
-                pos2(nr.left() + 8.0, nr.top() + 31.0),
+                pos2(nr.left() + 7.0 * z, nr.top() + hdr_h + 11.0 * z),
                 Align2::LEFT_CENTER,
                 n.kind.short_type_name(),
-                FontId::monospace(9.5),
+                FontId::monospace((9.5 * z).clamp(7.5, 12.0)),
                 Color32::from_rgb(160, 180, 205),
             );
 
-            // Live run status badge on card bottom
             if let Some(rep) = self.last_reports.get(&n.id) {
                 p.text(
-                    pos2(nr.left() + 8.0, nr.bottom() - 11.0),
+                    pos2(nr.left() + 7.0 * z, nr.bottom() - 10.0 * z),
                     Align2::LEFT_CENTER,
                     format!("{} ({:.1}ms)", rep.status, rep.elapsed_ms),
-                    FontId::monospace(9.0),
+                    FontId::monospace((9.0 * z).clamp(7.5, 11.0)),
                     Color32::from_rgb(74, 222, 128),
                 );
             }
@@ -432,14 +512,23 @@ impl FlowchartStudioState {
             };
             p.rect_stroke(nr, CornerRadius::same(6), border_stroke, StrokeKind::Inside);
 
-            // Input port (left) & Output port (right)
+            let pr = (5.5 * z).clamp(3.5, 7.0);
             if !matches!(n.kind, FlowNodeKind::AudioInput) {
-                p.circle_filled(pos2(nr.left(), nr.center().y), 5.5, Color32::from_rgb(226, 232, 240));
+                p.circle_filled(pos2(nr.left(), nr.center().y), pr, Color32::from_rgb(226, 232, 240));
             }
             if !matches!(n.kind, FlowNodeKind::SelectionSink) {
-                p.circle_filled(pos2(nr.right(), nr.center().y), 5.5, Color32::from_rgb(56, 189, 248));
+                p.circle_filled(pos2(nr.right(), nr.center().y), pr, Color32::from_rgb(56, 189, 248));
             }
         }
+
+        // Subtle controls hint in bottom-left of canvas
+        p.text(
+            pos2(rect.left() + 10.0, rect.bottom() - 10.0),
+            Align2::LEFT_BOTTOM,
+            "Drag background: Pan | Scroll: Zoom | Click Blue Port -> White Port: Wire",
+            FontId::monospace(9.5),
+            Color32::from_rgb(100, 118, 142),
+        );
 
         p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, Color32::from_rgb(48, 62, 82)), StrokeKind::Inside);
     }
@@ -450,10 +539,10 @@ impl FlowchartStudioState {
         let Some(sel_id) = self.selected_node else {
             ui.label(
                 RichText::new(
-                    "• Click any node to edit its parameters.\n\
-                     • Drag nodes to organize your flowchart.\n\
-                     • Click right blue port ● then left white port ● to connect wires.\n\
-                     • Right-click midpoint of any wire to disconnect.",
+                    "• Click any node to configure parameters & manage wires.\n\
+                     • Drag empty background to pan; scroll wheel to zoom.\n\
+                     • Click 'Fit View' anytime to frame the whole graph.\n\
+                     • Click right blue port -> left white port to connect.",
                 )
                 .small()
                 .color(Color32::GRAY),
@@ -471,9 +560,7 @@ impl FlowchartStudioState {
             ui.separator();
 
             match &mut node.kind {
-                FlowNodeKind::Decimator { factor } => {
-                    ui.add(egui::DragValue::new(factor).range(1..=32).prefix("Decimate Factor: "));
-                }
+                FlowNodeKind::Decimator { factor } => { ui.add(egui::DragValue::new(factor).range(1..=32).prefix("Decimate Factor: ")); }
                 FlowNodeKind::BandpassFilter { low_hz, high_hz, order } => {
                     ui.add(egui::DragValue::new(low_hz).range(1.0..=200_000.0).prefix("Low Hz: "));
                     ui.add(egui::DragValue::new(high_hz).range(2.0..=250_000.0).prefix("High Hz: "));
@@ -499,18 +586,11 @@ impl FlowchartStudioState {
                     ui.add(egui::DragValue::new(mad_mult).range(3.0..=50.0).prefix("TKEO MAD: "));
                 }
                 FlowNodeKind::PamGuardClickClassifier { preset, run_cti } => {
-                    egui::ComboBox::from_label("Preset")
-                        .selected_text(preset.name())
-                        .show_ui(ui, |ui| {
-                            for p in [
-                                PamGuardClickPreset::BeakedWhaleSweep,
-                                PamGuardClickPreset::NbhfPorpoiseKogia,
-                                PamGuardClickPreset::SpermWhale,
-                                PamGuardClickPreset::Delphinid,
-                            ] {
-                                ui.selectable_value(preset, p, p.name());
-                            }
-                        });
+                    egui::ComboBox::from_label("Preset").selected_text(preset.name()).show_ui(ui, |ui| {
+                        for p in [PamGuardClickPreset::BeakedWhaleSweep, PamGuardClickPreset::NbhfPorpoiseKogia, PamGuardClickPreset::SpermWhale, PamGuardClickPreset::Delphinid] {
+                            ui.selectable_value(preset, p, p.name());
+                        }
+                    });
                     ui.checkbox(run_cti, "Click Train ID (CTI)");
                 }
                 FlowNodeKind::WhistleMoan { low_hz, high_hz, snr_db } => {
@@ -529,31 +609,52 @@ impl FlowchartStudioState {
                     ui.add(egui::DragValue::new(high_hz).prefix("High Hz: "));
                     ui.add(egui::DragValue::new(mad_mult).range(2.0..=25.0).prefix("MAD Mult: "));
                 }
-                FlowNodeKind::FinWhaleIndex { threshold_db } => {
-                    ui.add(egui::DragValue::new(threshold_db).range(0.5..=20.0).prefix("Thresh dB: "));
-                }
+                FlowNodeKind::FinWhaleIndex { threshold_db } => { ui.add(egui::DragValue::new(threshold_db).range(0.5..=20.0).prefix("Thresh dB: ")); }
                 FlowNodeKind::ShipDetector { snr_db, min_dur_sec } => {
                     ui.add(egui::DragValue::new(snr_db).range(1.0..=20.0).prefix("SNR dB: "));
                     ui.add(egui::DragValue::new(min_dur_sec).range(5.0..=1800.0).prefix("Min s: "));
                 }
-                FlowNodeKind::OnnxModel { min_confidence } => {
-                    ui.add(egui::Slider::new(min_confidence, 0.05..=0.99).text("Min Conf"));
-                }
+                FlowNodeKind::OnnxModel { min_confidence } => { ui.add(egui::Slider::new(min_confidence, 0.05..=0.99).text("Min Conf")); }
                 FlowNodeKind::TdoaBearing { hydrophone_spacing_m, sound_speed_mps } => {
                     ui.add(egui::DragValue::new(hydrophone_spacing_m).range(0.05..=500.0).prefix("Spacing (m): "));
                     ui.add(egui::DragValue::new(sound_speed_mps).range(300.0..=1600.0).prefix("c (m/s): "));
                 }
-                FlowNodeKind::AudioInput | FlowNodeKind::SelectionSink => {
-                    ui.label("Terminal I/O node.");
-                }
+                FlowNodeKind::AudioInput => { ui.label("Feeds active audio channel(s) into downstream nodes."); }
+                FlowNodeKind::SelectionSink => { ui.label("Collects all upstream detections, clicks & bearings into AquaSonic."); }
             }
 
-            ui.add_space(10.0);
             if !matches!(node.kind, FlowNodeKind::AudioInput | FlowNodeKind::SelectionSink) {
-                if ui.button("🗑 Delete Node").clicked() {
+                ui.add_space(6.0);
+                if ui.button("Delete Node").clicked() {
                     delete_me = true;
                 }
             }
+        }
+
+        // Connected Wires Manager (1-click Disconnect for any incoming/outgoing wire!)
+        ui.separator();
+        ui.strong("Connected Wires");
+        let names: HashMap<usize, String> = self.graph.nodes.iter().map(|n| (n.id, n.title.clone())).collect();
+        let mut drop_edge: Option<usize> = None;
+        let mut any_wire = false;
+        for (idx, e) in self.graph.edges.iter().enumerate() {
+            if e.from_node == sel_id || e.to_node == sel_id {
+                any_wire = true;
+                let a = names.get(&e.from_node).map(String::as_str).unwrap_or("?");
+                let b = names.get(&e.to_node).map(String::as_str).unwrap_or("?");
+                ui.horizontal(|ui| {
+                    if ui.small_button("x").clicked() {
+                        drop_edge = Some(idx);
+                    }
+                    ui.label(RichText::new(format!("{} -> {}", a, b)).small());
+                });
+            }
+        }
+        if !any_wire {
+            ui.label(RichText::new("(No wires connected)").small().color(Color32::GRAY));
+        }
+        if let Some(idx) = drop_edge {
+            self.graph.edges.remove(idx);
         }
         if delete_me {
             self.graph.remove_node(sel_id);

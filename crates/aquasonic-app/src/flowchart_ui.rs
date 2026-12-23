@@ -288,7 +288,7 @@ impl FlowchartStudioState {
                     [p0, c1, c2, p1],
                     false,
                     Color32::TRANSPARENT,
-                    Stroke::new(2.2, Color32::from_rgb(56, 189, 248)),
+                    Stroke::new(2.2_f32, Color32::from_rgb(56, 189, 248)),
                 );
                 p.add(bez);
 
@@ -316,7 +316,7 @@ impl FlowchartStudioState {
                     [p0, pos2(p0.x + dx, p0.y), pos2(mouse.x - dx, mouse.y), mouse],
                     false,
                     Color32::TRANSPARENT,
-                    Stroke::new(2.0, Color32::from_rgb(250, 204, 21)),
+                    Stroke::new(2.0_f32, Color32::from_rgb(250, 204, 21)),
                 ));
             }
         }
@@ -426,9 +426,9 @@ impl FlowchartStudioState {
             }
 
             let border_stroke = if is_sel {
-                Stroke::new(2.0, Color32::from_rgb(250, 204, 21))
+                Stroke::new(2.0_f32, Color32::from_rgb(250, 204, 21))
             } else {
-                Stroke::new(1.0, header_col)
+                Stroke::new(1.0_f32, header_col)
             };
             p.rect_stroke(nr, CornerRadius::same(6), border_stroke, StrokeKind::Inside);
 
@@ -441,7 +441,7 @@ impl FlowchartStudioState {
             }
         }
 
-        p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, Color32::from_rgb(48, 62, 82)), StrokeKind::Inside);
+        p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, Color32::from_rgb(48, 62, 82)), StrokeKind::Inside);
     }
 
     fn draw_node_inspector(&mut self, ui: &mut Ui) {

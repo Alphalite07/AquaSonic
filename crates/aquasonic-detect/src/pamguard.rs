@@ -346,10 +346,17 @@ pub fn run_whistle_and_moan(
     let k_hi = spec.freqs_hz.partition_point(|&f| f <= cfg.high_freq_hz).clamp(k_lo + 1, spec.nfreq);
     let nb = k_hi - k_lo;
 
-    // 1. Dual-time-constant adaptive background noise estimator (PAMGuard's signature trick!)
+    // 1. Dual-time-constant adaptive background noise estimator initialized with per-frequency median
+    //    + 3-frame temporal smoothing (PAMGuard noise suppression stage)
     let mut bg = vec![0.0f64; nb];
+    let mut col_buf = Vec::with_capacity(spec.ntime);
     for b in 0..nb {
-        bg[b] = spec.psd_db_f32[k_lo + b] as f64;
+        col_buf.clear();
+        for t in 0..spec.ntime {
+            col_buf.push(spec.psd_db_f32[t * spec.nfreq + k_lo + b] as f64);
+        }
+        col_buf.sort_by(|a, c| a.total_cmp(c));
+        bg[b] = col_buf[col_buf.len() / 2];
     }
 
     let mut mask = vec![false; spec.ntime * nb];
@@ -358,9 +365,13 @@ pub fn run_whistle_and_moan(
     let alpha_above = 0.01f64; // freezes background slowly during whistle so tonal energy stays bright
 
     for t in 0..spec.ntime {
-        let base = t * spec.nfreq + k_lo;
+        let t_prev = t.saturating_sub(1);
+        let t_next = (t + 1).min(spec.ntime - 1);
         for b in 0..nb {
-            let val = spec.psd_db_f32[base + b] as f64;
+            let val = (spec.psd_db_f32[t_prev * spec.nfreq + k_lo + b] as f64
+                + spec.psd_db_f32[t * spec.nfreq + k_lo + b] as f64
+                + spec.psd_db_f32[t_next * spec.nfreq + k_lo + b] as f64)
+                / 3.0;
             let snr = val - bg[b];
             snr_grid[t * nb + b] = snr as f32;
             if snr >= cfg.snr_threshold_db {
@@ -390,7 +401,7 @@ pub fn run_whistle_and_moan(
             while let Some((t, b)) = queue.pop_front() {
                 cells.push((t, b, snr_grid[t * nb + b] as f64));
                 for dt in -1isize..=1 {
-                    for db in -1isize..=1 {
+                    for db in -3isize..=3 {
                         if dt == 0 && db == 0 {
                             continue;
                         }

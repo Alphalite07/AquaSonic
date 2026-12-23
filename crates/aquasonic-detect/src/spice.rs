@@ -122,7 +122,13 @@ pub fn run_spice_click_detector(
 
     let mut abs_devs: Vec<f64> = sample_tkeo.iter().map(|&v| (v - median).abs()).collect();
     abs_devs.sort_by(|a, b| a.total_cmp(b));
-    let mad = (abs_devs[abs_devs.len() / 2] * 1.4826).max(1e-18);
+    let mad_raw = abs_devs[abs_devs.len() / 2] * 1.4826;
+    let max_tkeo = tkeo.iter().copied().fold(0.0f64, f64::max);
+    let mad = if mad_raw < 1e-12 {
+        (max_tkeo * 1e-5).max(1e-18)
+    } else {
+        mad_raw
+    };
     let threshold = median + cfg.tkeo_mad_multiplier * mad;
 
     let min_gap_samples =

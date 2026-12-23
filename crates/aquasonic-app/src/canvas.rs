@@ -73,7 +73,7 @@ pub fn draw_minimap_scrubber(
             let x = plot.left() + (i as f32 / n.max(1) as f32) * plot.width();
             p.line_segment(
                 [pos2(x, mid_y - (b.max / max_a) * hh), pos2(x, mid_y - (b.min / max_a) * hh)],
-                Stroke::new(1.0, Color32::from_rgb(56, 125, 190)),
+                Stroke::new(1.0_f32, Color32::from_rgb(56, 125, 190)),
             );
         }
     }
@@ -83,11 +83,11 @@ pub fn draw_minimap_scrubber(
         let x1 = plot.left() + ((view_end / total_dur) as f32).clamp(0.0, 1.0) * plot.width();
         let win_rect = Rect::from_min_max(pos2(x0, plot.top()), pos2(x1.max(x0 + 6.0), plot.bottom()));
         p.rect_filled(win_rect, CornerRadius::same(2), Color32::from_rgba_unmultiplied(56, 189, 248, 48));
-        p.rect_stroke(win_rect, CornerRadius::same(2), Stroke::new(1.5, Color32::from_rgb(56, 189, 248)), StrokeKind::Inside);
+        p.rect_stroke(win_rect, CornerRadius::same(2), Stroke::new(1.5_f32, Color32::from_rgb(56, 189, 248)), StrokeKind::Inside);
 
         if let Some(ph) = playhead {
             let px = plot.left() + ((ph / total_dur) as f32).clamp(0.0, 1.0) * plot.width();
-            p.line_segment([pos2(px, plot.top()), pos2(px, plot.bottom())], Stroke::new(1.5, Color32::from_rgb(255, 85, 85)));
+            p.line_segment([pos2(px, plot.top()), pos2(px, plot.bottom())], Stroke::new(1.5_f32, Color32::from_rgb(255, 85, 85)));
         }
 
         if let Some(pos) = resp.interact_pointer_pos() {
@@ -98,7 +98,7 @@ pub fn draw_minimap_scrubber(
         }
     }
 
-    p.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0, Color32::from_rgb(44, 58, 82)), StrokeKind::Inside);
+    p.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, Color32::from_rgb(44, 58, 82)), StrokeKind::Inside);
     jump
 }
 
@@ -151,7 +151,7 @@ pub fn draw_ltsa_canvas(
             let x1 = plot.left() + ((view_end_sec / total_duration_sec) as f32).clamp(0.0, 1.0) * plot.width();
             let bracket = Rect::from_min_max(pos2(x0, plot.top()), pos2(x1.max(x0 + 3.0), plot.bottom()));
             painter.rect_filled(bracket, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(255, 255, 255, 28));
-            painter.rect_stroke(bracket, CornerRadius::ZERO, Stroke::new(1.5, Color32::from_rgb(255, 215, 70)), StrokeKind::Inside);
+            painter.rect_stroke(bracket, CornerRadius::ZERO, Stroke::new(1.5_f32, Color32::from_rgb(255, 215, 70)), StrokeKind::Inside);
         }
 
         if let Some(pos) = resp.interact_pointer_pos() {
@@ -168,7 +168,7 @@ pub fn draw_ltsa_canvas(
                 let t_sec = fx * total_duration_sec;
                 let f_hz = fy * f_max;
                 *hover_time = Some(t_sec);
-                painter.line_segment([pos2(pos.x, plot.top()), pos2(pos.x, plot.bottom())], Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 130)));
+                painter.line_segment([pos2(pos.x, plot.top()), pos2(pos.x, plot.bottom())], Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 130)));
                 let col = ((fx * data.ntime as f64) as usize).min(data.ntime.saturating_sub(1));
                 let bin = ((fy * data.nfreq as f64) as usize).min(data.nfreq.saturating_sub(1));
                 let db = data.data_db_f32.get(col * data.nfreq + bin).copied().unwrap_or(0.0);
@@ -191,7 +191,7 @@ pub fn draw_ltsa_canvas(
         );
     }
 
-    painter.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
+    painter.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
     action
 }
 
@@ -276,14 +276,14 @@ pub fn draw_spectrogram_canvas(
                 ReviewStatus::Unreviewed => Color32::from_rgb(255, 200, 60),
             };
             painter.rect_filled(box_rect, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 28));
-            painter.rect_stroke(box_rect, CornerRadius::ZERO, Stroke::new(1.5, col), StrokeKind::Inside);
+            painter.rect_stroke(box_rect, CornerRadius::ZERO, Stroke::new(1.5_f32, col), StrokeKind::Inside);
             painter.text(pos2(box_rect.left() + 3.0, box_rect.top() + 2.0), Align2::LEFT_TOP, &sel.label, FontId::proportional(10.0), col);
         }
 
         if let Some(ph) = playhead_sec {
             if ph >= view_start_sec && ph <= view_end_sec {
                 let x = plot.left() + ((ph - view_start_sec) / span_sec) as f32 * plot.width();
-                painter.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(2.0, Color32::from_rgb(255, 85, 85)));
+                painter.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(2.0_f32, Color32::from_rgb(255, 85, 85)));
             }
         }
 
@@ -318,7 +318,7 @@ pub fn draw_spectrogram_canvas(
         if drag.active {
             let r = Rect::from_two_pos(drag.start_pos, drag.current_pos);
             painter.rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(56, 189, 248, 45));
-            painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.5, Color32::from_rgb(56, 189, 248)), StrokeKind::Inside);
+            painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.5_f32, Color32::from_rgb(56, 189, 248)), StrokeKind::Inside);
         }
         if drag.active && resp.drag_stopped() {
             drag.active = false;
@@ -343,7 +343,7 @@ pub fn draw_spectrogram_canvas(
                 let t_sec = view_start_sec + fx * span_sec;
                 let f_hz = y_to_freq(pos.y, nyquist_hz, plot, log_freq);
                 *hover_time = Some(t_sec);
-                let cross = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 110));
+                let cross = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 110));
                 painter.line_segment([pos2(pos.x, plot.top()), pos2(pos.x, plot.bottom())], cross);
                 painter.line_segment([pos2(plot.left(), pos.y), pos2(plot.right(), pos.y)], cross);
                 let db_str = if let Some(sp) = spec {
@@ -365,7 +365,7 @@ pub fn draw_spectrogram_canvas(
         }
     }
 
-    painter.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
+    painter.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
     action
 }
 
@@ -402,7 +402,7 @@ pub fn draw_waveform_canvas(
     );
 
     let mid_y = plot.center().y;
-    painter.line_segment([pos2(plot.left(), mid_y), pos2(plot.right(), mid_y)], Stroke::new(1.0, Color32::from_rgb(38, 50, 68)));
+    painter.line_segment([pos2(plot.left(), mid_y), pos2(plot.right(), mid_y)], Stroke::new(1.0_f32, Color32::from_rgb(38, 50, 68)));
 
     if !buckets.is_empty() {
         let max_amp = buckets
@@ -420,9 +420,9 @@ pub fn draw_waveform_canvas(
         let rms_col = Color32::from_rgb(165, 235, 255);
         for (i, b) in buckets.iter().enumerate() {
             let x = plot.left() + (i as f32 / n.max(1) as f32) * plot.width();
-            painter.line_segment([pos2(x, mid_y - (b.max / max_amp) * half_h), pos2(x, mid_y - (b.min / max_amp) * half_h)], Stroke::new(1.0, peak_col));
+            painter.line_segment([pos2(x, mid_y - (b.max / max_amp) * half_h), pos2(x, mid_y - (b.min / max_amp) * half_h)], Stroke::new(1.0_f32, peak_col));
             let rh = (b.rms / max_amp) * half_h;
-            painter.line_segment([pos2(x, mid_y - rh), pos2(x, mid_y + rh)], Stroke::new(1.0, rms_col));
+            painter.line_segment([pos2(x, mid_y - rh), pos2(x, mid_y + rh)], Stroke::new(1.0_f32, rms_col));
         }
 
         draw_x_time_ticks(&painter, plot, view_start_sec, view_end_sec);
@@ -430,18 +430,18 @@ pub fn draw_waveform_canvas(
         if let Some(ht) = hover_time {
             if ht >= view_start_sec && ht <= view_end_sec {
                 let x = plot.left() + ((ht - view_start_sec) / span) as f32 * plot.width();
-                painter.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 110)));
+                painter.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 110)));
             }
         }
         if let Some(ph) = playhead_sec {
             if ph >= view_start_sec && ph <= view_end_sec {
                 let x = plot.left() + ((ph - view_start_sec) / span) as f32 * plot.width();
-                painter.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(2.0, Color32::from_rgb(255, 85, 85)));
+                painter.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(2.0_f32, Color32::from_rgb(255, 85, 85)));
             }
         }
     }
 
-    painter.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
+    painter.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
 }
 
 /// Calibrated Welch Power Spectral Density Canvas.
@@ -499,7 +499,7 @@ pub fn draw_welch_spectrum_canvas(
                 let frac = i as f32 / 4.0;
                 let y = plot.bottom() - frac * plot.height();
                 let val = y_min + (y_max - y_min) * frac as f64;
-                painter.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], Stroke::new(0.7, Color32::from_rgb(28, 38, 54)));
+                painter.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], Stroke::new(0.7_f32, Color32::from_rgb(28, 38, 54)));
                 painter.text(pos2(plot.left() - 4.0, y), Align2::RIGHT_CENTER, format!("{:.0}", val), FontId::monospace(9.5), Color32::from_rgb(155, 168, 185));
             }
 
@@ -513,7 +513,7 @@ pub fn draw_welch_spectrum_canvas(
                     pos2(x, y)
                 })
                 .collect();
-            painter.add(egui::Shape::line(pts, Stroke::new(1.5, Color32::from_rgb(45, 212, 191))));
+            painter.add(egui::Shape::line(pts, Stroke::new(1.5_f32, Color32::from_rgb(45, 212, 191))));
 
             let pf = w.freqs_hz[peak_idx];
             let pdb = w.psd_db[peak_idx];
@@ -537,14 +537,14 @@ pub fn draw_welch_spectrum_canvas(
                 if plot.contains(pos) {
                     let f = ((pos.x - plot.left()) / plot.width()) as f64 * f_max;
                     let k = w.freqs_hz.partition_point(|&v| v < f).min(w.freqs_hz.len() - 1);
-                    painter.line_segment([pos2(pos.x, plot.top()), pos2(pos.x, plot.bottom())], Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 90)));
+                    painter.line_segment([pos2(pos.x, plot.top()), pos2(pos.x, plot.bottom())], Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 90)));
                     painter.text(pos2(pos.x + 6.0, plot.top() + 6.0), Align2::LEFT_TOP, format!("{:.1} Hz: {:.2} dB", w.freqs_hz[k], w.psd_db[k]), FontId::monospace(10.0), Color32::WHITE);
                 }
             }
         }
     }
 
-    painter.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
+    painter.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
 }
 
 /// GLITCH-FREE 3D Spectrogram Surface Engine (v1.0.0):
@@ -625,7 +625,7 @@ pub fn draw_3d_waterfall_canvas(
     // Draw clean 3D Bounding Axis Cage on the floor & back wall
     let floor_z = -0.35f32;
     let ceil_z = 0.65f32;
-    let cage_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 155, 195, 110));
+    let cage_stroke = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(120, 155, 195, 110));
     let c00 = project(-1.0, -1.0, floor_z);
     let c10 = project(1.0, -1.0, floor_z);
     let c11 = project(1.0, 1.0, floor_z);
@@ -707,26 +707,26 @@ pub fn draw_3d_waterfall_canvas(
                     painter.add(egui::Shape::convex_polygon(
                         vec![p00, p10, p11, p01],
                         lit,
-                        Stroke::new(0.6, lit),
+                        Stroke::new(0.6_f32, lit),
                     ));
                 }
                 Surface3dMode::WireframeMesh => {
                     painter.add(egui::Shape::convex_polygon(
                         vec![p00, p10, p11, p01],
                         Color32::from_rgba_unmultiplied(lit.r(), lit.g(), lit.b(), 35),
-                        Stroke::new(0.8, base_c),
+                        Stroke::new(0.8_f32, base_c),
                     ));
                 }
                 Surface3dMode::WaterfallSlices => {
                     // Draw clean time-slice ridge lines
                     let _ = (z11, p10);
-                    painter.line_segment([p00, p01], Stroke::new(1.4, base_c));
+                    painter.line_segment([p00, p01], Stroke::new(1.4_f32, base_c));
                 }
             }
         }
     }
 
-    painter.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0, Color32::from_rgb(48, 62, 82)), StrokeKind::Inside);
+    painter.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, Color32::from_rgb(48, 62, 82)), StrokeKind::Inside);
 }
 
 /// Scripps Triton `LabelVis` / `DetEdit` & PAMGuard Click QA Dashboard:
@@ -772,7 +772,7 @@ pub fn draw_labelvis_click_qa(ui: &mut Ui, clicks: &[ClassifiedClick], colormap:
                 );
             }
         }
-        p.rect_stroke(r_spec, CornerRadius::same(4), Stroke::new(1.0, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
+        p.rect_stroke(r_spec, CornerRadius::same(4), Stroke::new(1.0_f32, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
 
         // 2. Bottom-Left: Mean Click Spectrum (`MSP` mean)
         cols[0].add_space(6.0);
@@ -796,8 +796,8 @@ pub fn draw_labelvis_click_qa(ui: &mut Ui, clicks: &[ClassifiedClick], colormap:
                 pos2(x, y)
             })
             .collect();
-        pm.add(egui::Shape::line(pts, Stroke::new(1.8, Color32::from_rgb(56, 189, 248))));
-        pm.rect_stroke(r_mean, CornerRadius::same(4), Stroke::new(1.0, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
+        pm.add(egui::Shape::line(pts, Stroke::new(1.8_f32, Color32::from_rgb(56, 189, 248))));
+        pm.rect_stroke(r_mean, CornerRadius::same(4), Stroke::new(1.0_f32, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
 
         // 3. Top-Right: ICI (Inter-Click Interval) Histogram
         cols[1].strong("Inter-Click Interval (ICI) Distribution (ms)");
@@ -825,7 +825,7 @@ pub fn draw_labelvis_click_qa(ui: &mut Ui, clicks: &[ClassifiedClick], colormap:
         }
         pi.text(pos2(ip.left(), ip.bottom() + 4.0), Align2::LEFT_TOP, "0 ms", FontId::monospace(9.5), Color32::GRAY);
         pi.text(pos2(ip.right(), ip.bottom() + 4.0), Align2::RIGHT_TOP, format!("{:.0} ms ({} ICIs)", max_ici, icis.len()), FontId::monospace(9.5), Color32::GRAY);
-        pi.rect_stroke(r_ici, CornerRadius::same(4), Stroke::new(1.0, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
+        pi.rect_stroke(r_ici, CornerRadius::same(4), Stroke::new(1.0_f32, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
 
         // 4. Bottom-Right: Overlaid Click Waveforms (`MSN`)
         cols[1].add_space(6.0);
@@ -849,9 +849,9 @@ pub fn draw_labelvis_click_qa(ui: &mut Ui, clicks: &[ClassifiedClick], colormap:
                     )
                 })
                 .collect();
-            pw.add(egui::Shape::line(pts, Stroke::new(1.0, Color32::from_rgba_unmultiplied(45, 212, 191, 90))));
+            pw.add(egui::Shape::line(pts, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(45, 212, 191, 90))));
         }
-        pw.rect_stroke(r_wv, CornerRadius::same(4), Stroke::new(1.0, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
+        pw.rect_stroke(r_wv, CornerRadius::same(4), Stroke::new(1.0_f32, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
     });
 }
 
@@ -878,9 +878,9 @@ pub fn draw_bearing_time_canvas(
     for &deg in &[0.0f32, 45.0, 90.0, 135.0, 180.0] {
         let y = plot.bottom() - (deg / 180.0) * plot.height();
         let st = if (deg - 90.0).abs() < 1.0 {
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(45, 212, 191, 100))
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(45, 212, 191, 100))
         } else {
-            Stroke::new(0.7, Color32::from_rgb(30, 42, 58))
+            Stroke::new(0.7_f32, Color32::from_rgb(30, 42, 58))
         };
         p.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], st);
         p.text(pos2(plot.left() - 4.0, y), Align2::RIGHT_CENTER, format!("{:.0}°", deg), FontId::monospace(9.5), Color32::GRAY);
@@ -904,7 +904,7 @@ pub fn draw_bearing_time_canvas(
         }
         draw_x_time_ticks(&p, plot, 0.0, dur);
     }
-    p.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
+    p.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
     jump
 }
 
@@ -946,7 +946,7 @@ pub fn draw_soundscape_and_finwhale_canvas(
         } else {
             p.text(plot.center(), Align2::CENTER_CENTER, "Click 'Compute Soundscape Percentiles' above", FontId::proportional(12.0), Color32::GRAY);
         }
-        p.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
+        p.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
 
         cols[1].strong("Triton 20 Hz Fin Whale Acoustic Index (dB over Flanking Bands)");
         let (r2, _) = cols[1].allocate_exact_size(vec2(cols[1].available_width(), 240.0), Sense::hover());
@@ -966,13 +966,13 @@ pub fn draw_soundscape_and_finwhale_canvas(
                         plot2.bottom() - ((v - y_min) / span).clamp(0.0, 1.0) as f32 * plot2.height(),
                     )
                 }).collect();
-                p2.add(egui::Shape::line(pts, Stroke::new(1.8, Color32::from_rgb(45, 212, 191))));
+                p2.add(egui::Shape::line(pts, Stroke::new(1.8_f32, Color32::from_rgb(45, 212, 191))));
                 p2.text(pos2(plot2.left() + 4.0, r2.top() + 3.0), Align2::LEFT_TOP, format!("{} Fin Whale Bouts Detected", fw.bouts.len()), FontId::monospace(10.0), Color32::from_rgb(45, 212, 191));
             }
         } else {
             p2.text(plot2.center(), Align2::CENTER_CENTER, "Click 'Run FinWhale 20Hz Index' above", FontId::proportional(12.0), Color32::GRAY);
         }
-        p2.rect_stroke(plot2, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
+        p2.rect_stroke(plot2, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
     });
 }
 

@@ -128,20 +128,20 @@ pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
     };
     v.faint_bg_color = card_bg;
     v.selection.bg_fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 55);
-    v.selection.stroke = Stroke::new(1.5, accent);
-    v.window_stroke = Stroke::new(1.0, border);
+    v.selection.stroke = Stroke::new(1.5_f32, accent);
+    v.window_stroke = Stroke::new(1.0_f32, border);
     v.window_corner_radius = CornerRadius::same(6);
 
     v.widgets.noninteractive.bg_fill = card_bg;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, border);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, border);
     v.widgets.inactive.bg_fill = card_bg;
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, border);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, border);
     v.widgets.inactive.corner_radius = CornerRadius::same(5);
     v.widgets.hovered.bg_fill = hover_bg;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.2, accent);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, accent);
     v.widgets.hovered.corner_radius = CornerRadius::same(5);
     v.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 90);
-    v.widgets.active.bg_stroke = Stroke::new(1.5, accent);
+    v.widgets.active.bg_stroke = Stroke::new(1.5_f32, accent);
     v.widgets.active.corner_radius = CornerRadius::same(5);
 
     if theme == StudioTheme::ShipBridgeNightWatch {

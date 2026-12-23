@@ -501,20 +501,22 @@ impl AquaSonicApp {
     fn refresh_gpu_textures(&mut self, ctx: &egui::Context) {
         self.dirty_textures = false;
         if let Some(ref ltsa) = self.ltsa {
-            let img = render_db_matrix_to_image(&ltsa.data_db_f32, ltsa.ntime, ltsa.nfreq, self.min_db, self.max_db, self.brightness_db, self.contrast_pct, false, self.colormap);
+            let ltsa_nyq = ltsa.freqs_hz.last().copied().unwrap_or(1000.0);
+            let img = render_db_matrix_to_image(&ltsa.data_db_f32, ltsa.ntime, ltsa.nfreq, self.min_db, self.max_db, self.brightness_db, self.contrast_pct, false, ltsa_nyq, self.colormap);
             match &mut self.ltsa_tex {
                 Some(h) => h.set(img, TextureOptions::LINEAR),
                 None => self.ltsa_tex = Some(ctx.load_texture("ltsa_tex", img, TextureOptions::LINEAR)),
             }
         }
         if let Some(ref spec) = self.spec {
-            let img = render_db_matrix_to_image(&spec.psd_db_f32, spec.ntime, spec.nfreq, self.min_db, self.max_db, self.brightness_db, self.contrast_pct, self.log_freq, self.colormap);
+            let spec_nyq = spec.freqs_hz.last().copied().unwrap_or(24_000.0);
+            let img = render_db_matrix_to_image(&spec.psd_db_f32, spec.ntime, spec.nfreq, self.min_db, self.max_db, self.brightness_db, self.contrast_pct, self.log_freq, spec_nyq, self.colormap);
             match &mut self.spec_tex {
                 Some(h) => h.set(img, TextureOptions::LINEAR),
                 None => self.spec_tex = Some(ctx.load_texture("spec_tex", img, TextureOptions::LINEAR)),
             }
             if let Some(ref mel) = self.mel_db {
-                let m_img = render_db_matrix_to_image(mel, spec.ntime, self.n_mels, self.min_db - 20.0, self.max_db - 10.0, self.brightness_db, self.contrast_pct, false, self.colormap);
+                let m_img = render_db_matrix_to_image(mel, spec.ntime, self.n_mels, self.min_db - 20.0, self.max_db - 10.0, self.brightness_db, self.contrast_pct, false, spec_nyq, self.colormap);
                 match &mut self.mel_tex {
                     Some(h) => h.set(m_img, TextureOptions::LINEAR),
                     None => self.mel_tex = Some(ctx.load_texture("mel_tex", m_img, TextureOptions::LINEAR)),
@@ -1144,7 +1146,7 @@ impl eframe::App for AquaSonicApp {
                     ui.selectable_value(&mut self.dock_tab, BottomDockTab::Console, "Diagnostics & Error Console");
                     ui.selectable_value(&mut self.dock_tab, BottomDockTab::SelectionTable, format!("Selection Table ({})", self.selections.len()));
                     ui.selectable_value(&mut self.dock_tab, BottomDockTab::MetricsAndCache, "ISO Metrics & RAM Telemetry");
-                    if ui.small_button("⧉ Pop Out Console").clicked() { self.detached.console = true; }
+                    if ui.small_button("⧉ Pop Out Console").clicked() { self.detached.console = true; } if let Some(ref cp) = self.prior_crash_log { ui.separator(); ui.label(RichText::new(format!("Prior crash log: {}", cp.display())).color(Color32::from_rgb(255, 165, 90)).small()); }
                 });
                 ui.separator();
                 match self.dock_tab {
@@ -1165,6 +1167,10 @@ impl eframe::App for AquaSonicApp {
                     if let Some(j) = draw_minimap_scrubber(ui, &self.minimap_buckets, total_dur, self.view_start_sec, view_end, playhead) {
                         pending_action = CanvasAction::JumpToTime(j);
                     }
+                    let a = draw_spectrogram_canvas(ui, (ui.available_height().max(320.0) * 0.62).max(200.0), "High-Resolution Spectrogram (Drag box to log | Drag colorbar for dB | Scroll to zoom)", self.spec_tex.as_ref(), self.spec.as_ref(), self.view_start_sec, view_end, nyq, self.log_freq, self.min_db, self.max_db, self.colormap, &self.selections, playhead, &mut self.hover_time, &mut self.sel_drag);
+                    if !matches!(a, CanvasAction::None) {
+                        pending_action = a;
+                    }
                     ui.add_space(3.0);
                     let h = ui.available_height().max(320.0);
                     if self.detached.spectrogram {
@@ -1178,7 +1184,7 @@ impl eframe::App for AquaSonicApp {
                             if ui.small_button("⧉ Pop Out Spectrogram").clicked() { self.detached.spectrogram = true; }
                             if ui.small_button("⧉ Pop Out 3D").clicked() { self.detached.surface_3d = true; }
                         });
-                        pending_action = draw_spectrogram_canvas(ui, (h * 0.62).max(200.0), "High-Resolution Spectrogram (Drag box to log | Drag colorbar for dB | Scroll to zoom)", self.spec_tex.as_ref(), self.spec.as_ref(), self.view_start_sec, view_end, nyq, self.log_freq, self.min_db, self.max_db, self.colormap, &self.selections, playhead, &mut self.hover_time, &mut self.sel_drag);
+                        pending_action = draw_spectrogram_canvas(ui, (ui.available_height().max(320.0) * 0.62).max(200.0), "High-Resolution Spectrogram (Drag box to log | Drag colorbar for dB | Scroll to zoom)", self.spec_tex.as_ref(), self.spec.as_ref(), self.view_start_sec, view_end, nyq, self.log_freq, self.min_db, self.max_db, self.colormap, &self.selections, playhead, &mut self.hover_time, &mut self.sel_drag);
                     }
                     ui.add_space(3.0);
                     draw_waveform_canvas(ui, (h * 0.28).max(85.0), &self.waveform_buckets, self.view_start_sec, view_end, playhead, self.hover_time);
@@ -1222,7 +1228,7 @@ impl eframe::App for AquaSonicApp {
                         pending_action = CanvasAction::JumpToTime(j);
                     }
                     ui.add_space(4.0);
-                    pending_action = draw_spectrogram_canvas(ui, (h * 0.50).max(170.0), "Synchronized Spectrogram", self.spec_tex.as_ref(), self.spec.as_ref(), self.view_start_sec, view_end, nyq, self.log_freq, self.min_db, self.max_db, self.colormap, &self.selections, playhead, &mut self.hover_time, &mut self.sel_drag);
+                    let a = draw_spectrogram_canvas(ui, (h * 0.50).max(170.0), "Synchronized Spectrogram", self.spec_tex.as_ref(), self.spec.as_ref(), self.view_start_sec, view_end, nyq, self.log_freq, self.min_db, self.max_db, self.colormap, &self.selections, playhead, &mut self.hover_time, &mut self.sel_drag); if !matches!(a, CanvasAction::None) { pending_action = a; }
                 }
                 WorkspaceInterface::LabelVisClickQa => {
                     ui.horizontal(|ui| {
@@ -1377,7 +1383,7 @@ impl AquaSonicApp {
                     &CalibrationMode::Uncalibrated,
                     aquasonic_core::SampleRepresentation::NormalizedFullScale,
                 ) {
-                    let img = render_db_matrix_to_image(&sp.psd_db_f32, sp.ntime, sp.nfreq, -110.0, -10.0, self.brightness_db, self.contrast_pct, self.log_freq, self.colormap);
+                    let img = render_db_matrix_to_image(&sp.psd_db_f32, sp.ntime, sp.nfreq, -110.0, -10.0, self.brightness_db, self.contrast_pct, self.log_freq, sr * 0.5, self.colormap);
                     match &mut self.live_tex {
                         Some(h) => h.set(img, TextureOptions::LINEAR),
                         None => self.live_tex = Some(ctx.load_texture("live_spec_tex", img, TextureOptions::LINEAR)),

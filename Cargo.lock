@@ -315,12 +315,14 @@ dependencies = [
 name = "aquasonic-cli"
 version = "0.1.0"
 dependencies = [
+ "aquasonic-ai",
  "aquasonic-cache",
  "aquasonic-core",
  "aquasonic-detect",
  "aquasonic-dsp",
  "aquasonic-io",
  "aquasonic-store",
+ "byteorder",
  "chrono",
  "clap",
  "serde_json",

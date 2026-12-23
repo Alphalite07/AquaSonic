@@ -1,0 +1,25 @@
+[package]
+name = "aquasonic-app"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "aquasonic-gui"
+path = "src/main.rs"
+
+[dependencies]
+aquasonic-core.workspace = true
+aquasonic-io.workspace = true
+aquasonic-dsp.workspace = true
+aquasonic-cache.workspace = true
+aquasonic-detect.workspace = true
+aquasonic-store.workspace = true
+aquasonic-audio.workspace = true
+
+chrono.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui_extras.workspace = true
+rfd.workspace = true

@@ -8,6 +8,8 @@ members = [
     "crates/aquasonic-detect",
     "crates/aquasonic-store",
     "crates/aquasonic-cli",
+    "crates/aquasonic-audio",
+    "crates/aquasonic-app",
 ]
 
 [workspace.package]
@@ -24,6 +26,7 @@ aquasonic-dsp    = { path = "crates/aquasonic-dsp" }
 aquasonic-cache  = { path = "crates/aquasonic-cache" }
 aquasonic-detect = { path = "crates/aquasonic-detect" }
 aquasonic-store  = { path = "crates/aquasonic-store" }
+aquasonic-audio  = { path = "crates/aquasonic-audio" }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
@@ -37,3 +40,8 @@ tracing = "0.1"
 rusqlite = { version = "0.39", features = ["bundled"] }
 rust_xlsxwriter = "0.90"
 clap = { version = "4", features = ["derive"] }
+cpal = "0.15"
+eframe = { version = "0.31", features = ["wgpu"] }
+egui = "0.31"
+egui_extras = "0.31"
+rfd = "0.15"

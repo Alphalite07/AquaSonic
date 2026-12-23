@@ -1,0 +1,11 @@
+[package]
+name = "aquasonic-audio"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+cpal.workspace = true
+serde.workspace = true
+thiserror.workspace = true

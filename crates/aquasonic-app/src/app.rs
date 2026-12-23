@@ -1,48 +1,56 @@
 use crate::ai_studio::{AiStudioAction, AiStudioState};
 use crate::canvas::{
-    draw_3d_waterfall_canvas, draw_ltsa_canvas, draw_spectrogram_canvas, draw_waveform_canvas,
-    draw_welch_spectrum_canvas, CanvasAction, SelectionDragState,
+    draw_3d_waterfall_canvas, draw_bearing_time_canvas, draw_labelvis_click_qa, draw_live_vu_meter,
+    draw_ltsa_canvas, draw_minimap_scrubber, draw_soundscape_and_finwhale_canvas,
+    draw_spectrogram_canvas, draw_waveform_canvas, draw_welch_spectrum_canvas, CanvasAction,
+    SelectionDragState, Surface3dMode,
 };
 use crate::colormap::{render_db_matrix_to_image, Colormap};
 use crate::crash;
-use aquasonic_audio::{AudioPlayer, PlaybackSettings};
-use aquasonic_cache::{ActiveFilterSpec, PagedAudioEngine, PeakBucket, WaveformMipmap};
+use crate::flowchart_ui::FlowchartStudioState;
+use crate::theme::{apply_studio_theme, StudioTheme, WorkspaceInterface};
+use aquasonic_ai::{
+    run_pamguard_dl_pipeline, PamGuardFramework, PamGuardTransformConfig,
+};
+use aquasonic_audio::{save_live_wav_i16, AudioPlayer, LiveAudioInput, PlaybackSettings};
+use aquasonic_cache::{
+    ActiveFilterSpec, MemoryBudgetConfig, MemoryPreset, PagedAudioEngine, PeakBucket,
+    WaveformMipmap,
+};
 use aquasonic_core::{
     AcousticMedium, CalibrationMode, DiagnosticLog, DiagnosticSeverity, SensorCalibrationChain,
     Subsystem, TransferFunction,
 };
 use aquasonic_detect::{
-    run_bled, run_ship_detector, run_spice_click_detector, run_vad_segmenter, BledConfig,
-    ShipDetectorConfig, SpiceClickConfig, VadConfig,
+    chinese_whispers_cluster_clicks, classify_clicks_pamguard, estimate_tdoa_bearing,
+    generate_blue_whale_bcall_template, generate_fish_chorus_template, identify_click_trains,
+    run_airgun_detector, run_bled, run_fin_whale_index, run_gpl_detector, run_ship_detector,
+    run_spice_click_detector, run_template_match, run_vad_segmenter, run_whistle_and_moan,
+    AirgunConfig, BledConfig, ClassifiedClick, FinWhaleConfig, FinWhaleIndexResult, GplConfig,
+    PamGuardClickPreset, ShipDetectorConfig, SpiceClickConfig, TemplateMatchConfig, VadConfig,
+    WhistleMoanConfig,
 };
 use aquasonic_dsp::{
-    compute_decidecade_bands, compute_ecoacoustic_indices, compute_ltsa_columns,
-    compute_mel_spectrogram, compute_selection_metrics, compute_spectrogram, compute_welch_psd,
-    EcoacousticIndices, FilterBand, LtsaConfig, LtsaResult, SelectionMetrics, SpectrogramConfig,
-    SpectrogramResult, WelchResult, WindowKind,
+    compute_decidecade_bands, compute_ecoacoustic_indices, compute_hybrid_millidecades,
+    compute_ltsa_columns, compute_mel_spectrogram, compute_selection_metrics,
+    compute_soundscape_percentiles, compute_spectrogram, compute_welch_psd, decimate_signal,
+    export_hybrid_millidecade_csv, EcoacousticIndices, FilterBand, LtsaConfig, LtsaResult,
+    SelectionMetrics, SoundscapePercentiles, SpectrogramConfig, SpectrogramResult, WelchResult,
+    WindowKind,
 };
 use aquasonic_io::{
     sniff_file, AudioFileHealth, ContainerKind, Ltsa64File, LtsaFile, UniversalAudioSource,
 };
 use aquasonic_store::{
     export_audacity_labels, export_csv, export_excel_xlsx, export_json, export_pdf_report,
-    export_raven_tsv, import_raven_tsv, AnalysisReportBundle, ProjectDatabase, ReviewStatus,
-    SelectionRecord,
+    export_raven_tsv, export_spectrogram_png, export_tethys_xml, import_raven_tsv,
+    AnalysisReportBundle, ImageSetColormap, ProjectDatabase, ReviewStatus, SelectionRecord,
 };
 use chrono::Utc;
-use egui::{Color32, RichText, TextureHandle, TextureOptions};
+use egui::{Color32, RichText, TextureHandle, TextureOptions, ViewportBuilder, ViewportId};
 use egui_extras::{Column, TableBuilder};
 use std::path::PathBuf;
 use std::sync::Arc;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MainViewTab {
-    Triton4Panel,
-    MelSpectrogram,
-    Waterfall3D,
-    AiStudio,
-    FileInspector,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BottomDockTab {
@@ -68,41 +76,59 @@ enum UiCalKind {
     IsoSensorChain,
 }
 
+/// Independent Native OS Multi-Window Detach Flags (drag any panel onto another monitor!).
+#[derive(Debug, Default, Clone, Copy)]
+struct DetachedWindows {
+    spectrogram: bool,
+    ltsa: bool,
+    surface_3d: bool,
+    flowchart: bool,
+    labelvis: bool,
+    bearing: bool,
+    ai_studio: bool,
+    console: bool,
+}
+
 pub struct AquaSonicApp {
-    // Core diagnostics & runtime state
+    // Core diagnostics, theme, workspace & user RAM budget
     log: DiagnosticLog,
     renderer_name: String,
     prior_crash_log: Option<PathBuf>,
+    theme: StudioTheme,
+    workspace: WorkspaceInterface,
+    mem_cfg: MemoryBudgetConfig,
+    show_settings_window: bool,
+    detached: DetachedWindows,
 
     // Active loaded media
     pager: Option<PagedAudioEngine>,
     mipmap: Option<WaveformMipmap>,
+    minimap_buckets: Vec<PeakBucket>,
     health: Option<AudioFileHealth>,
     active_channel: usize,
 
-    // Computed scientific views (cached for zero-FFT colormap/contrast updates)
+    // Computed scientific views
     ltsa: Option<LtsaResult>,
-    /// Time span the LTSA texture actually covers (overview LTSA is
-    /// bounded to the first 10 min; mapping it over the full file
-    /// duration would misplace clicks/brackets on long files).
-    ltsa_span_sec: f64,
     spec: Option<SpectrogramResult>,
     mel_db: Option<Vec<f32>>,
     welch: Option<WelchResult>,
     window_metrics: Option<SelectionMetrics>,
     window_eco: Option<EcoacousticIndices>,
     waveform_buckets: Vec<PeakBucket>,
+    soundscape_pct: Option<SoundscapePercentiles>,
+    fin_whale_res: Option<FinWhaleIndexResult>,
+    classified_clicks: Vec<ClassifiedClick>,
+    bearings_bt: Vec<(f64, f64, String)>,
 
     // GPU textures
     ltsa_tex: Option<TextureHandle>,
     spec_tex: Option<TextureHandle>,
     mel_tex: Option<TextureHandle>,
+    live_tex: Option<TextureHandle>,
     dirty_dsp: bool,
     dirty_textures: bool,
 
     // Viewport & Display parameters
-    main_tab: MainViewTab,
-    ai_studio: AiStudioState,
     dock_tab: BottomDockTab,
     dock_open: bool,
     view_start_sec: f64,
@@ -116,38 +142,49 @@ pub struct AquaSonicApp {
     contrast_pct: f32,
     log_freq: bool,
     n_mels: usize,
-    yaw_3d: f32,
-    pitch_3d: f32,
     hover_time: Option<f64>,
     sel_drag: SelectionDragState,
 
-    // Real-time halo-padded filter controls
+    // Glitch-Free 3D Surface state
+    surface_3d_mode: Surface3dMode,
+    yaw_3d: f32,
+    pitch_3d: f32,
+    zoom_3d: f32,
+    pan_3d: [f32; 2],
+
+    // Real-time Halo-Padded Filter
     filter_kind: UiFilterKind,
     filter_low_hz: f64,
     filter_high_hz: f64,
     filter_order: usize,
 
-    // Calibration controls (Triton .tf + ISO 18405/1683)
+    // Calibration (Triton .tf + ISO 18405/1683)
     cal_kind: UiCalKind,
     medium: AcousticMedium,
     loaded_tf: Option<TransferFunction>,
     iso_chain: SensorCalibrationChain,
 
-    // Detector parameters
+    // Detectors & PAMGuard settings
     det_low_hz: f64,
     det_high_hz: f64,
     det_snr_db: f64,
+    pamguard_click_preset: PamGuardClickPreset,
+    pamguard_dl_fw: PamGuardFramework,
+    tdoa_spacing_m: f64,
+    tdoa_sound_speed: f64,
+    decimate_factor: usize,
     new_sel_label: String,
 
-    // Selection Table & SQLite
+    // Selection Table & Sub-Studios
     selections: Vec<SelectionRecord>,
     selected_row: Option<usize>,
+    ai_studio: AiStudioState,
+    flowchart_studio: FlowchartStudioState,
 
-    // Playback engine
+    // Playback + Live Real-Time Input Capture
     player: AudioPlayer,
     playback_settings: PlaybackSettings,
-
-    initial_path: Option<PathBuf>,
+    live_input: LiveAudioInput,
 
     // Console filters
     show_info: bool,
@@ -160,51 +197,64 @@ impl AquaSonicApp {
         cc: &eframe::CreationContext<'_>,
         log: DiagnosticLog,
         renderer_name: String,
-        initial_path: Option<PathBuf>,
     ) -> Self {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        let theme = StudioTheme::ObsidianStudio;
+        apply_studio_theme(&cc.egui_ctx, theme);
+        let mem_cfg = MemoryBudgetConfig::auto_detect();
         let prior_crash_log = crash::find_latest_crash_log();
+
         if let Some(ref p) = prior_crash_log {
             log.warn(
                 Subsystem::System,
                 Some(p.clone()),
                 None,
                 "Detected crash log from a previous session.",
-                Some("Review the log file or share it when reporting bugs.".into()),
+                Some("Review or share the crash log inside aquasonic_logs/.".into()),
             );
         }
         log.info(
             Subsystem::System,
-            format!("AquaSonic ready | Graphics backend: {}", renderer_name),
+            format!(
+                "AquaSonic v1.0.0 (2027) ready | GPU: {} | System RAM: {} MB | Cache Budget: {} MB",
+                renderer_name, mem_cfg.system_ram_mb, mem_cfg.total_budget_mb
+            ),
         );
 
         Self {
             log,
             renderer_name,
             prior_crash_log,
+            theme,
+            workspace: WorkspaceInterface::StudioPro,
+            mem_cfg,
+            show_settings_window: false,
+            detached: DetachedWindows::default(),
             pager: None,
             mipmap: None,
+            minimap_buckets: Vec::new(),
             health: None,
             active_channel: 0,
             ltsa: None,
-            ltsa_span_sec: 0.0,
             spec: None,
             mel_db: None,
             welch: None,
             window_metrics: None,
             window_eco: None,
             waveform_buckets: Vec::new(),
+            soundscape_pct: None,
+            fin_whale_res: None,
+            classified_clicks: Vec::new(),
+            bearings_bt: Vec::new(),
             ltsa_tex: None,
             spec_tex: None,
             mel_tex: None,
+            live_tex: None,
             dirty_dsp: false,
             dirty_textures: false,
-            main_tab: MainViewTab::Triton4Panel,
-            ai_studio: AiStudioState::default(),
             dock_tab: BottomDockTab::Console,
             dock_open: true,
             view_start_sec: 0.0,
-            view_span_sec: 10.0,
+            view_span_sec: 12.0,
             spec_cfg: SpectrogramConfig::default(),
             ltsa_tave_sec: 5.0,
             colormap: Colormap::Viridis,
@@ -214,10 +264,13 @@ impl AquaSonicApp {
             contrast_pct: 100.0,
             log_freq: false,
             n_mels: 128,
-            yaw_3d: 0.65,
-            pitch_3d: 0.55,
             hover_time: None,
             sel_drag: SelectionDragState::default(),
+            surface_3d_mode: Surface3dMode::ShadedSolid,
+            yaw_3d: 0.65,
+            pitch_3d: 0.55,
+            zoom_3d: 1.0,
+            pan_3d: [0.0, 0.0],
             filter_kind: UiFilterKind::Off,
             filter_low_hz: 100.0,
             filter_high_hz: 4000.0,
@@ -234,12 +287,19 @@ impl AquaSonicApp {
             det_low_hz: 500.0,
             det_high_hz: 4000.0,
             det_snr_db: 8.0,
+            pamguard_click_preset: PamGuardClickPreset::BeakedWhaleSweep,
+            pamguard_dl_fw: PamGuardFramework::AnimalSpot,
+            tdoa_spacing_m: 1.5,
+            tdoa_sound_speed: 1500.0,
+            decimate_factor: 2,
             new_sel_label: "Call".into(),
             selections: Vec::new(),
             selected_row: None,
+            ai_studio: AiStudioState::default(),
+            flowchart_studio: FlowchartStudioState::default(),
             player: AudioPlayer::new(),
             playback_settings: PlaybackSettings::default(),
-            initial_path,
+            live_input: LiveAudioInput::new(),
             show_info: true,
             show_warn: true,
             show_err: true,
@@ -250,10 +310,7 @@ impl AquaSonicApp {
         match self.cal_kind {
             UiCalKind::Uncalibrated => CalibrationMode::Uncalibrated,
             UiCalKind::TritonTf => match &self.loaded_tf {
-                Some(tf) => CalibrationMode::TritonTf {
-                    tf: tf.clone(),
-                    medium: self.medium,
-                },
+                Some(tf) => CalibrationMode::TritonTf { tf: tf.clone(), medium: self.medium },
                 None => CalibrationMode::Uncalibrated,
             },
             UiCalKind::IsoSensorChain => {
@@ -265,100 +322,31 @@ impl AquaSonicApp {
     }
 
     fn active_filter(&self) -> Option<ActiveFilterSpec> {
-        let nyq = self
-            .pager
-            .as_ref()
-            .map(|p| p.source.meta.sample_rate as f64 * 0.5)
-            .unwrap_or(24_000.0);
+        let nyq = self.pager.as_ref().map(|p| p.source.meta.sample_rate as f64 * 0.5).unwrap_or(24_000.0);
         let lo = self.filter_low_hz.clamp(1.0, (nyq - 2.0).max(2.0));
-        let hi = self
-            .filter_high_hz
-            .clamp(lo + 1.0, (nyq - 0.5).max(lo + 1.0));
+        let hi = self.filter_high_hz.clamp(lo + 1.0, (nyq - 0.5).max(lo + 1.0));
         match self.filter_kind {
             UiFilterKind::Off => None,
-            UiFilterKind::BandpassFir => Some(ActiveFilterSpec::ZeroPhaseFir {
-                band: FilterBand::Bandpass {
-                    low_hz: lo,
-                    high_hz: hi,
-                },
-                order: self.filter_order,
-            }),
-            UiFilterKind::HighpassFir => Some(ActiveFilterSpec::ZeroPhaseFir {
-                band: FilterBand::Highpass { cutoff_hz: lo },
-                order: self.filter_order,
-            }),
-            UiFilterKind::LowpassFir => Some(ActiveFilterSpec::ZeroPhaseFir {
-                band: FilterBand::Lowpass { cutoff_hz: hi },
-                order: self.filter_order,
-            }),
-            UiFilterKind::BandpassButterworth => Some(ActiveFilterSpec::ZeroPhaseButterworth {
-                band: FilterBand::Bandpass {
-                    low_hz: lo,
-                    high_hz: hi,
-                },
-                order: 4,
-            }),
-            UiFilterKind::NotchBandstop => Some(ActiveFilterSpec::ZeroPhaseFir {
-                band: FilterBand::Bandstop {
-                    low_hz: lo,
-                    high_hz: hi,
-                },
-                order: self.filter_order,
-            }),
+            UiFilterKind::BandpassFir => Some(ActiveFilterSpec::ZeroPhaseFir { band: FilterBand::Bandpass { low_hz: lo, high_hz: hi }, order: self.filter_order }),
+            UiFilterKind::HighpassFir => Some(ActiveFilterSpec::ZeroPhaseFir { band: FilterBand::Highpass { cutoff_hz: lo }, order: self.filter_order }),
+            UiFilterKind::LowpassFir => Some(ActiveFilterSpec::ZeroPhaseFir { band: FilterBand::Lowpass { cutoff_hz: hi }, order: self.filter_order }),
+            UiFilterKind::BandpassButterworth => Some(ActiveFilterSpec::ZeroPhaseButterworth { band: FilterBand::Bandpass { low_hz: lo, high_hz: hi }, order: 4 }),
+            UiFilterKind::NotchBandstop => Some(ActiveFilterSpec::ZeroPhaseFir { band: FilterBand::Bandstop { low_hz: lo, high_hz: hi }, order: self.filter_order }),
         }
     }
 
-    /// Drop views belonging to a previously opened audio file so an
-    /// LTSA-only open never shows stale spectrogram/waveform/metrics.
-    fn clear_audio_views(&mut self) {
-        self.pager = None;
-        self.mipmap = None;
-        self.health = None;
-        self.spec = None;
-        self.mel_db = None;
-        self.welch = None;
-        self.window_metrics = None;
-        self.window_eco = None;
-        self.waveform_buckets.clear();
-        self.spec_tex = None;
-        self.mel_tex = None;
-    }
-
-    /// Open ANY audio file, `.ltsa`, `.ltsa64`, or `.tf` calibration file cleanly (zero silent errors!).
     fn open_path(&mut self, path: PathBuf) {
         self.player.stop();
-
-        // Detect Triton `.tf` file quickly by extension
-        if path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("tf"))
-            .unwrap_or(false)
-        {
+        if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("tf")).unwrap_or(false) {
             match TransferFunction::from_file(&path) {
                 Ok(tf) => {
-                    self.log.info(
-                        Subsystem::Dsp,
-                        format!(
-                            "Loaded Triton .tf '{}' ({} points, {:.1}–{:.1} Hz)",
-                            tf.name,
-                            tf.freqs_hz.len(),
-                            tf.freqs_hz.first().copied().unwrap_or(0.0),
-                            tf.freqs_hz.last().copied().unwrap_or(0.0)
-                        ),
-                    );
+                    self.log.info(Subsystem::Dsp, format!("Loaded Triton .tf '{}' ({} points)", tf.name, tf.freqs_hz.len()));
                     self.loaded_tf = Some(tf);
                     self.cal_kind = UiCalKind::TritonTf;
                     self.dirty_dsp = true;
                 }
                 Err(e) => {
-                    self.log.error(
-                        Subsystem::Dsp,
-                        Some(path),
-                        None,
-                        format!("Failed to load .tf calibration: {}", e),
-                        Some("Expected 2-column ASCII table: freq_Hz  dB_offset".into()),
-                    );
+                    self.log.error(Subsystem::Dsp, Some(path), None, e.to_string(), None);
                     self.dock_open = true;
                     self.dock_tab = BottomDockTab::Console;
                 }
@@ -366,111 +354,35 @@ impl AquaSonicApp {
             return;
         }
 
-        // Magic-byte sniffing for binary LTSA vs universal audio
         match sniff_file(&path) {
-            Ok(ContainerKind::Ltsa) => match LtsaFile::read(&path) {
-                Ok(lf) => {
-                    if lf.header.nfft == 0 || lf.header.sample_rate == 0 || lf.header.nfreq() == 0 {
-                        self.log.error(
-                            Subsystem::Io,
-                            Some(path),
-                            None,
-                            format!(
-                                "LTSA header is degenerate (nfft={}, sample_rate={}, nfreq={})",
-                                lf.header.nfft,
-                                lf.header.sample_rate,
-                                lf.header.nfreq()
-                            ),
-                            None,
-                        );
-                        self.dock_open = true;
-                        self.dock_tab = BottomDockTab::Console;
-                        return;
-                    }
+            Ok(ContainerKind::Ltsa) => {
+                if let Ok(lf) = LtsaFile::read(&path) {
                     let nfreq = lf.header.nfreq();
                     let ntime = lf.data_db_i8.len() / nfreq.max(1);
-                    let freqs_hz = (0..nfreq)
-                        .map(|k| k as f64 * lf.header.sample_rate as f64 / lf.header.nfft as f64)
-                        .collect();
-                    let times_sec = (0..ntime)
-                        .map(|t| (t as f64 + 0.5) * lf.header.tave_sec as f64)
-                        .collect();
-                    let data_db_f32: Vec<f32> = lf.data_db_i8.iter().map(|&v| v as f32).collect();
-                    self.clear_audio_views();
-                    self.ltsa_span_sec = ntime as f64 * lf.header.tave_sec as f64;
-                    self.view_start_sec = 0.0;
-                    self.view_span_sec = self.ltsa_span_sec.clamp(0.1, 120.0);
-                    self.ltsa = Some(LtsaResult {
-                        freqs_hz,
-                        times_sec,
-                        nfreq,
-                        ntime,
-                        data_db_f32,
-                        data_db_i8: lf.data_db_i8,
-                    });
+                    let freqs_hz = (0..nfreq).map(|k| k as f64 * lf.header.sample_rate as f64 / lf.header.nfft as f64).collect();
+                    let times_sec = (0..ntime).map(|t| (t as f64 + 0.5) * lf.header.tave_sec as f64).collect();
+                    let data_db_f32 = lf.data_db_i8.iter().map(|&v| v as f32).collect();
+                    self.ltsa = Some(LtsaResult { freqs_hz, times_sec, nfreq, ntime, data_db_f32, data_db_i8: lf.data_db_i8 });
                     self.dirty_textures = true;
-                    self.log.info(
-                        Subsystem::Io,
-                        format!(
-                            "Opened Triton .ltsa v{} ({} cols x {} bins)",
-                            lf.header.version, ntime, nfreq
-                        ),
-                    );
-                    return;
+                    self.log.info(Subsystem::Io, format!("Opened Triton .ltsa v{} ({} cols)", lf.header.version, ntime));
                 }
-                Err(e) => {
-                    self.log
-                        .error(Subsystem::Io, Some(path), None, e.to_string(), None);
-                    self.dock_open = true;
-                    self.dock_tab = BottomDockTab::Console;
-                    return;
-                }
-            },
-            Ok(ContainerKind::Ltsa64) => match Ltsa64File::read(&path) {
-                Ok(lf) => {
+                return;
+            }
+            Ok(ContainerKind::Ltsa64) => {
+                if let Ok(lf) = Ltsa64File::read(&path) {
                     let nfreq = lf.header.nfreq as usize;
                     let ntime = lf.data_db_f32.len() / nfreq.max(1);
-                    let freqs_hz = (0..nfreq)
-                        .map(|k| k as f64 * lf.header.sample_rate as f64 / lf.header.nfft as f64)
-                        .collect();
-                    let times_sec = (0..ntime)
-                        .map(|t| (t as f64 + 0.5) * lf.header.tave_sec)
-                        .collect();
-                    let data_db_i8 = lf
-                        .data_db_f32
-                        .iter()
-                        .map(|&v| v.round().clamp(-128.0, 127.0) as i8)
-                        .collect();
-                    self.clear_audio_views();
-                    self.ltsa_span_sec = ntime as f64 * lf.header.tave_sec;
-                    self.view_start_sec = 0.0;
-                    self.view_span_sec = self.ltsa_span_sec.clamp(0.1, 120.0);
-                    self.ltsa = Some(LtsaResult {
-                        freqs_hz,
-                        times_sec,
-                        nfreq,
-                        ntime,
-                        data_db_f32: lf.data_db_f32,
-                        data_db_i8,
-                    });
+                    let freqs_hz = (0..nfreq).map(|k| k as f64 * lf.header.sample_rate as f64 / lf.header.nfft as f64).collect();
+                    let times_sec = (0..ntime).map(|t| (t as f64 + 0.5) * lf.header.tave_sec).collect();
+                    let data_db_i8 = lf.data_db_f32.iter().map(|&v| v.round().clamp(-128.0, 127.0) as i8).collect();
+                    self.ltsa = Some(LtsaResult { freqs_hz, times_sec, nfreq, ntime, data_db_f32: lf.data_db_f32, data_db_i8 });
                     self.dirty_textures = true;
-                    self.log.info(
-                        Subsystem::Io,
-                        format!("Opened AquaSonic .ltsa64 ({} cols x {} bins)", ntime, nfreq),
-                    );
-                    return;
+                    self.log.info(Subsystem::Io, format!("Opened AquaSonic .ltsa64 ({} cols)", ntime));
                 }
-                Err(e) => {
-                    self.log
-                        .error(Subsystem::Io, Some(path), None, e.to_string(), None);
-                    self.dock_open = true;
-                    self.dock_tab = BottomDockTab::Console;
-                    return;
-                }
-            },
+                return;
+            }
             Err(e) => {
-                self.log
-                    .error(Subsystem::Io, Some(path), None, e.to_string(), None);
+                self.log.error(Subsystem::Io, Some(path), None, e.to_string(), None);
                 self.dock_open = true;
                 self.dock_tab = BottomDockTab::Console;
                 return;
@@ -478,54 +390,14 @@ impl AquaSonicApp {
             _ => {}
         }
 
-        // Open any audio format via UniversalAudioSource
         match UniversalAudioSource::open(&path, &self.log) {
             Ok(src) => {
                 let dur = src.meta.duration_sec.max(0.01);
                 let nyq = src.meta.sample_rate as f64 * 0.5;
-                let health = match src.inspect_health() {
-                    Ok(h) => Some(h),
-                    Err(e) => {
-                        self.log.warn(
-                            Subsystem::Io,
-                            Some(path.clone()),
-                            None,
-                            format!("File health inspection failed: {}", e),
-                            None,
-                        );
-                        None
-                    }
-                };
-                let mm = match WaveformMipmap::build_streaming(&src, 0) {
-                    Ok(m) => Some(m),
-                    Err(e) => {
-                        self.log.warn(
-                            Subsystem::Io,
-                            Some(path.clone()),
-                            None,
-                            format!("Waveform mipmap build failed: {}", e),
-                            Some("Waveform panel will be empty; spectrogram still works.".into()),
-                        );
-                        None
-                    }
-                };
-                if !self.selections.is_empty() {
-                    self.log.warn(
-                        Subsystem::Ui,
-                        None,
-                        None,
-                        format!(
-                            "{} selection(s) from a previous file/session are still in the table.",
-                            self.selections.len()
-                        ),
-                        Some(
-                            "Clear All in the Selection Table if they do not belong to this file."
-                                .into(),
-                        ),
-                    );
-                }
-                let arc_src = Arc::new(src);
-                let pager = PagedAudioEngine::with_default_budgets(arc_src.clone());
+                let health = src.inspect_health().ok();
+                let mm = WaveformMipmap::build_streaming(&src, 0).ok();
+                self.minimap_buckets = mm.as_ref().map(|m| m.query_envelope(0, src.meta.total_frames, 700)).unwrap_or_default();
+                let pager = PagedAudioEngine::with_memory_config(Arc::new(src), &self.mem_cfg);
 
                 self.view_start_sec = 0.0;
                 self.view_span_sec = dur.min(15.0);
@@ -537,19 +409,11 @@ impl AquaSonicApp {
                 self.pager = Some(pager);
                 self.mipmap = mm;
                 self.health = health;
-
-                // Compute overview LTSA cleanly (bounded to first 10 min if massive file; full BatchLTSA via CLI/Export)
                 self.recompute_overview_ltsa();
                 self.dirty_dsp = true;
             }
             Err(e) => {
-                self.log.error(
-                    Subsystem::Io,
-                    Some(path),
-                    None,
-                    format!("Could not open audio file: {}", e),
-                    Some("Check file permissions or inspect header bytes in Console.".into()),
-                );
+                self.log.error(Subsystem::Io, Some(path), None, format!("Failed to open audio: {}", e), None);
                 self.dock_open = true;
                 self.dock_tab = BottomDockTab::Console;
             }
@@ -559,63 +423,22 @@ impl AquaSonicApp {
     fn recompute_overview_ltsa(&mut self) {
         let Some(ref pager) = self.pager else { return };
         let sr = pager.source.meta.sample_rate as f64;
-        let total = pager.source.meta.total_frames;
-        let max_frames = total.min((sr * 600.0) as u64) as usize;
-        if (max_frames as u64) < total {
-            self.log.warn(
-                Subsystem::Dsp,
-                None,
-                None,
-                format!(
-                    "Overview LTSA covers only the first {:.0} s of {:.0} s (bounded for responsiveness).",
-                    max_frames as f64 / sr,
-                    total as f64 / sr
-                ),
-                Some("Use the CLI BatchLTSA for a full-file LTSA.".into()),
-            );
-        }
-        match pager.read_cached_window(self.active_channel, 0, max_frames) {
-            Ok(samples) => {
-                let dur = samples.len() as f64 / sr;
-                let tave = if dur < 20.0 {
-                    (dur / 40.0).max(0.1)
-                } else {
-                    self.ltsa_tave_sec.max(0.5)
-                };
-                let cal = self.active_calibration();
-                match compute_ltsa_columns(
-                    &samples,
-                    sr,
-                    &LtsaConfig {
-                        tave_sec: tave,
-                        nfft: self.spec_cfg.nfft.min(1024),
-                        window: self.spec_cfg.window,
-                        detrend_mean: true,
-                    },
-                    &cal,
-                    pager.source.meta.sample_repr,
-                ) {
-                    Ok(res) => {
-                        self.ltsa_span_sec = res.ntime as f64 * tave;
-                        self.ltsa = Some(res);
-                        self.dirty_textures = true;
-                    }
-                    Err(e) => self.log.error(
-                        Subsystem::Dsp,
-                        None,
-                        None,
-                        format!("Overview LTSA failed: {}", e),
-                        None,
-                    ),
-                }
+        // Dynamically scales with user's chosen RAM budget!
+        let max_frames = pager.source.meta.total_frames.min(self.mem_cfg.max_overview_ltsa_frames()) as usize;
+        if let Ok(samples) = pager.read_cached_window(self.active_channel, 0, max_frames) {
+            let dur = samples.len() as f64 / sr;
+            let tave = if dur < 20.0 { (dur / 40.0).max(0.1) } else { self.ltsa_tave_sec.max(0.5) };
+            let cal = self.active_calibration();
+            if let Ok(res) = compute_ltsa_columns(
+                &samples,
+                sr,
+                &LtsaConfig { tave_sec: tave, nfft: self.spec_cfg.nfft.min(1024), window: self.spec_cfg.window, detrend_mean: true },
+                &cal,
+                pager.source.meta.sample_repr,
+            ) {
+                self.ltsa = Some(res);
+                self.dirty_textures = true;
             }
-            Err(e) => self.log.error(
-                Subsystem::Io,
-                None,
-                None,
-                format!("Overview LTSA read failed: {}", e),
-                None,
-            ),
         }
     }
 
@@ -627,202 +450,74 @@ impl AquaSonicApp {
         let total_dur = pager.source.meta.duration_sec.max(1e-3);
 
         self.view_span_sec = self.view_span_sec.clamp(0.05, total_dur);
-        self.view_start_sec = self
-            .view_start_sec
-            .clamp(0.0, (total_dur - self.view_span_sec).max(0.0));
+        self.view_start_sec = self.view_start_sec.clamp(0.0, (total_dur - self.view_span_sec).max(0.0));
 
-        // Hard low-RAM safety cap per single viewport decode. Clamp the
-        // span itself so the time axis never claims more than the
-        // spectrogram actually contains (draft stretched capped data
-        // across the full requested span — wrong times at high fs).
-        let max_span = 2_000_000.0 / sr;
-        if self.view_span_sec > max_span && total_dur > max_span {
-            self.log.warn(
-                Subsystem::Dsp,
-                None,
-                None,
-                format!(
-                    "Viewport clamped to {:.2} s (2M-frame decode cap at {:.0} Hz).",
-                    max_span, sr
-                ),
-                None,
-            );
-            self.view_span_sec = max_span;
-            self.view_start_sec = self
-                .view_start_sec
-                .clamp(0.0, (total_dur - self.view_span_sec).max(0.0));
-        }
         let start_frame = (self.view_start_sec * sr).round() as u64;
         let frame_count = ((self.view_span_sec * sr).round() as usize)
             .min(total_frames.saturating_sub(start_frame) as usize)
-            .min(2_000_000);
+            .min(self.mem_cfg.max_viewport_frames());
 
-        // Update waveform mipmap slice (< 0.5 ms!)
         if let Some(ref mm) = self.mipmap {
             let end_f = (start_frame + frame_count as u64).min(total_frames);
-            self.waveform_buckets = mm.query_envelope(start_frame, end_f, 1000);
+            self.waveform_buckets = mm.query_envelope(start_frame, end_f, 1100);
         }
 
-        let filter = self.active_filter();
-        let samples =
-            match pager.read_filtered_window(self.active_channel, start_frame, frame_count, filter)
-            {
-                Ok(s) => s,
-                Err(e) => {
-                    self.log
-                        .error(Subsystem::Dsp, None, None, e.to_string(), None);
-                    return;
-                }
-            };
-
+        let samples = match pager.read_filtered_window(self.active_channel, start_frame, frame_count, self.active_filter()) {
+            Ok(s) => s,
+            Err(e) => {
+                self.log.error(Subsystem::Dsp, None, None, e.to_string(), None);
+                return;
+            }
+        };
         if samples.len() < self.spec_cfg.nfft {
-            // Clear stale views instead of leaving the previous window's
-            // spectrogram/metrics on screen under a new time axis.
-            self.spec = None;
-            self.mel_db = None;
-            self.welch = None;
-            self.window_metrics = None;
-            self.window_eco = None;
-            self.spec_tex = None;
-            self.mel_tex = None;
-            self.log.warn(
-                Subsystem::Dsp,
-                None,
-                None,
-                format!(
-                    "Window has {} frames, fewer than NFFT {} — no spectrogram computed.",
-                    samples.len(),
-                    self.spec_cfg.nfft
-                ),
-                Some("Zoom out or reduce NFFT.".into()),
-            );
             return;
         }
 
         let cal = self.active_calibration();
         let repr = pager.source.meta.sample_repr;
-
-        match compute_spectrogram(&samples, sr, &self.spec_cfg, &cal, repr) {
-            Ok(spec) => {
-                // Auto-calibrate display dB bounds cleanly on first render if completely out of range
-                if let (Some(&lo), Some(&hi)) = (
-                    spec.psd_db_f32.iter().min_by(|a, b| a.total_cmp(b)),
-                    spec.psd_db_f32.iter().max_by(|a, b| a.total_cmp(b)),
-                ) {
-                    if hi < self.min_db || lo > self.max_db {
-                        self.min_db = (hi - 75.0).max(lo);
-                        self.max_db = hi;
-                    }
+        if let Ok(spec) = compute_spectrogram(&samples, sr, &self.spec_cfg, &cal, repr) {
+            if let (Some(&lo), Some(&hi)) = (
+                spec.psd_db_f32.iter().min_by(|a, b| a.total_cmp(b)),
+                spec.psd_db_f32.iter().max_by(|a, b| a.total_cmp(b)),
+            ) {
+                if hi < self.min_db || lo > self.max_db {
+                    self.min_db = (hi - 75.0).max(lo);
+                    self.max_db = hi;
                 }
-                let mel = compute_mel_spectrogram(&spec, self.n_mels, 20.0, sr * 0.5);
-                let eco = compute_ecoacoustic_indices(
-                    &spec,
-                    (1000.0, 2000.0),
-                    (2000.0, 8000.0),
-                    -50.0,
-                    10,
-                );
-                self.mel_db = Some(mel);
-                self.window_eco = Some(eco);
-                self.spec = Some(spec);
-                self.dirty_textures = true;
             }
-            Err(e) => self
-                .log
-                .error(Subsystem::Dsp, None, None, e.to_string(), None),
+            self.mel_db = Some(compute_mel_spectrogram(&spec, self.n_mels, 20.0, sr * 0.5));
+            self.window_eco = Some(compute_ecoacoustic_indices(&spec, (1000.0, 2000.0), (2000.0, 8000.0), -50.0, 10));
+            self.spec = Some(spec);
+            self.dirty_textures = true;
         }
-
-        match compute_welch_psd(&samples, sr, &self.spec_cfg, &cal, repr) {
-            Ok(w) => self.welch = Some(w),
-            Err(e) => self.log.error(
-                Subsystem::Dsp,
-                None,
-                None,
-                format!("Welch PSD failed: {}", e),
-                None,
-            ),
+        if let Ok(w) = compute_welch_psd(&samples, sr, &self.spec_cfg, &cal, repr) {
+            self.welch = Some(w);
         }
-        match compute_selection_metrics(&samples, sr, &self.spec_cfg, &cal, repr) {
-            Ok(m) => self.window_metrics = Some(m),
-            Err(e) => self.log.error(
-                Subsystem::Dsp,
-                None,
-                None,
-                format!("Window metrics failed: {}", e),
-                None,
-            ),
+        if let Ok(m) = compute_selection_metrics(&samples, sr, &self.spec_cfg, &cal, repr) {
+            self.window_metrics = Some(m);
         }
     }
 
     fn refresh_gpu_textures(&mut self, ctx: &egui::Context) {
         self.dirty_textures = false;
-        if self.max_db < self.min_db + 1.0 {
-            self.max_db = self.min_db + 1.0;
-        }
-        let nyq = self
-            .pager
-            .as_ref()
-            .map(|p| p.source.meta.sample_rate as f64 * 0.5)
-            .unwrap_or(24_000.0);
         if let Some(ref ltsa) = self.ltsa {
-            let img = render_db_matrix_to_image(
-                &ltsa.data_db_f32,
-                ltsa.ntime,
-                ltsa.nfreq,
-                self.min_db,
-                self.max_db,
-                self.brightness_db,
-                self.contrast_pct,
-                false,
-                nyq,
-                self.colormap,
-            );
+            let img = render_db_matrix_to_image(&ltsa.data_db_f32, ltsa.ntime, ltsa.nfreq, self.min_db, self.max_db, self.brightness_db, self.contrast_pct, false, self.colormap);
             match &mut self.ltsa_tex {
                 Some(h) => h.set(img, TextureOptions::LINEAR),
-                None => {
-                    self.ltsa_tex = Some(ctx.load_texture("ltsa_tex", img, TextureOptions::LINEAR))
-                }
+                None => self.ltsa_tex = Some(ctx.load_texture("ltsa_tex", img, TextureOptions::LINEAR)),
             }
         }
         if let Some(ref spec) = self.spec {
-            let img = render_db_matrix_to_image(
-                &spec.psd_db_f32,
-                spec.ntime,
-                spec.nfreq,
-                self.min_db,
-                self.max_db,
-                self.brightness_db,
-                self.contrast_pct,
-                self.log_freq,
-                nyq,
-                self.colormap,
-            );
+            let img = render_db_matrix_to_image(&spec.psd_db_f32, spec.ntime, spec.nfreq, self.min_db, self.max_db, self.brightness_db, self.contrast_pct, self.log_freq, self.colormap);
             match &mut self.spec_tex {
                 Some(h) => h.set(img, TextureOptions::LINEAR),
-                None => {
-                    self.spec_tex = Some(ctx.load_texture("spec_tex", img, TextureOptions::LINEAR))
-                }
+                None => self.spec_tex = Some(ctx.load_texture("spec_tex", img, TextureOptions::LINEAR)),
             }
-
             if let Some(ref mel) = self.mel_db {
-                let m_img = render_db_matrix_to_image(
-                    mel,
-                    spec.ntime,
-                    self.n_mels,
-                    self.min_db - 20.0,
-                    self.max_db - 10.0,
-                    self.brightness_db,
-                    self.contrast_pct,
-                    false,
-                    nyq,
-                    self.colormap,
-                );
+                let m_img = render_db_matrix_to_image(mel, spec.ntime, self.n_mels, self.min_db - 20.0, self.max_db - 10.0, self.brightness_db, self.contrast_pct, false, self.colormap);
                 match &mut self.mel_tex {
                     Some(h) => h.set(m_img, TextureOptions::LINEAR),
-                    None => {
-                        self.mel_tex =
-                            Some(ctx.load_texture("mel_tex", m_img, TextureOptions::LINEAR))
-                    }
+                    None => self.mel_tex = Some(ctx.load_texture("mel_tex", m_img, TextureOptions::LINEAR)),
                 }
             }
         }
@@ -831,224 +526,211 @@ impl AquaSonicApp {
     fn play_range(&mut self, start_sec: f64, dur_sec: f64) {
         let Some(ref pager) = self.pager else { return };
         let sr = pager.source.meta.sample_rate as f64;
-        let start_frame = (start_sec * sr).round() as u64;
-        let want_frames = (dur_sec * sr).round() as usize;
-        if want_frames > 4_000_000 {
-            self.log.warn(
-                Subsystem::Audio,
-                None,
-                None,
-                format!(
-                    "Playback truncated to {:.2} s (4M-frame buffer cap); requested {:.2} s.",
-                    4_000_000.0 / sr,
-                    dur_sec
-                ),
-                None,
-            );
-        }
-        let frames = want_frames.min(4_000_000);
-        let filter = self.active_filter();
-        match pager.read_filtered_window(self.active_channel, start_frame, frames, filter) {
-            Ok(samples) => {
-                if let Err(e) =
-                    self.player
-                        .play_samples(&samples, sr, start_sec, self.playback_settings)
-                {
-                    self.log.error(
-                        Subsystem::Audio,
-                        None,
-                        None,
-                        format!("Playback failed: {}", e),
-                        Some("Verify system audio output device is connected.".into()),
-                    );
-                }
+        let s0 = (start_sec * sr).round() as u64;
+        let frames = ((dur_sec * sr).round() as usize).min(self.mem_cfg.max_viewport_frames());
+        if let Ok(samples) = pager.read_filtered_window(self.active_channel, s0, frames, self.active_filter()) {
+            if let Err(e) = self.player.play_samples(&samples, sr, start_sec, self.playback_settings) {
+                self.log.error(Subsystem::Audio, None, None, e.to_string(), None);
             }
-            Err(e) => self
-                .log
-                .error(Subsystem::Audio, None, None, e.to_string(), None),
         }
     }
 
-    fn run_gui_detector(&mut self, mode: &str) {
-        let Some(ref pager) = self.pager else {
-            self.log.warn(
-                Subsystem::Detect,
-                None,
-                None,
-                format!("{} detector: open an audio file first.", mode),
-                None,
-            );
-            return;
-        };
+    fn apply_canvas_action(&mut self, action: CanvasAction, total_dur: f64) {
+        match action {
+            CanvasAction::JumpToTime(center) => {
+                self.view_start_sec = (center - 0.5 * self.view_span_sec).clamp(0.0, (total_dur - self.view_span_sec).max(0.0));
+                self.dirty_dsp = true;
+            }
+            CanvasAction::ZoomTime { factor, anchor_sec } => {
+                let new_span = (self.view_span_sec * factor).clamp(0.05, total_dur.max(0.1));
+                let rel = (anchor_sec - self.view_start_sec) / self.view_span_sec.max(1e-6);
+                self.view_span_sec = new_span;
+                self.view_start_sec = (anchor_sec - rel * new_span).clamp(0.0, (total_dur - new_span).max(0.0));
+                self.dirty_dsp = true;
+            }
+            CanvasAction::AdjustDbRange { delta_min, delta_max } => {
+                self.min_db = (self.min_db + delta_min).clamp(-150.0, self.max_db - 5.0);
+                self.max_db = (self.max_db + delta_max).clamp(self.min_db + 5.0, 220.0);
+                self.dirty_textures = true;
+            }
+            CanvasAction::NewSelection { start_sec, end_sec, low_hz, high_hz } => {
+                let src = self.pager.as_ref().map(|p| p.source.meta.path.display().to_string()).unwrap_or_else(|| "manual".into());
+                self.selections.push(SelectionRecord {
+                    id: (self.selections.len() + 1) as i64,
+                    deployment_id: "MANUAL".into(),
+                    source_file: src,
+                    channel: (self.active_channel + 1) as u16,
+                    begin_time_sec: start_sec,
+                    end_time_sec: end_sec,
+                    low_freq_hz: low_hz,
+                    high_freq_hz: high_hz,
+                    label: self.new_sel_label.clone(),
+                    confidence: 1.0,
+                    detector_source: "ManualBox".into(),
+                    review_status: ReviewStatus::Confirmed,
+                    spl_rms_db: None,
+                    peak_freq_hz: None,
+                    notes: "User selection".into(),
+                    created_utc: Utc::now(),
+                });
+            }
+            CanvasAction::None => {}
+        }
+    }
+
+    fn run_detector(&mut self, mode: &str) {
+        let Some(ref pager) = self.pager else { return };
         let sr = pager.source.meta.sample_rate as f64;
-        let start_frame = (self.view_start_sec * sr).round() as u64;
-        let frames = ((self.view_span_sec * sr).round() as usize).min(2_000_000);
+        let s0 = (self.view_start_sec * sr).round() as u64;
+        let frames = ((self.view_span_sec * sr).round() as usize).min(self.mem_cfg.max_viewport_frames());
         let src_name = pager.source.meta.path.display().to_string();
         let ch1 = (self.active_channel + 1) as u16;
 
+        let mut offset = self.view_start_sec;
         let events = match mode {
             "BLED" => {
-                let Some(ref spec) = self.spec else {
-                    self.log.warn(
-                        Subsystem::Detect,
-                        None,
-                        None,
-                        "BLED: no spectrogram computed for this window yet.",
-                        None,
-                    );
-                    return;
-                };
-                run_bled(
-                    spec,
-                    &BledConfig {
-                        low_freq_hz: self.det_low_hz,
-                        high_freq_hz: self.det_high_hz,
-                        snr_threshold_db: self.det_snr_db,
-                        ..Default::default()
-                    },
-                )
+                let Some(ref sp) = self.spec else { return };
+                run_bled(sp, &BledConfig { low_freq_hz: self.det_low_hz, high_freq_hz: self.det_high_hz, snr_threshold_db: self.det_snr_db, ..Default::default() })
             }
-            "SPICE" => {
-                let samples =
-                    match pager.read_cached_window(self.active_channel, start_frame, frames) {
-                        Ok(s) => s,
-                        Err(e) => {
-                            self.log
-                                .error(Subsystem::Detect, None, None, e.to_string(), None);
-                            return;
-                        }
-                    };
-                // Per-mode defaults (as in the Phase 2 CLI fix): the
-                // shared 500-4000 Hz UI band silently crippled click
-                // detection, and .max(4.0) silently rewrote the
-                // threshold. Effective parameters are logged below.
-                let nyq = sr * 0.5;
-                let (lo, hi) = if nyq > 10_000.0 {
-                    (10_000.0, 90_000.0f64.min(nyq * 0.95))
-                } else {
-                    (self.det_low_hz, self.det_high_hz)
-                };
-                self.log.info(
-                    Subsystem::Detect,
-                    format!(
-                        "SPICE effective band {:.0}-{:.0} Hz, TKEO MAD multiplier {:.1}",
-                        lo, hi, self.det_snr_db
-                    ),
-                );
-                match run_spice_click_detector(
-                    &samples,
-                    sr,
-                    &SpiceClickConfig {
-                        low_freq_hz: lo,
-                        high_freq_hz: hi,
-                        tkeo_mad_multiplier: self.det_snr_db,
-                        ..Default::default()
-                    },
-                ) {
-                    Ok(clicks) => clicks.into_iter().map(|c| c.event).collect(),
-                    Err(e) => {
-                        self.log
-                            .error(Subsystem::Detect, None, None, e.to_string(), None);
-                        return;
+            "WHISTLE" => {
+                let Some(ref sp) = self.spec else { return };
+                run_whistle_and_moan(sp, &WhistleMoanConfig { low_freq_hz: self.det_low_hz, high_freq_hz: self.det_high_hz, snr_threshold_db: self.det_snr_db, ..Default::default() })
+                    .into_iter()
+                    .map(|c| c.event)
+                    .collect()
+            }
+            "GPL" => {
+                let Some(ref sp) = self.spec else { return };
+                run_gpl_detector(sp, &GplConfig { low_freq_hz: self.det_low_hz, high_freq_hz: self.det_high_hz, threshold_multiplier: self.det_snr_db.max(3.0), ..Default::default() })
+            }
+            "SPICE_PAMGUARD" => {
+                let Ok(samples) = pager.read_cached_window(self.active_channel, s0, frames) else { return };
+                match run_spice_click_detector(&samples, sr, &SpiceClickConfig { low_freq_hz: self.det_low_hz, high_freq_hz: self.det_high_hz, tkeo_mad_multiplier: self.det_snr_db.max(4.0), ..Default::default() }) {
+                    Ok(clicks) => {
+                        let mut cls = classify_clicks_pamguard(&samples, sr, &clicks, self.pamguard_click_preset);
+                        let trains = identify_click_trains(&mut cls, 500.0, 0.25, 3);
+                        let clusters = chinese_whispers_cluster_clicks(&mut cls, 0.72, 12);
+                        let evs = cls.iter().map(|c| {
+                            let mut e = c.click.event.clone();
+                            e.label = c.species_class.clone();
+                            e.notes = format!("ratio={:.1}dB sweep={:.1}kHz/ms", c.test_control_ratio_db, c.sweep_rate_khz_per_ms);
+                            e
+                        }).collect();
+                        self.classified_clicks = cls;
+                        self.log.info(Subsystem::Detect, format!("PAMGuard Click Classifier: {} clicks, {} CTI trains, {} Chinese Whispers clusters.", self.classified_clicks.len(), trains, clusters));
+                        evs
                     }
+                    Err(e) => { self.log.error(Subsystem::Detect, None, None, e.to_string(), None); return; }
                 }
             }
+            "AIRGUN" => {
+                let Ok(samples) = pager.read_cached_window(self.active_channel, s0, frames) else { return };
+                match run_airgun_detector(&samples, sr, &AirgunConfig { mad_multiplier: self.det_snr_db.max(3.0), ..Default::default() }) {
+                    Ok(e) => e,
+                    Err(e) => { self.log.error(Subsystem::Detect, None, None, e.to_string(), None); return; }
+                }
+            }
+            "FINWHALE" => {
+                offset = 0.0;
+                let Some(ref ltsa) = self.ltsa else { return };
+                let fw = run_fin_whale_index(ltsa, &FinWhaleConfig::default());
+                let bouts = fw.bouts.clone();
+                self.fin_whale_res = Some(fw);
+                bouts
+            }
             "SHIP" => {
-                let Some(ref ltsa) = self.ltsa else {
-                    self.log.warn(
-                        Subsystem::Detect,
-                        None,
-                        None,
-                        "Ship: no LTSA available yet.",
-                        None,
-                    );
+                offset = 0.0;
+                let Some(ref ltsa) = self.ltsa else { return };
+                run_ship_detector(ltsa, &ShipDetectorConfig { snr_threshold_db: self.det_snr_db, min_duration_sec: 10.0, ..Default::default() })
+            }
+            "BLUE_BCALL" => {
+                let Some(ref sp) = self.spec else { return };
+                let dt = if sp.times_sec.len() > 1 { sp.times_sec[1] - sp.times_sec[0] } else { 0.05 };
+                if let Some((k_lo, cols, bins, tpl)) = generate_blue_whale_bcall_template(&sp.freqs_hz, dt) {
+                    run_template_match(sp, k_lo, cols, bins, &tpl, &TemplateMatchConfig { min_score: 0.60, label: "BlueWhale_BCall".into(), ..Default::default() })
+                } else { Vec::new() }
+            }
+            "FISH_KERNEL" => {
+                let Some(ref sp) = self.spec else { return };
+                let dt = if sp.times_sec.len() > 1 { sp.times_sec[1] - sp.times_sec[0] } else { 0.05 };
+                if let Some((k_lo, cols, bins, tpl)) = generate_fish_chorus_template(&sp.freqs_hz, dt) {
+                    run_template_match(sp, k_lo, cols, bins, &tpl, &TemplateMatchConfig { min_score: 0.60, label: "Fish_Chorus".into(), ..Default::default() })
+                } else { Vec::new() }
+            }
+            "XCORR_SELECTED" => {
+                let (Some(ref sp), Some(row_i)) = (&self.spec, self.selected_row) else {
+                    self.log.warn(Subsystem::Detect, None, None, "Select a row in Selection Table first to use it as a template!", None);
                     return;
                 };
-                // Background window scaled to the LTSA actually in
-                // memory (draft kept the 3600 s default against a
-                // <=600 s overview, self-masking every transit).
-                let bg = (self.ltsa_span_sec / 3.0).clamp(30.0, 3600.0);
-                self.log.info(
-                    Subsystem::Detect,
-                    format!(
-                        "Ship effective band 20-500 Hz, threshold {:.1} dB, background {:.0} s over {:.0} s LTSA",
-                        self.det_snr_db, bg, self.ltsa_span_sec
-                    ),
-                );
-                run_ship_detector(
-                    ltsa,
-                    &ShipDetectorConfig {
-                        low_freq_hz: 20.0,
-                        high_freq_hz: 500.0,
-                        snr_threshold_db: self.det_snr_db,
-                        background_window_sec: bg,
-                        min_duration_sec: 10.0,
-                        ..Default::default()
-                    },
-                )
+                let Some(sel) = self.selections.get(row_i) else { return };
+                let t0 = sp.times_sec.partition_point(|&t| t + self.view_start_sec < sel.begin_time_sec);
+                let t1 = sp.times_sec.partition_point(|&t| t + self.view_start_sec <= sel.end_time_sec).clamp(t0 + 2, sp.ntime);
+                let k0 = sp.freqs_hz.partition_point(|&f| f < sel.low_freq_hz);
+                let k1 = sp.freqs_hz.partition_point(|&f| f <= sel.high_freq_hz).clamp(k0 + 2, sp.nfreq);
+                let (cols, bins) = (t1 - t0, k1 - k0);
+                let mut tpl = Vec::with_capacity(cols * bins);
+                for c in 0..cols {
+                    let base = (t0 + c) * sp.nfreq + k0;
+                    tpl.extend_from_slice(&sp.psd_db_f32[base..base + bins]);
+                }
+                run_template_match(sp, k0, cols, bins, &tpl, &TemplateMatchConfig { min_score: 0.68, label: format!("{}_Match", sel.label), ..Default::default() })
+            }
+            "PAMGUARD_DL" => {
+                let (Some(ref sess), Some(ref man)) = (&self.ai_studio.loaded_session, &self.ai_studio.loaded_manifest) else {
+                    self.log.warn(Subsystem::Ai, None, None, "Load an ONNX model in AI Studio first to run PAMGuard DL transforms.", None);
+                    return;
+                };
+                let Ok(samples) = pager.read_cached_window(self.active_channel, s0, frames) else { return };
+                let cfg = PamGuardTransformConfig::for_framework(self.pamguard_dl_fw);
+                match run_pamguard_dl_pipeline(&samples, sr, sess, &cfg, &man.labels) {
+                    Ok(e) => e,
+                    Err(e) => { self.log.error(Subsystem::Ai, None, None, e.to_string(), None); return; }
+                }
             }
             _ => {
-                let samples = match pager.read_filtered_window(
-                    self.active_channel,
-                    start_frame,
-                    frames,
-                    self.active_filter(),
-                ) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        self.log
-                            .error(Subsystem::Detect, None, None, e.to_string(), None);
-                        return;
-                    }
-                };
-                run_vad_segmenter(
-                    &samples,
-                    sr,
-                    &VadConfig {
-                        threshold_db: self.det_snr_db,
-                        ..Default::default()
-                    },
-                )
+                let Ok(samples) = pager.read_filtered_window(self.active_channel, s0, frames, self.active_filter()) else { return };
+                run_vad_segmenter(&samples, sr, &VadConfig { threshold_db: self.det_snr_db, ..Default::default() })
             }
         };
 
-        let offset = if mode == "SHIP" {
-            0.0
-        } else {
-            self.view_start_sec
-        };
-        let count = events.len();
+        let n = events.len();
         for mut ev in events {
             ev.start_sec += offset;
             ev.end_sec += offset;
-            self.selections.push(SelectionRecord::from_detection(
-                "WORKSPACE",
-                &src_name,
-                ch1,
-                &ev,
-            ));
+            self.selections.push(SelectionRecord::from_detection("WORKSPACE", &src_name, ch1, &ev));
         }
-        self.log.info(
-            Subsystem::Detect,
-            format!(
-                "{} detector added {} event(s) to Selection Table.",
-                mode, count
-            ),
-        );
+        self.log.info(Subsystem::Detect, format!("{} added {} detection(s).", mode, n));
         self.dock_open = true;
         self.dock_tab = BottomDockTab::SelectionTable;
+    }
+
+    fn compute_stereo_bearings_for_selections(&mut self) {
+        let Some(ref pager) = self.pager else { return };
+        if pager.source.meta.num_channels < 2 {
+            self.log.warn(Subsystem::Detect, None, None, "TDOA Bearing requires a stereo / multi-channel (>=2 ch) recording.", None);
+            return;
+        }
+        let sr = pager.source.meta.sample_rate as f64;
+        self.bearings_bt.clear();
+        for sel in &mut self.selections {
+            let s0 = (sel.begin_time_sec * sr).round() as u64;
+            let len = (((sel.end_time_sec - sel.begin_time_sec).clamp(0.01, 2.0)) * sr).round() as usize;
+            if let (Ok(c0), Ok(c1)) = (pager.read_cached_window(0, s0, len), pager.read_cached_window(1, s0, len)) {
+                if let Some(b) = estimate_tdoa_bearing(&c0, &c1, sr, self.tdoa_spacing_m, self.tdoa_sound_speed) {
+                    sel.notes = format!("Bearing={:.1} deg (r={:.2})", b.bearing_deg, b.correlation_peak);
+                    self.bearings_bt.push((sel.begin_time_sec, b.bearing_deg, sel.label.clone()));
+                }
+            }
+        }
+        self.log.info(Subsystem::Detect, format!("Computed {} stereo TDOA bearings (spacing={} m).", self.bearings_bt.len(), self.tdoa_spacing_m));
     }
 
     fn build_report_bundle(&self) -> Option<AnalysisReportBundle> {
         let pager = self.pager.as_ref()?;
         let cal = self.active_calibration();
-        let decidecades = self
-            .welch
-            .as_ref()
-            .map(|w| compute_decidecade_bands(&w.freqs_hz, &w.psd_db))
-            .unwrap_or_default();
+        let decidecades = self.welch.as_ref().map(|w| compute_decidecade_bands(&w.freqs_hz, &w.psd_db)).unwrap_or_default();
         Some(AnalysisReportBundle {
-            title: "AquaSonic Workbench Session Report".into(),
+            title: "AquaSonic v1.0.0 (2027) Scientific Analysis Report".into(),
             source_file: pager.source.meta.path.display().to_string(),
             container_name: pager.source.meta.container.display_name().into(),
             sample_rate: pager.source.meta.sample_rate,
@@ -1066,8 +748,11 @@ impl AquaSonicApp {
 
 impl eframe::App for AquaSonicApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Active Learning shortcuts: Y confirm / N reject selected row,
-        // never while typing in a text field.
+        if self.player.is_playing() || self.live_input.is_active() {
+            ctx.request_repaint();
+        }
+
+        // Active Learning Y/N keyboard triage shortcuts
         if !ctx.wants_keyboard_input() {
             if let Some(idx) = self.selected_row {
                 if ctx.input(|i| i.key_pressed(egui::Key::Y)) {
@@ -1083,22 +768,9 @@ impl eframe::App for AquaSonicApp {
                 }
             }
         }
-        if let Some(path) = self.initial_path.take() {
-            self.open_path(path);
-        }
-        // Keep playhead animating smoothly at 60 FPS during playback
-        if self.player.is_playing() {
-            ctx.request_repaint();
-        }
 
-        // Native Drag-and-Drop anywhere on the window!
-        let dropped: Vec<PathBuf> = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .filter_map(|f| f.path.clone())
-                .collect()
-        });
+        // Native Drag-and-Drop
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         for p in dropped {
             self.open_path(p);
         }
@@ -1110,118 +782,76 @@ impl eframe::App for AquaSonicApp {
             self.refresh_gpu_textures(ctx);
         }
 
-        // === TOP MENU & TRANSPORT BAR ===
-        egui::TopBottomPanel::top("top_toolbar").show(ctx, |ui| {
+        let accent = self.theme.accent();
+        let total_dur = self.pager.as_ref().map(|p| p.source.meta.duration_sec).or_else(|| self.ltsa.as_ref().and_then(|l| l.times_sec.last().copied())).unwrap_or(10.0);
+        let nyq = self.pager.as_ref().map(|p| p.source.meta.sample_rate as f64 * 0.5).unwrap_or(24_000.0);
+        let view_end = (self.view_start_sec + self.view_span_sec).min(total_dur.max(self.view_start_sec + 0.01));
+        let playhead = self.player.is_playing().then(|| self.player.playhead_sec());
+
+        // =========================================================================
+        // TOP STUDIO TOOLBAR (Workspace Selector, Theme, RAM Control, Multi-Window, Transport)
+        // =========================================================================
+        egui::TopBottomPanel::top("studio_top_bar").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    RichText::new("AquaSonic")
-                        .strong()
-                        .size(15.0)
-                        .color(Color32::from_rgb(90, 200, 255)),
-                );
+                ui.label(RichText::new("AquaSonic v1.0").strong().size(15.0).color(accent));
                 ui.separator();
 
-                if ui.button("Open Audio / LTSA").clicked() {
-                    if let Some(p) = rfd::FileDialog::new()
-                        .set_title("Open Any Audio File or Triton LTSA")
-                        .pick_file()
-                    {
+                if ui.button("📂 Open").clicked() {
+                    if let Some(p) = rfd::FileDialog::new().set_title("Open Any Audio / LTSA / .tf").pick_file() {
                         self.open_path(p);
                     }
                 }
-                if ui.button("Load .tf").clicked() {
-                    if let Some(p) = rfd::FileDialog::new()
-                        .set_title("Load Triton Hydrophone Transfer Function (.tf)")
-                        .pick_file()
-                    {
-                        self.open_path(p);
-                    }
-                }
-                if ui.button("Import Raven TSV").clicked() {
-                    if let Some(p) = rfd::FileDialog::new()
-                        .set_title("Import Cornell Raven Pro Selection Table")
-                        .pick_file()
-                    {
-                        let src = self
-                            .pager
-                            .as_ref()
-                            .map(|pg| pg.source.meta.path.display().to_string())
-                            .unwrap_or_else(|| "imported".into());
-                        match import_raven_tsv(&p, "RAVEN_IMPORT", &src) {
-                            Ok(rows) => {
-                                let n = rows.len();
-                                self.selections.extend(rows);
-                                self.log.info(
-                                    Subsystem::Store,
-                                    format!("Imported {} selections from Raven TSV.", n),
-                                );
-                            }
-                            Err(e) => {
-                                self.log
-                                    .error(Subsystem::Store, Some(p), None, e.to_string(), None)
-                            }
+                if ui.button("📥 Raven TSV").clicked() {
+                    if let Some(p) = rfd::FileDialog::new().set_title("Import Raven Selection Table").pick_file() {
+                        let src = self.pager.as_ref().map(|pg| pg.source.meta.path.display().to_string()).unwrap_or_else(|| "imported".into());
+                        if let Ok(rows) = import_raven_tsv(&p, "RAVEN", &src) {
+                            self.selections.extend(rows);
                         }
                     }
                 }
-
                 ui.separator();
 
-                // Audio Transport Controls
-                if ui.button("▶ Play Window").clicked() {
-                    self.play_range(self.view_start_sec, self.view_span_sec);
+                // User-Selectable Interface Mode Picker!
+                egui::ComboBox::from_id_salt("workspace_mode_pick")
+                    .selected_text(format!("Interface: {}", self.workspace.name()))
+                    .show_ui(ui, |ui| {
+                        for m in WorkspaceInterface::ALL {
+                            ui.selectable_value(&mut self.workspace, m, m.name());
+                        }
+                    });
+
+                // User-Selectable Multi-Window Pop-Out Menu!
+                ui.menu_button("⧉ Pop Out Windows", |ui| {
+                    ui.checkbox(&mut self.detached.spectrogram, "Detached Spectrogram Window");
+                    ui.checkbox(&mut self.detached.ltsa, "Detached LTSA Overview Window");
+                    ui.checkbox(&mut self.detached.surface_3d, "Detached 3D Surface Window");
+                    ui.checkbox(&mut self.detached.flowchart, "Detached Model Flowchart Window");
+                    ui.checkbox(&mut self.detached.labelvis, "Detached LabelVis Click QA Window");
+                    ui.checkbox(&mut self.detached.bearing, "Detached PAMGuard Bearing-Time Window");
+                    ui.checkbox(&mut self.detached.ai_studio, "Detached AI Studio Window");
+                    ui.checkbox(&mut self.detached.console, "Detached Error Console Window");
+                });
+
+                // Settings / RAM / Theme Dialog Button
+                if ui.button(format!("⚙ RAM: {} MB / Theme", self.mem_cfg.total_budget_mb)).clicked() {
+                    self.show_settings_window = !self.show_settings_window;
                 }
-                if ui.button("■ Stop").clicked() {
-                    self.player.stop();
-                }
-                ui.add(
-                    egui::DragValue::new(&mut self.playback_settings.speed_factor)
-                        .range(0.1..=10.0)
-                        .speed(0.05)
-                        .suffix("x"),
-                );
+
+                ui.separator();
+                // LED Transport
+                if ui.button("▶ Play").clicked() { self.play_range(self.view_start_sec, self.view_span_sec); }
+                if ui.button("■ Stop").clicked() { self.player.stop(); }
+                ui.add(egui::DragValue::new(&mut self.playback_settings.speed_factor).range(0.05..=20.0).speed(0.05).suffix("x"));
                 ui.checkbox(&mut self.playback_settings.heterodyne_enabled, "Het");
-                if self.playback_settings.heterodyne_enabled {
-                    ui.add(
-                        egui::DragValue::new(&mut self.playback_settings.heterodyne_carrier_hz)
-                            .range(1000.0..=250_000.0)
-                            .speed(500.0)
-                            .suffix(" Hz"),
-                    );
-                }
 
-                ui.separator();
-
-                // View Tabs
-                ui.selectable_value(
-                    &mut self.main_tab,
-                    MainViewTab::Triton4Panel,
-                    "Triton 4-Panel",
-                );
-                ui.selectable_value(&mut self.main_tab, MainViewTab::MelSpectrogram, "Mel");
-                ui.selectable_value(&mut self.main_tab, MainViewTab::Waterfall3D, "3D Surface");
-                ui.selectable_value(&mut self.main_tab, MainViewTab::AiStudio, "AI Studio");
-                ui.selectable_value(
-                    &mut self.main_tab,
-                    MainViewTab::FileInspector,
-                    "File Inspector",
-                );
+                let tc_sec = playhead.unwrap_or(self.view_start_sec);
+                let tc_str = self.pager.as_ref().map(|p| p.source.timeline.format_time(tc_sec)).unwrap_or_else(|| format!("{:.3}s", tc_sec));
+                ui.label(RichText::new(tc_str).monospace().color(accent));
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (errs, warns) = self.log.counts();
-                    let badge_col = if errs > 0 {
-                        Color32::from_rgb(245, 85, 85)
-                    } else if warns > 0 {
-                        Color32::from_rgb(245, 195, 65)
-                    } else {
-                        Color32::from_rgb(80, 210, 130)
-                    };
-                    if ui
-                        .button(
-                            RichText::new(format!("Console: {} Err | {} Warn", errs, warns))
-                                .color(badge_col),
-                        )
-                        .clicked()
-                    {
+                    let col = if errs > 0 { Color32::from_rgb(245, 85, 85) } else if warns > 0 { Color32::from_rgb(245, 195, 65) } else { Color32::from_rgb(74, 222, 128) };
+                    if ui.button(RichText::new(format!("Console: {}E | {}W", errs, warns)).color(col)).clicked() {
                         self.dock_open = !self.dock_open;
                         self.dock_tab = BottomDockTab::Console;
                     }
@@ -1229,592 +859,669 @@ impl eframe::App for AquaSonicApp {
             });
         });
 
-        // === LEFT SCIENTIFIC CONTROL SIDEBAR ===
-        egui::SidePanel::left("controls_sidebar")
-            .default_width(270.0)
-            .resizable(true)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    // Calibration Integrity Warning for Lossy Files (ADR #3)
+        // =========================================================================
+        // USER-CONFIGURABLE RAM, THEME & PERFORMANCE SETTINGS WINDOW
+        // =========================================================================
+        if self.show_settings_window {
+            let mut open = self.show_settings_window;
+            egui::Window::new("⚙ AquaSonic v1.0 — Performance, RAM & Appearance")
+                .open(&mut open)
+                .default_width(430.0)
+                .show(ctx, |ui| {
+                    ui.strong("1. Visual Studio Theme");
+                    egui::ComboBox::from_label("Active Theme")
+                        .selected_text(self.theme.name())
+                        .show_ui(ui, |ui| {
+                            for t in StudioTheme::ALL {
+                                if ui.selectable_value(&mut self.theme, t, t.name()).changed() {
+                                    apply_studio_theme(ctx, self.theme);
+                                }
+                            }
+                        });
+                    ui.separator();
+
+                    ui.strong("2. Memory / RAM Cache Budget (No Forced Tiny Limits!)");
+                    ui.monospace(format!("Detected Physical System RAM: {} MB", self.mem_cfg.system_ram_mb));
+                    let mut mem_changed = false;
+                    egui::ComboBox::from_label("RAM Profile")
+                        .selected_text(self.mem_cfg.preset.label())
+                        .show_ui(ui, |ui| {
+                            for p in MemoryPreset::ALL {
+                                if ui.selectable_value(&mut self.mem_cfg.preset, p, p.label()).changed() {
+                                    self.mem_cfg.apply_preset(p);
+                                    mem_changed = true;
+                                }
+                            }
+                        });
+                    let max_slider = self.mem_cfg.system_ram_mb.max(4096).min(32768);
+                    if ui
+                        .add(egui::Slider::new(&mut self.mem_cfg.total_budget_mb, 256..=max_slider).text("Total Cache MB"))
+                        .changed()
+                    {
+                        self.mem_cfg.preset = MemoryPreset::Custom;
+                        mem_changed = true;
+                    }
+                    ui.label(
+                        RichText::new(format!(
+                            "Audio Cache: {} MB | FFT Tile Cache: {} MB | Max Viewport: {:.1}M frames",
+                            self.mem_cfg.audio_cache_bytes() / 1_048_576,
+                            self.mem_cfg.spec_cache_bytes() / 1_048_576,
+                            self.mem_cfg.max_viewport_frames() as f64 / 1_000_000.0
+                        ))
+                        .small()
+                        .color(Color32::GRAY),
+                    );
+                    if mem_changed {
+                        if let Some(ref pg) = self.pager {
+                            pg.apply_memory_config(&self.mem_cfg);
+                        }
+                        self.log.info(Subsystem::System, format!("Updated RAM budget live -> {} MB", self.mem_cfg.total_budget_mb));
+                    }
+                });
+            self.show_settings_window = open;
+        }
+
+        // =========================================================================
+        // LEFT SCIENTIFIC CONTROL SIDEBAR (All Triton Remoras + PAMGuard + Calibration + Exports)
+        // =========================================================================
+        egui::SidePanel::left("studio_sidebar").default_width(275.0).resizable(true).show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                if let Some(ref pg) = self.pager {
+                    if pg.source.meta.is_lossy {
+                        egui::Frame::new().fill(Color32::from_rgb(95, 28, 22)).corner_radius(egui::CornerRadius::same(4)).inner_margin(6.0).show(ui, |ui| {
+                            ui.label(RichText::new("⚠ LOSSY CODEC: Relative dB FS only — do not cite as calibrated ISO 18405 SPL.").small().color(Color32::from_rgb(255, 210, 195)));
+                        });
+                        ui.add_space(4.0);
+                    }
+                }
+
+                ui.collapsing("Display, Colormap & Spectrogram", |ui| {
                     if let Some(ref pg) = self.pager {
-                        if pg.source.meta.is_lossy {
-                            egui::Frame::new()
-                                .fill(Color32::from_rgb(95, 32, 22))
-                                .corner_radius(egui::CornerRadius::same(4))
-                                .inner_margin(6.0)
-                                .show(ui, |ui| {
-                                    ui.label(
-                                        RichText::new("⚠ LOSSY CODEC: Relative dB FS only — not valid for calibrated ISO 18405 SPL.")
-                                            .small()
-                                            .color(Color32::from_rgb(255, 210, 190)),
-                                    );
-                                });
-                            ui.add_space(4.0);
+                        let dur = pg.source.meta.duration_sec.max(0.1);
+                        ui.horizontal(|ui| {
+                            if ui.button("◀ Prev").clicked() { self.view_start_sec = (self.view_start_sec - self.view_span_sec * 0.8).max(0.0); self.dirty_dsp = true; }
+                            if ui.button("Next ▶").clicked() { self.view_start_sec = (self.view_start_sec + self.view_span_sec * 0.8).min((dur - self.view_span_sec).max(0.0)); self.dirty_dsp = true; }
+                        });
+                        if ui.add(egui::Slider::new(&mut self.view_span_sec, 0.05..=dur.min(300.0)).text("Window (s)")).changed() { self.dirty_dsp = true; }
+                        if pg.source.meta.num_channels > 1 {
+                            let max_ch = (pg.source.meta.num_channels - 1) as usize;
+                            if ui.add(egui::Slider::new(&mut self.active_channel, 0..=max_ch).text("Channel")).changed() {
+                                self.mipmap = WaveformMipmap::build_streaming(&pg.source, self.active_channel).ok();
+                                self.dirty_dsp = true;
+                            }
                         }
                     }
-
-                    // 1. Navigation & Spectrogram Controls
-                    ui.collapsing("Display & Spectrogram", |ui| {
-                        if let Some(ref pg) = self.pager {
-                            let dur = pg.source.meta.duration_sec.max(0.1);
-                            ui.horizontal(|ui| {
-                                if ui.button("◀ Prev").clicked() {
-                                    self.view_start_sec = (self.view_start_sec - self.view_span_sec * 0.8).max(0.0);
-                                    self.dirty_dsp = true;
-                                }
-                                if ui.button("Next ▶").clicked() {
-                                    self.view_start_sec = (self.view_start_sec + self.view_span_sec * 0.8)
-                                        .min((dur - self.view_span_sec).max(0.0));
-                                    self.dirty_dsp = true;
-                                }
-                            });
-                            if ui
-                                .add(egui::Slider::new(&mut self.view_span_sec, 0.1..=dur.min(120.0)).text("Window (s)"))
-                                .changed()
-                            {
-                                self.dirty_dsp = true;
-                            }
-                            if pg.source.meta.num_channels > 1 {
-                                let max_ch = (pg.source.meta.num_channels - 1) as usize;
-                                if ui.add(egui::Slider::new(&mut self.active_channel, 0..=max_ch).text("Channel")).changed() {
-                                    match WaveformMipmap::build_streaming(&pg.source, self.active_channel) {
-                                        Ok(m) => self.mipmap = Some(m),
-                                        Err(e) => {
-                                            self.mipmap = None;
-                                            self.log.warn(Subsystem::Io, None, None, format!("Waveform mipmap rebuild failed: {}", e), None);
-                                        }
-                                    }
-                                    self.dirty_dsp = true;
-                                }
-                            }
-                        }
-
-                        egui::ComboBox::from_label("Colormap")
-                            .selected_text(self.colormap.name())
-                            .show_ui(ui, |ui| {
-                                for cm in Colormap::ALL {
-                                    if ui.selectable_value(&mut self.colormap, cm, cm.name()).changed() {
-                                        self.dirty_textures = true;
-                                    }
-                                }
-                            });
-
-                        if ui.checkbox(&mut self.log_freq, "Log Frequency Axis").changed() {
-                            self.dirty_textures = true;
-                        }
-                        if ui.add(egui::Slider::new(&mut self.min_db, -150.0..=150.0).text("Min dB")).changed() {
-                            self.dirty_textures = true;
-                        }
-                        if ui.add(egui::Slider::new(&mut self.max_db, -120.0..=200.0).text("Max dB")).changed() {
-                            self.dirty_textures = true;
-                        }
-                        if ui.add(egui::Slider::new(&mut self.brightness_db, -50.0..=50.0).text("Brightness")).changed() {
-                            self.dirty_textures = true;
-                        }
-                        if ui.add(egui::Slider::new(&mut self.contrast_pct, 25.0..=300.0).text("Contrast %")).changed() {
-                            self.dirty_textures = true;
-                        }
-
-                        egui::ComboBox::from_label("NFFT")
-                            .selected_text(format!("{}", self.spec_cfg.nfft))
-                            .show_ui(ui, |ui| {
-                                for n in [256usize, 512, 1024, 2048, 4096, 8192] {
-                                    if ui.selectable_value(&mut self.spec_cfg.nfft, n, format!("{}", n)).changed() {
-                                        self.dirty_dsp = true;
-                                    }
-                                }
-                            });
-                        if ui
-                            .add(egui::Slider::new(&mut self.spec_cfg.overlap_pct, 0.0..=95.0).text("Overlap %"))
-                            .changed()
-                        {
-                            self.dirty_dsp = true;
-                        }
-                        egui::ComboBox::from_label("Window")
-                            .selected_text(format!("{:?}", self.spec_cfg.window))
-                            .show_ui(ui, |ui| {
-                                for w in [
-                                    WindowKind::TritonHanning,
-                                    WindowKind::HannSymmetric,
-                                    WindowKind::Hamming,
-                                    WindowKind::BlackmanHarris,
-                                    WindowKind::Rectangular,
-                                ] {
-                                    if ui.selectable_value(&mut self.spec_cfg.window, w, format!("{:?}", w)).changed() {
-                                        self.dirty_dsp = true;
-                                    }
-                                }
-                            });
-                    });
-
-                    ui.separator();
-
-                    // 2. Real-Time Zero-Phase Paged Filter (Fixes Raven Pro's limitation!)
-                    ui.collapsing("Real-Time Filter (Zero-Phase)", |ui| {
-                        let prev = self.filter_kind;
-                        egui::ComboBox::from_label("Filter")
-                            .selected_text(format!("{:?}", self.filter_kind))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut self.filter_kind, UiFilterKind::Off, "Off (Bypass)");
-                                ui.selectable_value(&mut self.filter_kind, UiFilterKind::BandpassFir, "Bandpass FIR (Triton)");
-                                ui.selectable_value(&mut self.filter_kind, UiFilterKind::HighpassFir, "Highpass FIR");
-                                ui.selectable_value(&mut self.filter_kind, UiFilterKind::LowpassFir, "Lowpass FIR");
-                                ui.selectable_value(&mut self.filter_kind, UiFilterKind::BandpassButterworth, "Bandpass Butterworth SOS");
-                                ui.selectable_value(&mut self.filter_kind, UiFilterKind::NotchBandstop, "Notch / Bandstop");
-                            });
-                        if prev != self.filter_kind {
-                            self.dirty_dsp = true;
-                        }
-                        if self.filter_kind != UiFilterKind::Off {
-                            let nyq = self
-                                .pager
-                                .as_ref()
-                                .map(|p| p.source.meta.sample_rate as f64 * 0.5)
-                                .unwrap_or(24_000.0);
-                            if ui.add(egui::DragValue::new(&mut self.filter_low_hz).range(1.0..=nyq).prefix("Low Hz: ")).changed() {
-                                self.dirty_dsp = true;
-                            }
-                            if ui.add(egui::DragValue::new(&mut self.filter_high_hz).range(2.0..=nyq).prefix("High Hz: ")).changed() {
-                                self.dirty_dsp = true;
-                            }
-                            if ui.add(egui::Slider::new(&mut self.filter_order, 16..=256).text("FIR Order")).changed() {
-                                self.dirty_dsp = true;
-                            }
+                    egui::ComboBox::from_label("Colormap").selected_text(self.colormap.name()).show_ui(ui, |ui| {
+                        for cm in Colormap::ALL {
+                            if ui.selectable_value(&mut self.colormap, cm, cm.name()).changed() { self.dirty_textures = true; }
                         }
                     });
-
-                    ui.separator();
-
-                    // 3. Calibration (Triton .tf + ISO 18405/1683)
-                    ui.collapsing("Calibration (Triton & ISO)", |ui| {
-                        let prev_m = self.medium;
-                        ui.horizontal(|ui| {
-                            ui.selectable_value(&mut self.medium, AcousticMedium::Water, "Water (1 µPa)");
-                            ui.selectable_value(&mut self.medium, AcousticMedium::Air, "Air (20 µPa)");
-                        });
-                        if prev_m != self.medium {
-                            self.dirty_dsp = true;
-                        }
-
-                        let prev_c = self.cal_kind;
-                        ui.radio_value(&mut self.cal_kind, UiCalKind::Uncalibrated, "Uncalibrated (Raw)");
-                        ui.radio_value(&mut self.cal_kind, UiCalKind::TritonTf, "Triton .tf File");
-                        ui.radio_value(&mut self.cal_kind, UiCalKind::IsoSensorChain, "ISO Sensor Chain");
-                        if prev_c != self.cal_kind {
-                            self.dirty_dsp = true;
-                        }
-
-                        match self.cal_kind {
-                            UiCalKind::TritonTf => {
-                                if let Some(ref tf) = self.loaded_tf {
-                                    ui.label(RichText::new(format!("Active: {}", tf.name)).small().color(Color32::LIGHT_GREEN));
-                                } else {
-                                    ui.label(RichText::new("No .tf loaded — use 'Load .tf' above").small().color(Color32::YELLOW));
-                                }
-                            }
-                            UiCalKind::IsoSensorChain => {
-                                if ui.add(egui::DragValue::new(&mut self.iso_chain.sensitivity_db_re_v_per_upa).prefix("S_h (dB re V/µPa): ")).changed() {
-                                    self.dirty_dsp = true;
-                                }
-                                if ui.add(egui::DragValue::new(&mut self.iso_chain.preamp_gain_db).prefix("Gain (dB): ")).changed() {
-                                    self.dirty_dsp = true;
-                                }
-                                if ui.add(egui::DragValue::new(&mut self.iso_chain.adc_v_peak).range(0.01..=100.0).prefix("ADC V_peak (V): ")).changed() {
-                                    self.dirty_dsp = true;
-                                }
-                            }
-                            UiCalKind::Uncalibrated => {}
+                    if ui.checkbox(&mut self.log_freq, "Log Frequency Axis").changed() { self.dirty_textures = true; }
+                    if ui.add(egui::Slider::new(&mut self.min_db, -150.0..=150.0).text("Min dB")).changed() { self.dirty_textures = true; }
+                    if ui.add(egui::Slider::new(&mut self.max_db, -120.0..=200.0).text("Max dB")).changed() { self.dirty_textures = true; }
+                    if ui.add(egui::Slider::new(&mut self.brightness_db, -50.0..=50.0).text("Brightness")).changed() { self.dirty_textures = true; }
+                    if ui.add(egui::Slider::new(&mut self.contrast_pct, 25.0..=300.0).text("Contrast %")).changed() { self.dirty_textures = true; }
+                    egui::ComboBox::from_label("NFFT").selected_text(format!("{}", self.spec_cfg.nfft)).show_ui(ui, |ui| {
+                        for n in [256usize, 512, 1024, 2048, 4096, 8192] {
+                            if ui.selectable_value(&mut self.spec_cfg.nfft, n, format!("{}", n)).changed() { self.dirty_dsp = true; }
                         }
                     });
+                    if ui.add(egui::Slider::new(&mut self.spec_cfg.overlap_pct, 0.0..=95.0).text("Overlap %")).changed() { self.dirty_dsp = true; }
+                    egui::ComboBox::from_label("Window").selected_text(format!("{:?}", self.spec_cfg.window)).show_ui(ui, |ui| {
+                        for w in [WindowKind::TritonHanning, WindowKind::HannSymmetric, WindowKind::Hamming, WindowKind::BlackmanHarris, WindowKind::Rectangular] {
+                            if ui.selectable_value(&mut self.spec_cfg.window, w, format!("{:?}", w)).changed() { self.dirty_dsp = true; }
+                        }
+                    });
+                });
 
-                    ui.separator();
+                ui.separator();
+                ui.collapsing("Real-Time Zero-Phase Filter", |ui| {
+                    let prev = self.filter_kind;
+                    egui::ComboBox::from_label("Mode").selected_text(format!("{:?}", self.filter_kind)).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.filter_kind, UiFilterKind::Off, "Off");
+                        ui.selectable_value(&mut self.filter_kind, UiFilterKind::BandpassFir, "Bandpass FIR (Triton)");
+                        ui.selectable_value(&mut self.filter_kind, UiFilterKind::HighpassFir, "Highpass FIR");
+                        ui.selectable_value(&mut self.filter_kind, UiFilterKind::LowpassFir, "Lowpass FIR");
+                        ui.selectable_value(&mut self.filter_kind, UiFilterKind::BandpassButterworth, "Bandpass Butterworth SOS");
+                        ui.selectable_value(&mut self.filter_kind, UiFilterKind::NotchBandstop, "Notch / Bandstop");
+                    });
+                    if prev != self.filter_kind { self.dirty_dsp = true; }
+                    if self.filter_kind != UiFilterKind::Off {
+                        if ui.add(egui::DragValue::new(&mut self.filter_low_hz).range(1.0..=nyq).prefix("Low Hz: ")).changed() { self.dirty_dsp = true; }
+                        if ui.add(egui::DragValue::new(&mut self.filter_high_hz).range(2.0..=nyq).prefix("High Hz: ")).changed() { self.dirty_dsp = true; }
+                        if ui.add(egui::Slider::new(&mut self.filter_order, 16..=256).text("Order")).changed() { self.dirty_dsp = true; }
+                    }
+                });
 
-                    // 4. Signal Detectors & Manual Annotation Label
-                    ui.collapsing("Detectors & Annotations", |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Draw Label:");
-                            ui.text_edit_singleline(&mut self.new_sel_label);
-                        });
-                        ui.add(egui::DragValue::new(&mut self.det_low_hz).prefix("Low Hz: "));
-                        ui.add(egui::DragValue::new(&mut self.det_high_hz).prefix("High Hz: "));
-                        ui.add(egui::DragValue::new(&mut self.det_snr_db).range(1.0..=50.0).prefix("SNR / MAD: "));
-                        ui.label(
-                            RichText::new("BLED/VAD use the band above; SPICE uses 10-90 kHz and Ship 20-500 Hz per-mode defaults (logged).")
-                                .small()
-                                .color(Color32::from_rgb(150, 165, 185)),
-                        );
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("Run BLED").clicked() { self.run_gui_detector("BLED"); }
-                            if ui.button("SPICE Click").clicked() { self.run_gui_detector("SPICE"); }
-                            if ui.button("Ship LTSA").clicked() { self.run_gui_detector("SHIP"); }
-                            if ui.button("VAD").clicked() { self.run_gui_detector("VAD"); }
-                        });
+                ui.separator();
+                ui.collapsing("Triton Remoras & PAMGuard Detectors", |ui| {
+                    ui.horizontal(|ui| { ui.label("Box Label:"); ui.text_edit_singleline(&mut self.new_sel_label); });
+                    ui.add(egui::DragValue::new(&mut self.det_low_hz).prefix("Low Hz: "));
+                    ui.add(egui::DragValue::new(&mut self.det_high_hz).prefix("High Hz: "));
+                    ui.add(egui::DragValue::new(&mut self.det_snr_db).range(1.0..=50.0).prefix("SNR/MAD: "));
+
+                    ui.strong("Raven & Triton Detectors");
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("BLED").clicked() { self.run_detector("BLED"); }
+                        if ui.button("Airgun").clicked() { self.run_detector("AIRGUN"); }
+                        if ui.button("FinWhale 20Hz").clicked() { self.run_detector("FINWHALE"); }
+                        if ui.button("Ship LTSA").clicked() { self.run_detector("SHIP"); }
+                        if ui.button("Blue B-Call").clicked() { self.run_detector("BLUE_BCALL"); }
+                        if ui.button("Fish Kernel").clicked() { self.run_detector("FISH_KERNEL"); }
+                        if ui.button("XCorr Selected Box").clicked() { self.run_detector("XCORR_SELECTED"); }
+                        if ui.button("VAD").clicked() { self.run_detector("VAD"); }
                     });
 
-                    ui.separator();
+                    ui.add_space(4.0);
+                    ui.strong("PAMGuard Modules & Classifiers");
+                    egui::ComboBox::from_id_salt("pg_click_preset")
+                        .selected_text(self.pamguard_click_preset.name())
+                        .show_ui(ui, |ui| {
+                            for p in [PamGuardClickPreset::BeakedWhaleSweep, PamGuardClickPreset::NbhfPorpoiseKogia, PamGuardClickPreset::SpermWhale, PamGuardClickPreset::Delphinid] {
+                                ui.selectable_value(&mut self.pamguard_click_preset, p, p.name());
+                            }
+                        });
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("SPICE + Click Classifier").clicked() { self.run_detector("SPICE_PAMGUARD"); }
+                        if ui.button("Whistle & Moan").clicked() { self.run_detector("WHISTLE"); }
+                        if ui.button("GPL Whale").clicked() { self.run_detector("GPL"); }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut self.tdoa_spacing_m).range(0.05..=200.0).prefix("d=").suffix("m"));
+                        if ui.button("Stereo TDOA Bearing").clicked() { self.compute_stereo_bearings_for_selections(); }
+                    });
 
-                    // 5. Research Export Panel
-                    ui.collapsing("Export & Save", |ui| {
-                        if ui.button("Export Raven Pro TSV (.txt)").clicked() {
-                            if let Some(p) = rfd::FileDialog::new().set_file_name("selections_raven.txt").save_file() {
-                                match export_raven_tsv(&self.selections, &p) {
-                                    Ok(()) => self.log.info(Subsystem::Store, format!("Exported Raven TSV -> {}", p.display())),
-                                    Err(e) => self.log.error(Subsystem::Store, Some(p), None, e.to_string(), None),
-                                }
+                    ui.add_space(4.0);
+                    ui.strong("PAMGuard DL Frameworks");
+                    egui::ComboBox::from_id_salt("pg_dl_fw")
+                        .selected_text(self.pamguard_dl_fw.name())
+                        .show_ui(ui, |ui| {
+                            for fw in PamGuardFramework::ALL {
+                                ui.selectable_value(&mut self.pamguard_dl_fw, fw, fw.name());
+                            }
+                        });
+                    if ui.button("Run PAMGuard DL Pipeline").clicked() { self.run_detector("PAMGUARD_DL"); }
+                });
+
+                ui.separator();
+                ui.collapsing("Calibration (Triton .tf & ISO 18405)", |ui| {
+                    let prev_m = self.medium;
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.medium, AcousticMedium::Water, "Water (1 µPa)");
+                        ui.selectable_value(&mut self.medium, AcousticMedium::Air, "Air (20 µPa)");
+                    });
+                    if prev_m != self.medium { self.dirty_dsp = true; }
+                    let prev_c = self.cal_kind;
+                    ui.radio_value(&mut self.cal_kind, UiCalKind::Uncalibrated, "Uncalibrated");
+                    ui.radio_value(&mut self.cal_kind, UiCalKind::TritonTf, "Triton .tf");
+                    ui.radio_value(&mut self.cal_kind, UiCalKind::IsoSensorChain, "ISO Sensor Chain");
+                    if prev_c != self.cal_kind { self.dirty_dsp = true; }
+                    if self.cal_kind == UiCalKind::IsoSensorChain {
+                        if ui.add(egui::DragValue::new(&mut self.iso_chain.sensitivity_db_re_v_per_upa).prefix("S_h: ")).changed() { self.dirty_dsp = true; }
+                        if ui.add(egui::DragValue::new(&mut self.iso_chain.preamp_gain_db).prefix("Gain dB: ")).changed() { self.dirty_dsp = true; }
+                        if ui.add(egui::DragValue::new(&mut self.iso_chain.adc_v_peak).range(0.01..=100.0).prefix("V_pk: ")).changed() { self.dirty_dsp = true; }
+                    }
+                });
+
+                ui.separator();
+                ui.collapsing("Exports, Tethys XML, ImageSet & Decimate", |ui| {
+                    if ui.button("Raven Pro TSV (.txt)").clicked() {
+                        if let Some(p) = rfd::FileDialog::new().set_file_name("selections_raven.txt").save_file() { let _ = export_raven_tsv(&self.selections, &p); }
+                    }
+                    if ui.button("Tethys Detection XML (ITIS)").clicked() {
+                        if let Some(p) = rfd::FileDialog::new().set_file_name("tethys_detections.xml").save_file() {
+                            let anc = self.pager.as_ref().and_then(|pg| pg.source.meta.start_utc);
+                            match export_tethys_xml(&self.selections, "AQUASONIC_DEPLOY", anc, &p) {
+                                Ok(()) => self.log.info(Subsystem::Store, format!("Exported Tethys XML -> {}", p.display())),
+                                Err(e) => self.log.error(Subsystem::Store, Some(p), None, e.to_string(), None),
                             }
                         }
-                        if ui.button("Export Audacity Labels (.txt)").clicked() {
-                            if let Some(p) = rfd::FileDialog::new().set_file_name("labels_audacity.txt").save_file() {
-                                match export_audacity_labels(&self.selections, &p) {
-                                    Ok(()) => self.log.info(Subsystem::Store, format!("Exported Audacity Labels -> {}", p.display())),
-                                    Err(e) => self.log.error(Subsystem::Store, Some(p), None, e.to_string(), None),
-                                }
+                    }
+                    if ui.button("ImageSet Spectrogram PNG").clicked() {
+                        if let (Some(ref sp), Some(p)) = (&self.spec, rfd::FileDialog::new().set_file_name("spectrogram.png").save_file()) {
+                            match export_spectrogram_png(sp, self.min_db, self.max_db, ImageSetColormap::Viridis, &p) {
+                                Ok(()) => self.log.info(Subsystem::Store, format!("Exported ImageSet PNG -> {}", p.display())),
+                                Err(e) => self.log.error(Subsystem::Store, Some(p), None, e.to_string(), None),
                             }
                         }
-                        if ui.button("Export Excel Report (.xlsx)").clicked() {
-                            if self.pager.is_none() {
-                                self.log.warn(Subsystem::Store, None, None, "Excel export: open an audio file first.", None);
-                            } else if let (Some(bundle), Some(p)) = (
-                                self.build_report_bundle(),
-                                rfd::FileDialog::new().set_file_name("aquasonic_report.xlsx").save_file(),
-                            ) {
-                                match export_excel_xlsx(&bundle, &p) {
-                                    Ok(()) => self.log.info(Subsystem::Store, format!("Exported Excel -> {}", p.display())),
-                                    Err(e) => self.log.error(Subsystem::Store, Some(p), None, e.to_string(), None),
-                                }
+                    }
+                    if ui.button("Hybrid Millidecade CSV (MANTA)").clicked() {
+                        if let (Some(ref w), Some(p)) = (&self.welch, rfd::FileDialog::new().set_file_name("hybrid_millidecade.csv").save_file()) {
+                            let hms = compute_hybrid_millidecades(&w.freqs_hz, &w.psd_db);
+                            match export_hybrid_millidecade_csv(&hms, &p) {
+                                Ok(()) => self.log.info(Subsystem::Store, format!("Exported {} HMS bands -> {}", hms.len(), p.display())),
+                                Err(e) => self.log.error(Subsystem::Store, Some(p), None, e.to_string(), None),
                             }
                         }
-                        if ui.button("Export PDF Report (.pdf)").clicked() {
-                            if self.pager.is_none() {
-                                self.log.warn(Subsystem::Store, None, None, "PDF export: open an audio file first.", None);
-                            } else if let (Some(bundle), Some(p)) = (
-                                self.build_report_bundle(),
-                                rfd::FileDialog::new().set_file_name("aquasonic_report.pdf").save_file(),
-                            ) {
-                                match export_pdf_report(&bundle, &p) {
-                                    Ok(()) => self.log.info(Subsystem::Store, format!("Exported PDF -> {}", p.display())),
-                                    Err(e) => self.log.error(Subsystem::Store, Some(p), None, e.to_string(), None),
-                                }
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Excel .xlsx").clicked() {
+                            if let (Some(b), Some(p)) = (self.build_report_bundle(), rfd::FileDialog::new().set_file_name("report.xlsx").save_file()) { let _ = export_excel_xlsx(&b, &p); }
+                        }
+                        if ui.button("PDF Report").clicked() {
+                            if let (Some(b), Some(p)) = (self.build_report_bundle(), rfd::FileDialog::new().set_file_name("report.pdf").save_file()) { let _ = export_pdf_report(&b, &p); }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Audacity").clicked() { if let Some(p) = rfd::FileDialog::new().set_file_name("labels.txt").save_file() { let _ = export_audacity_labels(&self.selections, &p); } }
+                        if ui.button("CSV").clicked() { if let Some(p) = rfd::FileDialog::new().set_file_name("selections.csv").save_file() { let _ = export_csv(&self.selections, &p); } }
+                        if ui.button("JSON").clicked() { if let Some(p) = rfd::FileDialog::new().set_file_name("selections.json").save_file() { let _ = export_json(&self.selections, &p); } }
+                        if ui.button("SQLite").clicked() {
+                            if let Some(p) = rfd::FileDialog::new().set_file_name("project.sqlite").save_file() {
+                                let _ = ProjectDatabase::open(&p).and_then(|mut db| db.insert_batch(&self.selections));
                             }
                         }
-                        if ui.button("Save SQLite Project (.sqlite)").clicked() {
-                            if let Some(p) = rfd::FileDialog::new().set_file_name("aquasonic_project.sqlite").save_file() {
-                                match ProjectDatabase::open(&p).and_then(|mut db| db.insert_batch(&self.selections)) {
-                                    Ok(n) => self.log.info(Subsystem::Store, format!("Saved {} selections -> {}", n, p.display())),
-                                    Err(e) => self.log.error(Subsystem::Store, Some(p), None, e.to_string(), None),
-                                }
-                            }
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.button("CSV").clicked() {
-                                if let Some(p) = rfd::FileDialog::new().set_file_name("selections.csv").save_file() {
-                                    match export_csv(&self.selections, &p) {
-                                        Ok(()) => self.log.info(Subsystem::Store, format!("Exported CSV -> {}", p.display())),
-                                        Err(e) => self.log.error(Subsystem::Store, Some(p), None, e.to_string(), None),
+                    });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut self.decimate_factor).range(2..=16).prefix("Decimate ").suffix("x"));
+                        if ui.button("Save Decimated WAV").clicked() {
+                            if let (Some(ref pg), Some(p)) = (&self.pager, rfd::FileDialog::new().set_file_name("decimated.wav").save_file()) {
+                                let sr = pg.source.meta.sample_rate as f64;
+                                let s0 = (self.view_start_sec * sr).round() as u64;
+                                let len = ((self.view_span_sec * sr).round() as usize).min(self.mem_cfg.max_viewport_frames());
+                                if let Ok(raw) = pg.read_cached_window(self.active_channel, s0, len) {
+                                    if let Ok((dec, new_sr)) = decimate_signal(&raw, sr, self.decimate_factor) {
+                                        let peak = dec.iter().map(|v| v.abs()).fold(0.0f64, f64::max).max(1e-12);
+                                        let norm: Vec<f64> = dec.into_iter().map(|v| v / peak).collect();
+                                        let _ = save_live_wav_i16(&p, new_sr.round() as u32, &norm);
+                                        self.log.info(Subsystem::Dsp, format!("Saved {}x decimated WAV ({:.0} Hz) -> {}", self.decimate_factor, new_sr, p.display()));
                                     }
                                 }
                             }
-                            if ui.button("JSON").clicked() {
-                                if let Some(p) = rfd::FileDialog::new().set_file_name("selections.json").save_file() {
-                                    match export_json(&self.selections, &p) {
-                                        Ok(()) => self.log.info(Subsystem::Store, format!("Exported JSON -> {}", p.display())),
-                                        Err(e) => self.log.error(Subsystem::Store, Some(p), None, e.to_string(), None),
-                                    }
-                                }
-                            }
-                        });
+                        }
                     });
                 });
             });
+        });
 
-        // === BOTTOM DOCKED PANEL: ALWAYS-VISIBLE ERROR CONSOLE + SELECTION TABLE + METRICS ===
+        // =========================================================================
+        // BOTTOM DOCKED PANEL (Diagnostics Console + Selection Table + RAM/Metrics HUD)
+        // =========================================================================
         if self.dock_open {
-            egui::TopBottomPanel::bottom("bottom_dock")
-                .resizable(true)
-                .default_height(210.0)
-                .min_height(120.0)
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(
-                            &mut self.dock_tab,
-                            BottomDockTab::Console,
-                            "Diagnostics & Error Console",
-                        );
-                        ui.selectable_value(
-                            &mut self.dock_tab,
-                            BottomDockTab::SelectionTable,
-                            format!("Selection Table ({})", self.selections.len()),
-                        );
-                        ui.selectable_value(
-                            &mut self.dock_tab,
-                            BottomDockTab::MetricsAndCache,
-                            "ISO Metrics & RAM Cache",
-                        );
-
-                        if let Some(crash_p) = self.prior_crash_log.clone() {
-                            ui.separator();
-                            ui.label(
-                                RichText::new(format!(
-                                    "Prior crash log found: {}",
-                                    crash_p.display()
-                                ))
-                                .color(Color32::from_rgb(255, 165, 90))
-                                .small(),
-                            );
-                            if ui.button("Dismiss").clicked() {
-                                match crash::mark_crash_log_seen(&crash_p) {
-                                    Ok(seen) => {
-                                        self.log.info(
-                                            Subsystem::System,
-                                            format!("Crash log marked seen: {}", seen.display()),
-                                        );
-                                        self.prior_crash_log = None;
-                                    }
-                                    Err(e) => self.log.error(
-                                        Subsystem::System,
-                                        Some(crash_p),
-                                        None,
-                                        format!("Could not mark crash log seen: {}", e),
-                                        None,
-                                    ),
-                                }
-                            }
-                        }
-                    });
-                    ui.separator();
-
-                    match self.dock_tab {
-                        BottomDockTab::Console => self.render_console_tab(ui, ctx),
-                        BottomDockTab::SelectionTable => self.render_selection_table_tab(ui),
-                        BottomDockTab::MetricsAndCache => self.render_metrics_cache_tab(ui),
-                    }
+            egui::TopBottomPanel::bottom("studio_bottom_dock").resizable(true).default_height(195.0).min_height(110.0).show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.dock_tab, BottomDockTab::Console, "Diagnostics & Error Console");
+                    ui.selectable_value(&mut self.dock_tab, BottomDockTab::SelectionTable, format!("Selection Table ({})", self.selections.len()));
+                    ui.selectable_value(&mut self.dock_tab, BottomDockTab::MetricsAndCache, "ISO Metrics & RAM Telemetry");
+                    if ui.small_button("⧉ Pop Out Console").clicked() { self.detached.console = true; }
                 });
+                ui.separator();
+                match self.dock_tab {
+                    BottomDockTab::Console => self.render_console_tab(ui, ctx),
+                    BottomDockTab::SelectionTable => self.render_selection_table_tab(ui),
+                    BottomDockTab::MetricsAndCache => self.render_metrics_cache_tab(ui),
+                }
+            });
         }
 
-        // === CENTRAL SCIENTIFIC WORKSPACE ===
+        // =========================================================================
+        // MAIN CENTRAL STUDIO CANVAS (Adapts Cleanly to User's Chosen Workspace Interface!)
+        // =========================================================================
+        let mut pending_action = CanvasAction::None;
         egui::CentralPanel::default().show(ctx, |ui| {
-            let playhead = if self.player.is_playing() {
-                Some(self.player.playhead_sec())
-            } else {
-                None
-            };
-            let total_dur = self
-                .pager
-                .as_ref()
-                .map(|p| p.source.meta.duration_sec)
-                .or_else(|| self.ltsa.as_ref().and_then(|l| l.times_sec.last().copied()))
-                .unwrap_or(10.0);
-            let nyq = self
-                .pager
-                .as_ref()
-                .map(|p| p.source.meta.sample_rate as f64 * 0.5)
-                .unwrap_or(24_000.0);
-            let view_end = (self.view_start_sec + self.view_span_sec)
-                .min(total_dur.max(self.view_start_sec + 0.01));
-
-            let mut pending_action = CanvasAction::None;
-
-            match self.main_tab {
-                MainViewTab::Triton4Panel => {
-                    let avail_h = ui.available_height().max(380.0);
-                    let ltsa_h = (avail_h * 0.22).max(95.0);
-                    let spec_h = (avail_h * 0.36).max(140.0);
-                    let wave_h = (avail_h * 0.18).max(75.0);
-                    let welch_h = (avail_h - ltsa_h - spec_h - wave_h - 18.0).max(95.0);
-
-                    let a1 = draw_ltsa_canvas(
-                        ui,
-                        ltsa_h,
-                        self.ltsa_tex.as_ref(),
-                        self.ltsa.as_ref(),
-                        if self.ltsa_span_sec > 0.0 {
-                            self.ltsa_span_sec
-                        } else {
-                            total_dur
-                        },
-                        self.view_start_sec,
-                        view_end,
-                        self.min_db,
-                        self.max_db,
-                        self.colormap,
-                        &mut self.hover_time,
-                    );
-                    if !matches!(a1, CanvasAction::None) {
-                        pending_action = a1;
+            match self.workspace {
+                WorkspaceInterface::StudioPro => {
+                    if let Some(j) = draw_minimap_scrubber(ui, &self.minimap_buckets, total_dur, self.view_start_sec, view_end, playhead) {
+                        pending_action = CanvasAction::JumpToTime(j);
                     }
-
                     ui.add_space(3.0);
-                    let a2 = draw_spectrogram_canvas(
-                        ui,
-                        spec_h,
-                        "High-Resolution Spectrogram (Drag to create selection | Scroll to zoom)",
-                        self.spec_tex.as_ref(),
-                        self.spec.as_ref(),
-                        self.view_start_sec,
-                        view_end,
-                        nyq,
-                        self.log_freq,
-                        self.min_db,
-                        self.max_db,
-                        self.colormap,
-                        &self.selections,
-                        playhead,
-                        &mut self.hover_time,
-                        &mut self.sel_drag,
-                    );
-                    if !matches!(a2, CanvasAction::None) {
-                        pending_action = a2;
-                    }
-
-                    ui.add_space(3.0);
-                    draw_waveform_canvas(
-                        ui,
-                        wave_h,
-                        &self.waveform_buckets,
-                        self.view_start_sec,
-                        view_end,
-                        playhead,
-                        self.hover_time,
-                    );
-
-                    ui.add_space(3.0);
-                    let unit_lbl = self
-                        .pager
-                        .as_ref()
-                        .map(|p| {
-                            self.active_calibration()
-                                .psd_unit_label(p.source.meta.sample_repr)
-                        })
-                        .unwrap_or("dB");
-                    draw_welch_spectrum_canvas(ui, welch_h, self.welch.as_ref(), unit_lbl);
-                }
-                MainViewTab::MelSpectrogram => {
-                    let h = ui.available_height().max(300.0);
-                    // Mel bands are not a linear frequency axis, so
-                    // selection boxes drawn/created here would carry
-                    // wrong frequencies: display only, zoom still works.
-                    let a = draw_spectrogram_canvas(
-                        ui,
-                        h,
-                        &format!("Mel Spectrogram ({} Mel Bands, display only)", self.n_mels),
-                        self.mel_tex.as_ref(),
-                        None,
-                        self.view_start_sec,
-                        view_end,
-                        nyq,
-                        false,
-                        self.min_db - 20.0,
-                        self.max_db - 10.0,
-                        self.colormap,
-                        &[],
-                        playhead,
-                        &mut self.hover_time,
-                        &mut self.sel_drag,
-                    );
-                    if matches!(a, CanvasAction::ZoomTime { .. }) {
-                        pending_action = a;
-                    }
-                }
-                MainViewTab::Waterfall3D => {
                     let h = ui.available_height().max(320.0);
-                    draw_3d_waterfall_canvas(
-                        ui,
-                        h,
-                        self.spec.as_ref(),
-                        self.min_db,
-                        self.max_db,
-                        self.colormap,
-                        &mut self.yaw_3d,
-                        &mut self.pitch_3d,
-                    );
-                }
-                MainViewTab::AiStudio => {
-                    match self.ai_studio.render(
-                        ui,
-                        self.pager.as_ref(),
-                        self.active_channel,
-                        &self.selections,
-                        self.selected_row,
-                        &self.log,
-                    ) {
-                        AiStudioAction::JumpToTime(t) => {
-                            self.view_start_sec = (t - 0.5 * self.view_span_sec).max(0.0);
-                            self.main_tab = MainViewTab::Triton4Panel;
-                            self.dirty_dsp = true;
-                        }
-                        AiStudioAction::AddSelections(recs) => {
-                            self.selections.extend(recs);
-                            self.dock_open = true;
-                            self.dock_tab = BottomDockTab::SelectionTable;
-                        }
-                        AiStudioAction::None => {}
+                    if self.detached.spectrogram {
+                        ui.horizontal(|ui| {
+                            ui.label("Spectrogram is currently open in an independent OS window.");
+                            if ui.button("Dock Back").clicked() { self.detached.spectrogram = false; }
+                        });
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.strong("Studio Spectrogram");
+                            if ui.small_button("⧉ Pop Out Spectrogram").clicked() { self.detached.spectrogram = true; }
+                            if ui.small_button("⧉ Pop Out 3D").clicked() { self.detached.surface_3d = true; }
+                        });
+                        pending_action = draw_spectrogram_canvas(ui, (h * 0.62).max(200.0), "High-Resolution Spectrogram (Drag box to log | Drag colorbar for dB | Scroll to zoom)", self.spec_tex.as_ref(), self.spec.as_ref(), self.view_start_sec, view_end, nyq, self.log_freq, self.min_db, self.max_db, self.colormap, &self.selections, playhead, &mut self.hover_time, &mut self.sel_drag);
                     }
+                    ui.add_space(3.0);
+                    draw_waveform_canvas(ui, (h * 0.28).max(85.0), &self.waveform_buckets, self.view_start_sec, view_end, playhead, self.hover_time);
                 }
-                MainViewTab::FileInspector => {
+                WorkspaceInterface::TritonClassic => {
+                    let h = ui.available_height().max(400.0);
+                    let ltsa_h = (h * 0.22).max(90.0);
+                    let spec_h = (h * 0.36).max(140.0);
+                    let wave_h = (h * 0.18).max(70.0);
+                    let welch_h = (h - ltsa_h - spec_h - wave_h - 18.0).max(90.0);
+                    if !self.detached.ltsa {
+                        let a1 = draw_ltsa_canvas(ui, ltsa_h, self.ltsa_tex.as_ref(), self.ltsa.as_ref(), total_dur, self.view_start_sec, view_end, self.min_db, self.max_db, self.colormap, &mut self.hover_time);
+                        if !matches!(a1, CanvasAction::None) { pending_action = a1; }
+                    }
+                    ui.add_space(3.0);
+                    if !self.detached.spectrogram {
+                        let a2 = draw_spectrogram_canvas(ui, spec_h, "Triton Linked Spectrogram", self.spec_tex.as_ref(), self.spec.as_ref(), self.view_start_sec, view_end, nyq, self.log_freq, self.min_db, self.max_db, self.colormap, &self.selections, playhead, &mut self.hover_time, &mut self.sel_drag);
+                        if !matches!(a2, CanvasAction::None) { pending_action = a2; }
+                    }
+                    ui.add_space(3.0);
+                    draw_waveform_canvas(ui, wave_h, &self.waveform_buckets, self.view_start_sec, view_end, playhead, self.hover_time);
+                    ui.add_space(3.0);
+                    let u = self.pager.as_ref().map(|p| self.active_calibration().psd_unit_label(p.source.meta.sample_repr)).unwrap_or("dB");
+                    draw_welch_spectrum_canvas(ui, welch_h, self.welch.as_ref(), u);
+                }
+                WorkspaceInterface::RavenPro => {
+                    let h = ui.available_height().max(340.0);
+                    pending_action = draw_spectrogram_canvas(ui, (h * 0.65).max(200.0), "Raven Pro Spectrogram (Drag boxes -> Selection Table below)", self.spec_tex.as_ref(), self.spec.as_ref(), self.view_start_sec, view_end, nyq, self.log_freq, self.min_db, self.max_db, self.colormap, &self.selections, playhead, &mut self.hover_time, &mut self.sel_drag);
+                    ui.add_space(4.0);
+                    draw_waveform_canvas(ui, (h * 0.30).max(95.0), &self.waveform_buckets, self.view_start_sec, view_end, playhead, self.hover_time);
+                    self.dock_open = true;
+                }
+                WorkspaceInterface::PamGuardModular => {
+                    let h = ui.available_height().max(360.0);
+                    ui.horizontal(|ui| {
+                        ui.strong("PAMGuard Bearing-Time & Acoustic Modular View");
+                        if ui.button("Open Visual Flowchart").clicked() { self.workspace = WorkspaceInterface::FlowchartBuilder; }
+                        if ui.small_button("⧉ Pop Out Bearing-Time").clicked() { self.detached.bearing = true; }
+                    });
+                    if let Some(j) = draw_bearing_time_canvas(ui, (h * 0.42).max(160.0), &self.bearings_bt, total_dur) {
+                        pending_action = CanvasAction::JumpToTime(j);
+                    }
+                    ui.add_space(4.0);
+                    pending_action = draw_spectrogram_canvas(ui, (h * 0.50).max(170.0), "Synchronized Spectrogram", self.spec_tex.as_ref(), self.spec.as_ref(), self.view_start_sec, view_end, nyq, self.log_freq, self.min_db, self.max_db, self.colormap, &self.selections, playhead, &mut self.hover_time, &mut self.sel_drag);
+                }
+                WorkspaceInterface::LabelVisClickQa => {
+                    ui.horizontal(|ui| {
+                        ui.strong("Triton LabelVis / DetEdit & PAMGuard Click QA Dashboard");
+                        if ui.button("Run SPICE + PAMGuard Classifier").clicked() { self.run_detector("SPICE_PAMGUARD"); }
+                        if ui.small_button("⧉ Pop Out LabelVis").clicked() { self.detached.labelvis = true; }
+                    });
+                    ui.separator();
+                    draw_labelvis_click_qa(ui, &self.classified_clicks, self.colormap);
+                }
+                WorkspaceInterface::SoundscapeRemoras => {
+                    ui.horizontal(|ui| {
+                        ui.strong("Triton Soundscape-Metrics & 20 Hz Fin Whale Index");
+                        if ui.button("Compute Soundscape Percentiles (L5..L95)").clicked() {
+                            if let Some(ref ltsa) = self.ltsa {
+                                self.soundscape_pct = Some(compute_soundscape_percentiles(ltsa));
+                            }
+                        }
+                        if ui.button("Run FinWhale 20Hz Index").clicked() { self.run_detector("FINWHALE"); }
+                    });
+                    ui.separator();
+                    draw_soundscape_and_finwhale_canvas(ui, self.soundscape_pct.as_ref(), self.fin_whale_res.as_ref());
+                }
+                WorkspaceInterface::FlowchartBuilder => {
+                    self.render_flowchart_embedded(ui);
+                }
+                WorkspaceInterface::AiStudio => {
+                    self.render_ai_studio_embedded(ui);
+                }
+                WorkspaceInterface::Surface3D => {
+                    ui.horizontal(|ui| {
+                        ui.strong("3D Surface Mode:");
+                        ui.selectable_value(&mut self.surface_3d_mode, Surface3dMode::ShadedSolid, "Shaded Solid");
+                        ui.selectable_value(&mut self.surface_3d_mode, Surface3dMode::WireframeMesh, "Wireframe Mesh");
+                        ui.selectable_value(&mut self.surface_3d_mode, Surface3dMode::WaterfallSlices, "Waterfall Slices");
+                        if ui.button("Reset Camera").clicked() { self.yaw_3d = 0.65; self.pitch_3d = 0.55; self.zoom_3d = 1.0; self.pan_3d = [0.0, 0.0]; }
+                        if ui.small_button("⧉ Pop Out 3D").clicked() { self.detached.surface_3d = true; }
+                    });
+                    let h = ui.available_height().max(320.0);
+                    draw_3d_waterfall_canvas(ui, h, self.spec.as_ref(), self.min_db, self.max_db, self.colormap, self.surface_3d_mode, &mut self.yaw_3d, &mut self.pitch_3d, &mut self.zoom_3d, &mut self.pan_3d);
+                }
+                WorkspaceInterface::LiveRealtime => {
+                    self.render_live_realtime_view(ui, ctx);
+                }
+                WorkspaceInterface::FileInspector => {
                     self.render_file_inspector(ui);
                 }
             }
-
-            // Apply interactive canvas actions
-            match pending_action {
-                CanvasAction::JumpToTime(center) => {
-                    self.view_start_sec = (center - 0.5 * self.view_span_sec)
-                        .clamp(0.0, (total_dur - self.view_span_sec).max(0.0));
-                    self.dirty_dsp = true;
-                }
-                CanvasAction::ZoomTime { factor, anchor_sec } => {
-                    let new_span = (self.view_span_sec * factor).clamp(0.05, total_dur.max(0.1));
-                    let rel = (anchor_sec - self.view_start_sec) / self.view_span_sec.max(1e-6);
-                    self.view_span_sec = new_span;
-                    self.view_start_sec =
-                        (anchor_sec - rel * new_span).clamp(0.0, (total_dur - new_span).max(0.0));
-                    self.dirty_dsp = true;
-                }
-                CanvasAction::NewSelection {
-                    start_sec,
-                    end_sec,
-                    low_hz,
-                    high_hz,
-                } => {
-                    let src_name = self
-                        .pager
-                        .as_ref()
-                        .map(|p| p.source.meta.path.display().to_string())
-                        .unwrap_or_else(|| "manual".into());
-                    let next_id = self.selections.iter().map(|r| r.id).max().unwrap_or(0) + 1;
-                    self.selections.push(SelectionRecord {
-                        id: next_id,
-                        deployment_id: "MANUAL".into(),
-                        source_file: src_name,
-                        channel: (self.active_channel + 1) as u16,
-                        begin_time_sec: start_sec,
-                        end_time_sec: end_sec,
-                        low_freq_hz: low_hz,
-                        high_freq_hz: high_hz,
-                        label: self.new_sel_label.clone(),
-                        confidence: 1.0,
-                        detector_source: "ManualBox".into(),
-                        review_status: ReviewStatus::Confirmed,
-                        spl_rms_db: None,
-                        peak_freq_hz: None,
-                        notes: "User spectrogram selection".into(),
-                        created_utc: Utc::now(),
-                    });
-                    self.log.info(
-                        Subsystem::Ui,
-                        format!(
-                            "Added manual selection '{}' [{:.3}s–{:.3}s, {:.0}–{:.0} Hz]",
-                            self.new_sel_label, start_sec, end_sec, low_hz, high_hz
-                        ),
-                    );
-                }
-                CanvasAction::None => {}
-            }
         });
+        self.apply_canvas_action(pending_action, total_dur);
+
+        // =========================================================================
+        // TRUE NATIVE OS MULTI-WINDOW POP-OUTS (Move Any Panel to Any Monitor!)
+        // =========================================================================
+        self.render_detached_os_windows(ctx, total_dur, nyq, view_end, playhead);
     }
 }
 
 impl AquaSonicApp {
+    fn render_flowchart_embedded(&mut self, ui: &mut egui::Ui) {
+        let onnx_pair = match (&self.ai_studio.loaded_session, &self.ai_studio.loaded_manifest) {
+            (Some(s), Some(m)) => Some((s, m)),
+            _ => None,
+        };
+        if let Some(res) = self.flowchart_studio.render(
+            ui,
+            self.pager.as_ref(),
+            self.active_channel,
+            self.view_start_sec,
+            self.view_span_sec,
+            onnx_pair,
+            &self.log,
+        ) {
+            let src = self.pager.as_ref().map(|p| p.source.meta.path.display().to_string()).unwrap_or_else(|| "flowchart".into());
+            let ch1 = (self.active_channel + 1) as u16;
+            for d in &res.detections {
+                self.selections.push(SelectionRecord::from_detection("FLOWCHART", &src, ch1, d));
+            }
+            if !res.classified_clicks.is_empty() {
+                self.classified_clicks = res.classified_clicks;
+            }
+            if !res.bearings_time_deg.is_empty() {
+                self.bearings_bt = res.bearings_time_deg;
+            }
+            self.dock_open = true;
+            self.dock_tab = BottomDockTab::SelectionTable;
+        }
+    }
+
+    fn render_ai_studio_embedded(&mut self, ui: &mut egui::Ui) {
+        match self.ai_studio.render(ui, self.pager.as_ref(), self.active_channel, &self.selections, self.selected_row, &self.log) {
+            AiStudioAction::JumpToTime(t) => {
+                self.view_start_sec = (t - 0.5 * self.view_span_sec).max(0.0);
+                self.workspace = WorkspaceInterface::StudioPro;
+                self.dirty_dsp = true;
+            }
+            AiStudioAction::AddSelections(recs) => {
+                self.selections.extend(recs);
+                self.dock_open = true;
+                self.dock_tab = BottomDockTab::SelectionTable;
+            }
+            AiStudioAction::None => {}
+        }
+    }
+
+    fn render_live_realtime_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.heading("Live Real-Time Microphone / Hydrophone Monitor & Recorder");
+        ui.horizontal_wrapped(|ui| {
+            if !self.live_input.is_active() {
+                if ui.button("🎙 Start Live Monitoring").clicked() {
+                    if let Err(e) = self.live_input.start_monitoring(10) {
+                        self.log.error(Subsystem::Audio, None, None, e.to_string(), Some("Connect a microphone or USB hydrophone ADC.".into()));
+                    } else {
+                        self.log.info(Subsystem::Audio, format!("Live monitoring started on '{}' @ {} Hz", self.live_input.device_name, self.live_input.sample_rate));
+                    }
+                }
+            } else {
+                if ui.button("■ Stop Monitoring").clicked() { self.live_input.stop(); }
+                if !self.live_input.is_recording() {
+                    if ui.button("🔴 Start Recording WAV").clicked() { self.live_input.start_recording(); }
+                } else {
+                    if ui.button(format!("⏹ Stop & Save WAV ({:.1}s)", self.live_input.recorded_duration_sec())).clicked() {
+                        let rec = self.live_input.stop_recording_and_take();
+                        let sr = self.live_input.sample_rate;
+                        if let Some(p) = rfd::FileDialog::new().set_file_name("live_recording.wav").save_file() {
+                            match save_live_wav_i16(&p, sr, &rec) {
+                                Ok(()) => {
+                                    self.log.info(Subsystem::Audio, format!("Saved live WAV ({:.2} s) -> {}", rec.len() as f64 / sr as f64, p.display()));
+                                    self.open_path(p);
+                                }
+                                Err(e) => self.log.error(Subsystem::Audio, Some(p), None, e.to_string(), None),
+                            }
+                        }
+                    }
+                }
+                ui.monospace(format!("Device: {} ({} Hz)", self.live_input.device_name, self.live_input.sample_rate));
+            }
+        });
+
+        draw_live_vu_meter(ui, self.live_input.peak_dbfs());
+        ui.separator();
+
+        // Real-time scrolling live spectrogram!
+        if self.live_input.is_active() {
+            let ring = self.live_input.snapshot_ring();
+            let sr = self.live_input.sample_rate as f64;
+            if ring.len() >= 1024 {
+                if let Ok(sp) = compute_spectrogram(
+                    &ring,
+                    sr,
+                    &SpectrogramConfig { nfft: 512, overlap_pct: 50.0, window: WindowKind::HannSymmetric, detrend_mean: true },
+                    &CalibrationMode::Uncalibrated,
+                    aquasonic_core::SampleRepresentation::NormalizedFullScale,
+                ) {
+                    let img = render_db_matrix_to_image(&sp.psd_db_f32, sp.ntime, sp.nfreq, -110.0, -10.0, self.brightness_db, self.contrast_pct, self.log_freq, self.colormap);
+                    match &mut self.live_tex {
+                        Some(h) => h.set(img, TextureOptions::LINEAR),
+                        None => self.live_tex = Some(ctx.load_texture("live_spec_tex", img, TextureOptions::LINEAR)),
+                    }
+                }
+            }
+            let avail_h = ui.available_height().max(240.0);
+            let _ = draw_spectrogram_canvas(ui, avail_h, "Live Real-Time Scrolling Spectrogram (Last 10 s)", self.live_tex.as_ref(), None, 0.0, 10.0, sr * 0.5, self.log_freq, -110.0, -10.0, self.colormap, &[], None, &mut self.hover_time, &mut self.sel_drag);
+        } else {
+            ui.label("Click 'Start Live Monitoring' above to stream live audio from your microphone or USB hydrophone interface.");
+        }
+    }
+
+    fn render_detached_os_windows(
+        &mut self,
+        ctx: &egui::Context,
+        total_dur: f64,
+        nyq: f64,
+        view_end: f64,
+        playhead: Option<f64>,
+    ) {
+        if self.detached.spectrogram {
+            let mut close = false;
+            let mut act = CanvasAction::None;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("aquasonic_win_spec"),
+                ViewportBuilder::default().with_title("AquaSonic v1.0 — Detached Spectrogram").with_inner_size([1120.0, 580.0]),
+                |vctx, _| {
+                    if vctx.input(|i| i.viewport().close_requested()) { close = true; }
+                    egui::CentralPanel::default().show(vctx, |ui| {
+                        let h = ui.available_height().max(260.0);
+                        act = draw_spectrogram_canvas(ui, h, "Detached Multi-Monitor Spectrogram", self.spec_tex.as_ref(), self.spec.as_ref(), self.view_start_sec, view_end, nyq, self.log_freq, self.min_db, self.max_db, self.colormap, &self.selections, playhead, &mut self.hover_time, &mut self.sel_drag);
+                    });
+                },
+            );
+            if close { self.detached.spectrogram = false; }
+            self.apply_canvas_action(act, total_dur);
+        }
+
+        if self.detached.ltsa {
+            let mut close = false;
+            let mut act = CanvasAction::None;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("aquasonic_win_ltsa"),
+                ViewportBuilder::default().with_title("AquaSonic v1.0 — Detached LTSA").with_inner_size([1080.0, 360.0]),
+                |vctx, _| {
+                    if vctx.input(|i| i.viewport().close_requested()) { close = true; }
+                    egui::CentralPanel::default().show(vctx, |ui| {
+                        let h = ui.available_height().max(220.0);
+                        act = draw_ltsa_canvas(ui, h, self.ltsa_tex.as_ref(), self.ltsa.as_ref(), total_dur, self.view_start_sec, view_end, self.min_db, self.max_db, self.colormap, &mut self.hover_time);
+                    });
+                },
+            );
+            if close { self.detached.ltsa = false; }
+            self.apply_canvas_action(act, total_dur);
+        }
+
+        if self.detached.surface_3d {
+            let mut close = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("aquasonic_win_3d"),
+                ViewportBuilder::default().with_title("AquaSonic v1.0 — Detached 3D Spectrogram").with_inner_size([980.0, 660.0]),
+                |vctx, _| {
+                    if vctx.input(|i| i.viewport().close_requested()) { close = true; }
+                    egui::CentralPanel::default().show(vctx, |ui| {
+                        let h = ui.available_height().max(280.0);
+                        draw_3d_waterfall_canvas(ui, h, self.spec.as_ref(), self.min_db, self.max_db, self.colormap, self.surface_3d_mode, &mut self.yaw_3d, &mut self.pitch_3d, &mut self.zoom_3d, &mut self.pan_3d);
+                    });
+                },
+            );
+            if close { self.detached.surface_3d = false; }
+        }
+
+        if self.detached.flowchart {
+            let mut close = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("aquasonic_win_flow"),
+                ViewportBuilder::default().with_title("AquaSonic v1.0 — Visual Model Flowchart").with_inner_size([1180.0, 680.0]),
+                |vctx, _| {
+                    if vctx.input(|i| i.viewport().close_requested()) { close = true; }
+                    egui::CentralPanel::default().show(vctx, |ui| { self.render_flowchart_embedded(ui); });
+                },
+            );
+            if close { self.detached.flowchart = false; }
+        }
+
+        if self.detached.labelvis {
+            let mut close = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("aquasonic_win_labelvis"),
+                ViewportBuilder::default().with_title("AquaSonic v1.0 — LabelVis Click QA").with_inner_size([1020.0, 560.0]),
+                |vctx, _| {
+                    if vctx.input(|i| i.viewport().close_requested()) { close = true; }
+                    egui::CentralPanel::default().show(vctx, |ui| { draw_labelvis_click_qa(ui, &self.classified_clicks, self.colormap); });
+                },
+            );
+            if close { self.detached.labelvis = false; }
+        }
+
+        if self.detached.bearing {
+            let mut close = false;
+            let mut jump = None;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("aquasonic_win_bearing"),
+                ViewportBuilder::default().with_title("AquaSonic v1.0 — PAMGuard Bearing-Time").with_inner_size([920.0, 440.0]),
+                |vctx, _| {
+                    if vctx.input(|i| i.viewport().close_requested()) { close = true; }
+                    egui::CentralPanel::default().show(vctx, |ui| {
+                        let h = ui.available_height().max(260.0);
+                        jump = draw_bearing_time_canvas(ui, h, &self.bearings_bt, total_dur);
+                    });
+                },
+            );
+            if close { self.detached.bearing = false; }
+            if let Some(t) = jump { self.apply_canvas_action(CanvasAction::JumpToTime(t), total_dur); }
+        }
+
+        if self.detached.ai_studio {
+            let mut close = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("aquasonic_win_ai"),
+                ViewportBuilder::default().with_title("AquaSonic v1.0 — AI Studio").with_inner_size([1080.0, 720.0]),
+                |vctx, _| {
+                    if vctx.input(|i| i.viewport().close_requested()) { close = true; }
+                    egui::CentralPanel::default().show(vctx, |ui| { self.render_ai_studio_embedded(ui); });
+                },
+            );
+            if close { self.detached.ai_studio = false; }
+        }
+
+        if self.detached.console {
+            let mut close = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("aquasonic_win_console"),
+                ViewportBuilder::default().with_title("AquaSonic v1.0 — Diagnostics & Error Console").with_inner_size([920.0, 420.0]),
+                |vctx, _| {
+                    if vctx.input(|i| i.viewport().close_requested()) { close = true; }
+                    egui::CentralPanel::default().show(vctx, |ui| { self.render_console_tab(ui, vctx); });
+                },
+            );
+            if close { self.detached.console = false; }
+        }
+    }
+
     fn render_console_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.show_info, "INFO");
@@ -1822,78 +1529,43 @@ impl AquaSonicApp {
             ui.checkbox(&mut self.show_err, "ERROR");
             ui.separator();
             if ui.button("Copy Full Error Report").clicked() {
-                let text = self
-                    .log
-                    .snapshot()
-                    .iter()
-                    .map(|e| e.format_line())
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let text = self.log.snapshot().iter().map(|e| e.format_line()).collect::<Vec<_>>().join("\n");
                 ctx.copy_text(text);
-                self.log
-                    .info(Subsystem::Ui, "Copied full diagnostics log to clipboard.");
             }
-            if ui.button("Clear").clicked() {
-                self.log.clear();
+            if ui.button("Clear").clicked() { self.log.clear(); }
+        });
+        egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
+            for entry in self.log.snapshot() {
+                let show = match entry.severity {
+                    DiagnosticSeverity::Info => self.show_info,
+                    DiagnosticSeverity::Warning => self.show_warn,
+                    DiagnosticSeverity::Error => self.show_err,
+                };
+                if !show { continue; }
+                let col = match entry.severity {
+                    DiagnosticSeverity::Info => Color32::from_rgb(175, 200, 220),
+                    DiagnosticSeverity::Warning => Color32::from_rgb(255, 205, 80),
+                    DiagnosticSeverity::Error => Color32::from_rgb(255, 100, 100),
+                };
+                ui.label(RichText::new(entry.format_line()).monospace().size(11.0).color(col));
             }
         });
-
-        egui::ScrollArea::vertical()
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                for entry in self.log.snapshot() {
-                    let visible = match entry.severity {
-                        DiagnosticSeverity::Info => self.show_info,
-                        DiagnosticSeverity::Warning => self.show_warn,
-                        DiagnosticSeverity::Error => self.show_err,
-                    };
-                    if !visible {
-                        continue;
-                    }
-                    let color = match entry.severity {
-                        DiagnosticSeverity::Info => Color32::from_rgb(175, 200, 220),
-                        DiagnosticSeverity::Warning => Color32::from_rgb(255, 205, 80),
-                        DiagnosticSeverity::Error => Color32::from_rgb(255, 100, 100),
-                    };
-                    ui.label(
-                        RichText::new(entry.format_line())
-                            .monospace()
-                            .size(11.0)
-                            .color(color),
-                    );
-                }
-            });
     }
 
     fn render_selection_table_tab(&mut self, ui: &mut egui::Ui) {
-        let mut jump_to: Option<(f64, f64)> = None;
-        let mut play_sel: Option<(f64, f64)> = None;
-        let mut delete_idx: Option<usize> = None;
-
+        let mut jump_to = None;
+        let mut play_sel = None;
+        let mut del_i = None;
         ui.horizontal(|ui| {
             if let Some(idx) = self.selected_row {
                 if let Some(sel) = self.selections.get_mut(idx) {
-                    if ui.button("✓ Confirm").clicked() {
-                        sel.review_status = ReviewStatus::Confirmed;
-                    }
-                    if ui.button("✗ Reject").clicked() {
-                        sel.review_status = ReviewStatus::Rejected;
-                    }
-                    if ui.button("▶ Play Selection").clicked() {
-                        play_sel = Some((
-                            sel.begin_time_sec,
-                            (sel.end_time_sec - sel.begin_time_sec).max(0.05),
-                        ));
-                    }
-                    if ui.button("Delete").clicked() {
-                        delete_idx = Some(idx);
-                    }
+                    if ui.button("✓ Confirm (Y)").clicked() { sel.review_status = ReviewStatus::Confirmed; }
+                    if ui.button("✗ Reject (N)").clicked() { sel.review_status = ReviewStatus::Rejected; }
+                    if ui.button("▶ Play").clicked() { play_sel = Some((sel.begin_time_sec, (sel.end_time_sec - sel.begin_time_sec).max(0.05))); }
+                    if ui.button("Delete").clicked() { del_i = Some(idx); }
                 }
             }
-            if ui.button("Clear All").clicked() {
-                self.selections.clear();
-                self.selected_row = None;
-            }
+            if ui.button("Clear All").clicked() { self.selections.clear(); self.selected_row = None; }
         });
 
         TableBuilder::new(ui)
@@ -1901,127 +1573,67 @@ impl AquaSonicApp {
             .resizable(true)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .column(Column::initial(36.0))
-            .column(Column::initial(80.0))
-            .column(Column::initial(80.0))
-            .column(Column::initial(110.0))
+            .column(Column::initial(78.0))
+            .column(Column::initial(78.0))
+            .column(Column::initial(105.0))
             .column(Column::initial(130.0))
-            .column(Column::initial(65.0))
-            .column(Column::initial(95.0))
-            .column(Column::initial(90.0))
+            .column(Column::initial(58.0))
+            .column(Column::initial(110.0))
+            .column(Column::initial(82.0))
             .column(Column::remainder())
             .header(20.0, |mut h| {
-                for title in [
-                    "#",
-                    "Begin (s)",
-                    "End (s)",
-                    "Band (Hz)",
-                    "Label",
-                    "Conf",
-                    "Detector",
-                    "Review",
-                    "Notes",
-                ] {
-                    h.col(|ui| {
-                        ui.strong(title);
-                    });
+                for title in ["#", "Begin(s)", "End(s)", "Band(Hz)", "Label", "Conf", "Detector", "Review", "Notes"] {
+                    h.col(|ui| { ui.strong(title); });
                 }
             })
             .body(|body| {
                 body.rows(19.0, self.selections.len(), |mut row| {
                     let i = row.index();
                     let r = &self.selections[i];
-                    let selected = self.selected_row == Some(i);
                     row.col(|ui| {
-                        if ui
-                            .selectable_label(selected, format!("{}", i + 1))
-                            .clicked()
-                        {
+                        if ui.selectable_label(self.selected_row == Some(i), format!("{}", i + 1)).clicked() {
                             self.selected_row = Some(i);
                             jump_to = Some((r.begin_time_sec, r.end_time_sec));
                         }
                     });
-                    row.col(|ui| {
-                        ui.monospace(format!("{:.3}", r.begin_time_sec));
-                    });
-                    row.col(|ui| {
-                        ui.monospace(format!("{:.3}", r.end_time_sec));
-                    });
-                    row.col(|ui| {
-                        ui.monospace(format!("{:.0}-{:.0}", r.low_freq_hz, r.high_freq_hz));
-                    });
-                    row.col(|ui| {
-                        ui.label(&r.label);
-                    });
-                    row.col(|ui| {
-                        ui.monospace(format!("{:.2}", r.confidence));
-                    });
-                    row.col(|ui| {
-                        ui.label(&r.detector_source);
-                    });
-                    row.col(|ui| {
-                        ui.label(r.review_status.as_str());
-                    });
-                    row.col(|ui| {
-                        ui.label(&r.notes);
-                    });
+                    row.col(|ui| { ui.monospace(format!("{:.3}", r.begin_time_sec)); });
+                    row.col(|ui| { ui.monospace(format!("{:.3}", r.end_time_sec)); });
+                    row.col(|ui| { ui.monospace(format!("{:.0}-{:.0}", r.low_freq_hz, r.high_freq_hz)); });
+                    row.col(|ui| { ui.label(&r.label); });
+                    row.col(|ui| { ui.monospace(format!("{:.2}", r.confidence)); });
+                    row.col(|ui| { ui.label(&r.detector_source); });
+                    row.col(|ui| { ui.label(r.review_status.as_str()); });
+                    row.col(|ui| { ui.label(&r.notes); });
                 });
             });
 
-        if let Some((s, e)) = jump_to {
-            let mid = 0.5 * (s + e);
-            self.view_start_sec = (mid - 0.5 * self.view_span_sec).max(0.0);
-            self.dirty_dsp = true;
-        }
-        if let Some((s, d)) = play_sel {
-            self.play_range(s, d);
-        }
-        if let Some(idx) = delete_idx {
-            if idx < self.selections.len() {
-                self.selections.remove(idx);
-                self.selected_row = None;
-            }
-        }
+        if let Some((s, e)) = jump_to { self.view_start_sec = (0.5 * (s + e) - 0.5 * self.view_span_sec).max(0.0); self.dirty_dsp = true; }
+        if let Some((s, d)) = play_sel { self.play_range(s, d); }
+        if let Some(i) = del_i { if i < self.selections.len() { self.selections.remove(i); self.selected_row = None; } }
     }
 
     fn render_metrics_cache_tab(&self, ui: &mut egui::Ui) {
         ui.columns(3, |cols| {
             cols[0].strong("Active Window ISO 18405 Metrics");
             if let Some(ref m) = self.window_metrics {
-                cols[0].monospace(format!("SPL RMS:      {:.2} dB", m.spl_rms_db));
-                cols[0].monospace(format!("SPL Peak:     {:.2} dB", m.spl_peak_db));
-                cols[0].monospace(format!("SPL Pk-Pk:    {:.2} dB", m.spl_pk_pk_db));
-                cols[0].monospace(format!("SEL (1 s):    {:.2} dB", m.sel_db));
-                cols[0].monospace(format!("Peak Freq:    {:.1} Hz", m.peak_freq_hz));
-                cols[0].monospace(format!("90% BW:       {:.1} Hz", m.bw_90_hz));
-            } else {
-                cols[0].label("Load an audio file to compute live metrics.");
+                cols[0].monospace(format!("SPL RMS:    {:.2} dB", m.spl_rms_db));
+                cols[0].monospace(format!("SPL Peak:   {:.2} dB", m.spl_peak_db));
+                cols[0].monospace(format!("SEL (1 s):  {:.2} dB", m.sel_db));
+                cols[0].monospace(format!("Peak Freq:  {:.1} Hz (90% BW: {:.1} Hz)", m.peak_freq_hz, m.bw_90_hz));
             }
-
-            cols[1].strong("Ecoacoustic Biodiversity Indices");
+            cols[1].strong("Ecoacoustic Indices");
             if let Some(ref eco) = self.window_eco {
-                cols[1].monospace(format!("ACI (Complexity): {:.2}", eco.aci));
-                cols[1].monospace(format!("ADI (Diversity):  {:.3}", eco.adi));
-                cols[1].monospace(format!("AEI (Evenness):   {:.3}", eco.aei));
-                cols[1].monospace(format!("BI  (Bioacoustic):{:.2}", eco.bi));
-                cols[1].monospace(format!("NDSI (-1..+1):    {:.3}", eco.ndsi));
+                cols[1].monospace(format!("ACI:  {:.2} | ADI: {:.3}", eco.aci, eco.adi));
+                cols[1].monospace(format!("AEI:  {:.3} | BI:  {:.2}", eco.aei, eco.bi));
+                cols[1].monospace(format!("NDSI: {:.3}", eco.ndsi));
             }
-
-            cols[2].strong("Low-RAM Engine & Hardware Status");
-            cols[2].monospace(format!("Renderer: {}", self.renderer_name));
+            cols[2].strong("User RAM Telemetry & Hardware");
+            cols[2].monospace(format!("GPU: {}", self.renderer_name));
+            cols[2].monospace(format!("RAM Budget: {} MB / {} MB Physical", self.mem_cfg.total_budget_mb, self.mem_cfg.system_ram_mb));
             if let Some(ref pg) = self.pager {
-                let (a_st, s_st) = pg.stats();
-                cols[2].monospace(format!(
-                    "Audio Cache: {:.1} / {:.0} MB (hits: {})",
-                    a_st.bytes_used as f64 / 1_048_576.0,
-                    a_st.max_bytes as f64 / 1_048_576.0,
-                    a_st.hits
-                ));
-                cols[2].monospace(format!(
-                    "Spec Cache:  {:.1} / {:.0} MB (hits: {})",
-                    s_st.bytes_used as f64 / 1_048_576.0,
-                    s_st.max_bytes as f64 / 1_048_576.0,
-                    s_st.hits
-                ));
+                let (a, s) = pg.stats();
+                cols[2].monospace(format!("Audio Cache: {:.1} / {:.0} MB", a.bytes_used as f64 / 1_048_576.0, a.max_bytes as f64 / 1_048_576.0));
+                cols[2].monospace(format!("Spec Cache:  {:.1} / {:.0} MB", s.bytes_used as f64 / 1_048_576.0, s.max_bytes as f64 / 1_048_576.0));
             }
         });
     }
@@ -2031,49 +1643,27 @@ impl AquaSonicApp {
             ui.heading("Audio File Health & Binary Header Inspector");
             ui.separator();
             let Some(ref pg) = self.pager else {
-                ui.label("No audio file loaded yet. Open or drag & drop any file to inspect its binary structure.");
+                ui.label("Drop any audio or .ltsa file onto AquaSonic to inspect its headers.");
                 return;
             };
             let m = &pg.source.meta;
-            egui::Grid::new("inspector_grid").striped(true).show(ui, |ui| {
+            egui::Grid::new("insp_grid").striped(true).show(ui, |ui| {
                 ui.strong("Path"); ui.monospace(m.path.display().to_string()); ui.end_row();
-                ui.strong("True Container (Magic Bytes)"); ui.monospace(m.container.display_name()); ui.end_row();
+                ui.strong("True Container"); ui.monospace(m.container.display_name()); ui.end_row();
                 ui.strong("Sample Rate"); ui.monospace(format!("{} Hz", m.sample_rate)); ui.end_row();
-                ui.strong("Channels"); ui.monospace(format!("{}", m.num_channels)); ui.end_row();
-                ui.strong("Bit Depth"); ui.monospace(format!("{:?}", m.bits_per_sample)); ui.end_row();
-                ui.strong("Total Frames"); ui.monospace(format!("{}", m.total_frames)); ui.end_row();
-                ui.strong("Duration"); ui.monospace(format!("{:.4} s", m.duration_sec)); ui.end_row();
-                ui.strong("Sample Representation"); ui.monospace(format!("{:?}", m.sample_repr)); ui.end_row();
-                ui.strong("Timestamp Origin"); ui.monospace(format!("{:?}", m.time_origin)); ui.end_row();
-                ui.strong("Start UTC"); ui.monospace(format!("{:?}", m.start_utc)); ui.end_row();
+                ui.strong("Channels / Bits"); ui.monospace(format!("{} ch | {:?} bits", m.num_channels, m.bits_per_sample)); ui.end_row();
+                ui.strong("Duration / Frames"); ui.monospace(format!("{:.4} s ({} frames)", m.duration_sec, m.total_frames)); ui.end_row();
+                ui.strong("Timestamp Origin"); ui.monospace(format!("{:?} | {:?}", m.time_origin, m.start_utc)); ui.end_row();
             });
-
             if let Some(ref h) = self.health {
-                ui.add_space(10.0);
-                ui.heading("Health Diagnostics");
-                ui.monospace(format!("File Size: {} bytes", h.file_size_bytes));
-                ui.monospace(format!("Gaps Detected: {}", h.gap_count));
-                ui.monospace(format!("Clipped Samples (first 2 s): {}", h.clipped_samples_sampled));
+                ui.add_space(8.0);
                 for note in &h.notes {
                     ui.label(RichText::new(format!("• {}", note)).color(Color32::from_rgb(255, 200, 90)));
                 }
             }
-
             if let Some(ref harp) = m.harp {
-                ui.add_space(10.0);
-                ui.heading("Scripps HARP Subchunk Metadata");
-                ui.monospace(format!(
-                    "Version: {} | Firmware: {} | Instrument: {} | Site: {} | Exp: {} | Depth: {} m | Lat: {:.5} | Lon: {:.5} | Raw Files: {}",
-                    harp.wav_version_number,
-                    harp.firmware_version,
-                    harp.instrument_id,
-                    harp.site_name,
-                    harp.experiment_name,
-                    harp.depth_m,
-                    harp.latitude_deg,
-                    harp.longitude_deg,
-                    harp.raw_files.len()
-                ));
+                ui.add_space(8.0);
+                ui.monospace(format!("HARP: Site={} Exp={} Depth={}m RawFiles={}", harp.site_name, harp.experiment_name, harp.depth_m, harp.raw_files.len()));
             }
         });
     }

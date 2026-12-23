@@ -1,0 +1,156 @@
+use egui::{Color32, CornerRadius, Stroke, Style, Visuals};
+use serde::{Deserialize, Serialize};
+
+/// 4 User-Selectable Studio Themes (including dark-adapted Ship Bridge Night-Watch!).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StudioTheme {
+    ObsidianStudio,
+    TritonDeepOcean,
+    RavenDaylight,
+    ShipBridgeNightWatch,
+}
+
+impl StudioTheme {
+    pub const ALL: [StudioTheme; 4] = [
+        StudioTheme::ObsidianStudio,
+        StudioTheme::TritonDeepOcean,
+        StudioTheme::RavenDaylight,
+        StudioTheme::ShipBridgeNightWatch,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            StudioTheme::ObsidianStudio => "Obsidian Studio (Pro Dark)",
+            StudioTheme::TritonDeepOcean => "Triton Deep Ocean",
+            StudioTheme::RavenDaylight => "Raven Daylight (Light / Print)",
+            StudioTheme::ShipBridgeNightWatch => "Ship Bridge Night-Watch (Red)",
+        }
+    }
+
+    pub fn accent(self) -> Color32 {
+        match self {
+            StudioTheme::ObsidianStudio => Color32::from_rgb(56, 189, 248),
+            StudioTheme::TritonDeepOcean => Color32::from_rgb(45, 212, 191),
+            StudioTheme::RavenDaylight => Color32::from_rgb(2, 132, 199),
+            StudioTheme::ShipBridgeNightWatch => Color32::from_rgb(239, 68, 68),
+        }
+    }
+}
+
+/// User-Selectable Workspace Interface Presets (switch workflows in 1 click!).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkspaceInterface {
+    StudioPro,
+    TritonClassic,
+    RavenPro,
+    PamGuardModular,
+    LabelVisClickQa,
+    SoundscapeRemoras,
+    FlowchartBuilder,
+    AiStudio,
+    Surface3D,
+    LiveRealtime,
+    FileInspector,
+}
+
+impl WorkspaceInterface {
+    pub const ALL: [WorkspaceInterface; 11] = [
+        WorkspaceInterface::StudioPro,
+        WorkspaceInterface::TritonClassic,
+        WorkspaceInterface::RavenPro,
+        WorkspaceInterface::PamGuardModular,
+        WorkspaceInterface::LabelVisClickQa,
+        WorkspaceInterface::SoundscapeRemoras,
+        WorkspaceInterface::FlowchartBuilder,
+        WorkspaceInterface::AiStudio,
+        WorkspaceInterface::Surface3D,
+        WorkspaceInterface::LiveRealtime,
+        WorkspaceInterface::FileInspector,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            WorkspaceInterface::StudioPro => "Studio Pro",
+            WorkspaceInterface::TritonClassic => "Triton 4-Panel",
+            WorkspaceInterface::RavenPro => "Raven Pro",
+            WorkspaceInterface::PamGuardModular => "PAMGuard",
+            WorkspaceInterface::LabelVisClickQa => "LabelVis Click QA",
+            WorkspaceInterface::SoundscapeRemoras => "Soundscape / FinWhale",
+            WorkspaceInterface::FlowchartBuilder => "Model Flowchart",
+            WorkspaceInterface::AiStudio => "AI Studio",
+            WorkspaceInterface::Surface3D => "3D Surface",
+            WorkspaceInterface::LiveRealtime => "Live Mic / Hydrophone",
+            WorkspaceInterface::FileInspector => "File Inspector",
+        }
+    }
+}
+
+/// Apply refined typography, spacing, card surfaces, and accent colors for the active theme.
+pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
+    let accent = theme.accent();
+    let (mut v, panel_bg, card_bg, hover_bg, border) = match theme {
+        StudioTheme::ObsidianStudio => (
+            Visuals::dark(),
+            Color32::from_rgb(13, 17, 25),
+            Color32::from_rgb(21, 28, 41),
+            Color32::from_rgb(31, 42, 61),
+            Color32::from_rgb(44, 58, 82),
+        ),
+        StudioTheme::TritonDeepOcean => (
+            Visuals::dark(),
+            Color32::from_rgb(7, 19, 30),
+            Color32::from_rgb(13, 33, 51),
+            Color32::from_rgb(20, 49, 74),
+            Color32::from_rgb(30, 72, 102),
+        ),
+        StudioTheme::RavenDaylight => (
+            Visuals::light(),
+            Color32::from_rgb(241, 245, 249),
+            Color32::from_rgb(255, 255, 255),
+            Color32::from_rgb(226, 232, 240),
+            Color32::from_rgb(190, 203, 220),
+        ),
+        StudioTheme::ShipBridgeNightWatch => (
+            Visuals::dark(),
+            Color32::from_rgb(10, 3, 4),
+            Color32::from_rgb(24, 8, 10),
+            Color32::from_rgb(42, 14, 16),
+            Color32::from_rgb(95, 26, 28),
+        ),
+    };
+
+    v.panel_fill = panel_bg;
+    v.window_fill = card_bg;
+    v.extreme_bg_color = match theme {
+        StudioTheme::RavenDaylight => Color32::from_rgb(230, 236, 244),
+        StudioTheme::ShipBridgeNightWatch => Color32::from_rgb(6, 2, 2),
+        _ => Color32::from_rgb(8, 11, 17),
+    };
+    v.faint_bg_color = card_bg;
+    v.selection.bg_fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 55);
+    v.selection.stroke = Stroke::new(1.5, accent);
+    v.window_stroke = Stroke::new(1.0, border);
+    v.window_corner_radius = CornerRadius::same(6);
+
+    v.widgets.noninteractive.bg_fill = card_bg;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, border);
+    v.widgets.inactive.bg_fill = card_bg;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, border);
+    v.widgets.inactive.corner_radius = CornerRadius::same(5);
+    v.widgets.hovered.bg_fill = hover_bg;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.2, accent);
+    v.widgets.hovered.corner_radius = CornerRadius::same(5);
+    v.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 90);
+    v.widgets.active.bg_stroke = Stroke::new(1.5, accent);
+    v.widgets.active.corner_radius = CornerRadius::same(5);
+
+    if theme == StudioTheme::ShipBridgeNightWatch {
+        v.override_text_color = Some(Color32::from_rgb(248, 130, 110));
+    }
+
+    let mut style = Style::default();
+    style.visuals = v;
+    style.spacing.item_spacing = egui::vec2(7.0, 5.0);
+    style.spacing.button_padding = egui::vec2(8.0, 4.0);
+    ctx.set_style(style);
+}

@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+title: "AquaSonic: Cross-Platform Native Rust Bioacoustics and Marine PAM Workstation"
+message: "If you use AquaSonic in your research, publications, or acoustic monitoring workflows, please cite it using the metadata from this file."
+type: software
+authors:
+  - given-names: Anbu
+    family-names: Saravanan
+repository-code: "https://github.com/Alphalite07/AquaSonic"
+url: "https://github.com/Alphalite07/AquaSonic"
+license: MIT
+version: "1.0.0"
+date-released: "2027-01-01"
+keywords:
+  - bioacoustics
+  - marine-acoustics
+  - passive-acoustic-monitoring
+  - spectrogram
+  - ltsa
+  - triton
+  - pamguard
+  - birdnet
+  - rust
+  - iso-18405

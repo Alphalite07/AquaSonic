@@ -99,7 +99,6 @@ pub struct AquaSonicApp {
     mem_cfg: MemoryBudgetConfig,
     show_settings_window: bool,
     show_sidebar: bool,
-    show_sidebar: bool,
     detached: DetachedWindows,
 
     // Active loaded media
@@ -230,7 +229,6 @@ impl AquaSonicApp {
             workspace: WorkspaceInterface::StudioPro,
             mem_cfg,
             show_settings_window: false,
-            show_sidebar: true,
             show_sidebar: true,
             detached: DetachedWindows::default(),
             pager: None,
@@ -803,7 +801,7 @@ impl eframe::App for AquaSonicApp {
                 ui.label(RichText::new("AquaSonic v1.0").strong().size(15.0).color(accent));
                 ui.separator();
 
-                if ui.button(if self.show_sidebar { "◀ Sidebar" } else { "▶ Sidebar" }).clicked() { self.show_sidebar = !self.show_sidebar; } if ui.button(if self.show_sidebar { "◀ Sidebar" } else { "▶ Sidebar" }).clicked() { self.show_sidebar = !self.show_sidebar; } if ui.button("📂 Open").clicked() {
+                if ui.button(if self.show_sidebar { "◀ Sidebar" } else { "▶ Sidebar" }).clicked() { self.show_sidebar = !self.show_sidebar; } if ui.button("📂 Open").clicked() {
                     if let Some(p) = rfd::FileDialog::new().set_title("Open Any Audio / LTSA / .tf").pick_file() {
                         self.open_path(p);
                     }
@@ -931,7 +929,7 @@ impl eframe::App for AquaSonicApp {
         // =========================================================================
         // LEFT SCIENTIFIC CONTROL SIDEBAR (All Triton Remoras + PAMGuard + Calibration + Exports)
         // =========================================================================
-        if self.show_sidebar { if self.show_sidebar { egui::SidePanel::left("studio_sidebar").default_width(275.0).resizable(true).show(ctx, |ui| {
+        if self.show_sidebar { egui::SidePanel::left("studio_sidebar").default_width(305.0).resizable(true).show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if let Some(ref pg) = self.pager {
                     if pg.source.meta.is_lossy {
@@ -1145,6 +1143,8 @@ impl eframe::App for AquaSonicApp {
         // =========================================================================
         // BOTTOM DOCKED PANEL (Diagnostics Console + Selection Table + RAM/Metrics HUD)
         // =========================================================================
+        }
+
         if self.dock_open {
             egui::TopBottomPanel::bottom("studio_bottom_dock").resizable(true).default_height(195.0).min_height(110.0).show(ctx, |ui| {
                 ui.horizontal(|ui| {

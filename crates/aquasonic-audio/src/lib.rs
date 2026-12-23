@@ -1,11 +1,17 @@
+#[cfg(not(target_arch = "wasm32"))]
 pub mod capture;
+#[cfg(not(target_arch = "wasm32"))]
 pub use capture::{save_live_wav_i16, LiveAudioInput, LiveInputError};
 
+#[cfg(not(target_arch = "wasm32"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(not(target_arch = "wasm32"))]
 use cpal::{SampleFormat, Stream};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 use thiserror::Error;
 
@@ -43,6 +49,7 @@ impl Default for PlaybackSettings {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct PlaybackShared {
     playing: AtomicBool,
     /// Current playhead position in source audio seconds (stored as `f64::to_bits()`).
@@ -163,18 +170,21 @@ pub fn prepare_playback_buffer(
     out
 }
 
-/// Cross-platform audio player (kept on main UI thread so `cpal::Stream` works cleanly on Windows, macOS, and Linux).
+/// Cross-platform audio player (native `cpal` on Desktop; Web Audio API on `wasm32`).
+#[cfg(not(target_arch = "wasm32"))]
 pub struct AudioPlayer {
     stream: Option<Stream>,
     shared: Arc<PlaybackShared>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for AudioPlayer {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl AudioPlayer {
     pub fn new() -> Self {
         Self {
@@ -306,6 +316,7 @@ impl AudioPlayer {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn convert_i16(v: f32) -> i16 {
     if v.is_finite() {
         (v.clamp(-1.0, 1.0) * i16::MAX as f32) as i16
@@ -314,6 +325,7 @@ fn convert_i16(v: f32) -> i16 {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn convert_u16(v: f32) -> u16 {
     if v.is_finite() {
         ((v.clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16
@@ -322,6 +334,7 @@ fn convert_u16(v: f32) -> u16 {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
 fn build_stream<T>(
     device: &cpal::Device,
@@ -373,6 +386,179 @@ where
         err_fn,
         None,
     )
+}
+
+#[cfg(target_arch = "wasm32")]
+pub struct AudioPlayer {
+    ctx: Option<web_sys::AudioContext>,
+    source: Option<web_sys::AudioBufferSourceNode>,
+    playing: bool,
+    start_sec: f64,
+    started_ctx_time: f64,
+    speed: f64,
+    duration_out_sec: f64,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Default for AudioPlayer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl AudioPlayer {
+    pub fn new() -> Self {
+        Self {
+            ctx: None,
+            source: None,
+            playing: false,
+            start_sec: 0.0,
+            started_ctx_time: 0.0,
+            speed: 1.0,
+            duration_out_sec: 0.0,
+        }
+    }
+
+    pub fn is_playing(&self) -> bool {
+        if !self.playing {
+            return false;
+        }
+        if let Some(ref ctx) = self.ctx {
+            (ctx.current_time() - self.started_ctx_time) < self.duration_out_sec
+        } else {
+            false
+        }
+    }
+
+    pub fn playhead_sec(&self) -> f64 {
+        if let Some(ref ctx) = self.ctx {
+            let elapsed = (ctx.current_time() - self.started_ctx_time)
+                .clamp(0.0, self.duration_out_sec);
+            self.start_sec + elapsed * self.speed
+        } else {
+            self.start_sec
+        }
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(src) = self.source.take() {
+            let _ = src.stop();
+        }
+        self.playing = false;
+    }
+
+    pub fn play_samples(
+        &mut self,
+        samples: &[f64],
+        source_sr: f64,
+        start_sec: f64,
+        settings: PlaybackSettings,
+    ) -> Result<(), AudioPlaybackError> {
+        self.stop();
+        if samples.is_empty() || !source_sr.is_finite() || source_sr <= 0.0 {
+            return Err(AudioPlaybackError::ConfigError("Nothing playable".into()));
+        }
+        let ctx = match self.ctx.as_ref() {
+            Some(c) => c.clone(),
+            None => {
+                let c = web_sys::AudioContext::new()
+                    .map_err(|e| AudioPlaybackError::StreamError(format!("{:?}", e)))?;
+                self.ctx = Some(c.clone());
+                c
+            }
+        };
+        let _ = ctx.resume();
+        let target_sr = ctx.sample_rate() as f64;
+        let buf_f32 = prepare_playback_buffer(samples, source_sr, target_sr, settings);
+        if buf_f32.is_empty() {
+            return Err(AudioPlaybackError::ConfigError("Empty playback buffer".into()));
+        }
+        let audio_buf = ctx
+            .create_buffer(1, buf_f32.len() as u32, target_sr as f32)
+            .map_err(|e| AudioPlaybackError::StreamError(format!("{:?}", e)))?;
+        audio_buf
+            .copy_to_channel(&buf_f32, 0)
+            .map_err(|e| AudioPlaybackError::StreamError(format!("{:?}", e)))?;
+        let node = ctx
+            .create_buffer_source()
+            .map_err(|e| AudioPlaybackError::StreamError(format!("{:?}", e)))?;
+        node.set_buffer(Some(&audio_buf));
+        node.connect_with_audio_node(&ctx.destination())
+            .map_err(|e| AudioPlaybackError::StreamError(format!("{:?}", e)))?;
+        node.start()
+            .map_err(|e| AudioPlaybackError::StreamError(format!("{:?}", e)))?;
+
+        self.start_sec = start_sec;
+        self.started_ctx_time = ctx.current_time();
+        self.speed = settings.speed_factor.clamp(0.1, 10.0);
+        self.duration_out_sec = buf_f32.len() as f64 / target_sr;
+        self.source = Some(node);
+        self.playing = true;
+        Ok(())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug, Error)]
+pub enum LiveInputError {
+    #[error("Live microphone/hydrophone capture requires the native Desktop build of AquaSonic.")]
+    UnsupportedInBrowser,
+}
+
+#[cfg(target_arch = "wasm32")]
+pub struct LiveAudioInput {
+    pub device_name: String,
+    pub sample_rate: u32,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Default for LiveAudioInput {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl LiveAudioInput {
+    pub fn new() -> Self {
+        Self {
+            device_name: "Desktop Native Only (cpal)".into(),
+            sample_rate: 48_000,
+        }
+    }
+    pub fn is_active(&self) -> bool {
+        false
+    }
+    pub fn start_monitoring(&mut self, _ring_seconds: usize) -> Result<(), LiveInputError> {
+        Err(LiveInputError::UnsupportedInBrowser)
+    }
+    pub fn stop(&mut self) {}
+    pub fn is_recording(&self) -> bool {
+        false
+    }
+    pub fn start_recording(&mut self) {}
+    pub fn recorded_duration_sec(&self) -> f64 {
+        0.0
+    }
+    pub fn stop_recording_and_take(&mut self) -> Vec<f64> {
+        Vec::new()
+    }
+    pub fn peak_dbfs(&self) -> f32 {
+        -120.0
+    }
+    pub fn snapshot_ring(&self) -> Vec<f64> {
+        Vec::new()
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn save_live_wav_i16(
+    _path: &std::path::Path,
+    _sample_rate: u32,
+    _samples: &[f64],
+) -> Result<(), LiveInputError> {
+    Err(LiveInputError::UnsupportedInBrowser)
 }
 
 #[cfg(test)]

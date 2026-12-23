@@ -5,3 +5,6 @@ target/
 .DS_Store
 Thumbs.db
 dist/
+validation_data/
+
+crates/aquasonic-app/dist/

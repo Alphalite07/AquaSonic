@@ -8,10 +8,12 @@ mod crash;
 mod flowchart_ui;
 mod icon;
 mod theme;
+mod web_bridge;
 
 use app::AquaSonicApp;
 use aquasonic_core::DiagnosticLog;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {
     crash::install_panic_hook();
     let log = DiagnosticLog::new();
@@ -45,7 +47,10 @@ fn main() -> eframe::Result<()> {
                 aquasonic_core::Subsystem::System,
                 None,
                 None,
-                format!("wgpu renderer unavailable ({}); falling back to OpenGL (glow).", wgpu_err),
+                format!(
+                    "wgpu renderer unavailable ({}); falling back to OpenGL (glow).",
+                    wgpu_err
+                ),
                 Some("Install/update GPU drivers for full hardware acceleration.".into()),
             );
             eframe::run_native(
@@ -61,4 +66,45 @@ fn main() -> eframe::Result<()> {
             )
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use wasm_bindgen::JsCast;
+    console_error_panic_hook::set_once();
+
+    let web_options = eframe::WebOptions::default();
+    wasm_bindgen_futures::spawn_local(async {
+        let document = web_sys::window()
+            .expect("No window")
+            .document()
+            .expect("No document");
+        let canvas = document
+            .get_element_by_id("aquasonic_canvas")
+            .expect("Missing #aquasonic_canvas")
+            .dyn_into::<web_sys::HtmlCanvasElement>()
+            .expect("#aquasonic_canvas is not a canvas");
+
+        let log = DiagnosticLog::new();
+        let start_result = eframe::WebRunner::new()
+            .start(
+                canvas,
+                web_options,
+                Box::new(move |cc| {
+                    Ok(Box::new(AquaSonicApp::new(
+                        cc,
+                        log,
+                        "WebGL2 (glow / wasm32)".into(),
+                    )))
+                }),
+            )
+            .await;
+
+        if let Some(overlay) = document.get_element_by_id("loading_overlay") {
+            let _ = overlay.class_list().add_1("hidden");
+        }
+        if let Err(e) = start_result {
+            web_sys::console::error_1(&format!("AquaSonic WebRunner failed: {:?}", e).into());
+        }
+    });
 }

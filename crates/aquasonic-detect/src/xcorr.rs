@@ -1,5 +1,6 @@
 use crate::types::DetectionEvent;
 use aquasonic_dsp::SpectrogramResult;
+#[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -62,8 +63,11 @@ pub fn run_template_match(
     }
 
     let max_pos = target.ntime - tpl_cols + 1;
-    let scores: Vec<f64> = (0..max_pos)
-        .into_par_iter()
+    #[cfg(not(target_arch = "wasm32"))]
+    let pos_iter = (0..max_pos).into_par_iter();
+    #[cfg(target_arch = "wasm32")]
+    let pos_iter = 0..max_pos;
+    let scores: Vec<f64> = pos_iter
         .map(|t0| {
             let mut patch_sum = 0.0;
             for c in 0..tpl_cols {

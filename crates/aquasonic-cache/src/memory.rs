@@ -1,11 +1,20 @@
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use sysinfo::System;
 
 /// Detect total installed physical RAM on Windows, macOS, and Linux in bytes.
+/// On WebAssembly (`wasm32`), returns a safe 2 GB virtual ceiling (512 MB default cache).
 pub fn detect_system_ram_bytes() -> u64 {
-    let mut sys = System::new();
-    sys.refresh_memory();
-    sys.total_memory().max(1024 * 1024 * 1024)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut sys = System::new();
+        sys.refresh_memory();
+        sys.total_memory().max(1024 * 1024 * 1024)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        2 * 1024 * 1024 * 1024
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

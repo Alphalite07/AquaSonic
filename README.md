@@ -1,77 +1,127 @@
 <p align="center">
-  <img src="assets/logo.svg" width="110" alt="AquaSonic Logo"/>
-</p># AquaSonic v1.0.0 
+  <img src="assets/logo.svg" width="112" alt="AquaSonic Logo"/>
+</p>
 
-**Cross-Platform, MATLAB-Independent Native Rust Bioacoustics & Marine Passive Acoustic Monitoring (PAM) Workstation**  
-*Windows (`x86_64`) • macOS (Universal Apple Silicon + Intel) • Linux (`x86_64`)*
+<h1 align="center">AquaSonic v1.0.0 (2027)</h1>
 
-[![CI](https://github.com/Alphalite07/AquaSonic/actions/workflows/ci.yml/badge.svg)](https://github.com/Alphalite07/AquaSonic/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v1.0.0%20(2027)-0ea5e9.svg)](https://github.com/Alphalite07/AquaSonic/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e.svg)](LICENSE)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25562296.svg)](https://doi.org/10.5281/zenodo.25562296)
-[![ORCID](https://img.shields.io/badge/ORCID-0009--0009--1770--7700-A6CE39.svg?logo=orcid&logoColor=white)](https://orcid.org/0009-0009-1770-7700)
+<p align="center">
+  <strong>Cross-Platform, MATLAB-Independent Native Rust Bioacoustics &amp; Marine Passive Acoustic Monitoring (PAM) Workstation</strong><br/>
+  <em>Windows (<code>x86_64</code>) • macOS (Universal Apple Silicon + Intel) • Linux (<code>x86_64</code>) • Live WebAssembly App</em>
+</p>
 
-**AquaSonic** is a dedicated, standalone desktop & CLI acoustics software suite written natively in **Rust**. It unifies the proven workflows and verified physics of **Scripps Triton**, **Cornell Raven Pro / Raven Expedition / Raven Intelligence / BirdNET**, **PAMGuard**, and **Sonic Visualiser** into one fast, crash-transparent application that colleagues can run with **zero MATLAB, zero MATLAB Runtime (MCR), zero Python setup, and zero CUDA headaches**.
+<p align="center">
+  <a href="https://github.com/Alphalite07/AquaSonic/actions/workflows/ci.yml"><img src="https://github.com/Alphalite07/AquaSonic/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
+  <a href="https://alphalite07.github.io/AquaSonic/"><img src="https://img.shields.io/badge/Live%20Web%20Demo-GitHub%20Pages-0ea5e9?logo=webassembly&logoColor=white" alt="Live Web Demo"/></a>
+  <a href="https://github.com/Alphalite07/AquaSonic/releases"><img src="https://img.shields.io/badge/release-v1.0.0%20(2027)-0284c7.svg" alt="Release v1.0.0"/></a>
+  <a href="https://doi.org/10.5281/zenodo.25562296"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.25562296.svg" alt="Zenodo DOI"/></a>
+  <a href="https://orcid.org/0009-0009-1770-7700"><img src="https://img.shields.io/badge/ORCID-0009--0009--1770--7700-A6CE39.svg?logo=orcid&logoColor=white" alt="ORCID"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e.svg" alt="MIT License"/></a>
+</p>
+
+<p align="center">
+  <a href="https://alphalite07.github.io/AquaSonic/"><strong>🌐 Try Live in Browser (GitHub Pages)</strong></a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="https://github.com/Alphalite07/AquaSonic/releases"><strong>⬇️ Download Standalone (Win / macOS / Linux)</strong></a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf"><strong>📘 Complete Colleague Tutorial (PDF)</strong></a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="docs/VALIDATION_AND_REFERENCES.md"><strong>🔬 Real-Data Validation Report</strong></a>
+</p>
+
+---
+
+**AquaSonic** is a standalone desktop, WebAssembly, and multi-core CLI bioacoustics workstation written natively in **Rust**. It unifies the proven workflows and verified `f64` physics of **Scripps Triton**, **Cornell Raven Pro / BirdNET**, **PAMGuard**, and **Sonic Visualiser** into one fast, crash-transparent application with **zero MATLAB**, **zero MATLAB Runtime (MCR)**, **zero Python setup**, and **zero CUDA headaches**.
+
+---
+
+## Visual Tour (Real NOAA DCLDE & Bioacoustics Recordings)
+
+<p align="center">
+  <img src="assets/screenshots/hero_studio_pro.png" width="96%" alt="AquaSonic v1.0.0 Studio Pro on real DCLDE 2011 Bottlenose Dolphin audio"/>
+  <br/><em><strong>Studio Pro</strong> running on real NOAA DCLDE 2027 Cape Cod Bay marine audio with live BLED detections, minimap scrubber, and Selection Table.</em>
+</p>
+
+| Triton 4-Panel (`LTSA ↔ Spec ↔ Waveform ↔ PSD`) | Gouraud-Shaded 3D Surface Spectrogram |
+| :---: | :---: |
+| ![Triton 4-Panel](assets/screenshots/triton_4panel.png) | ![3D Surface Spectrogram](assets/screenshots/surface_3d.png) |
+| **PAMGuard-Style Visual Model Flowchart DAG** | **LabelVis Click QA (`MSN`/`MSP` + ICI)** |
+| ![Visual Model Flowchart](assets/screenshots/flowchart_builder.png) | ![LabelVis Click QA](assets/screenshots/labelvis_click_qa.png) |
+| **PAMGuard Stereo Bearing-Time (DCLDE 2027 FLAC)** | **AI Studio (ONNX, Agile MLP, 2D CNN & PCA)** |
+| ![PAMGuard Bearing-Time](assets/screenshots/pamguard_bearing_time.png) | ![AI Studio](assets/screenshots/ai_studio.png) |
+
+<p align="center">
+  <img src="assets/screenshots/themes_and_multiwindow.png" width="90%" alt="4 Studio Themes Showcase"/>
+  <br/><em><strong>4 Studio Themes</strong> (Obsidian Studio, Triton Deep Ocean, Raven Daylight, Ship Bridge Night-Watch) + native multi-monitor OS pop-out windows on Desktop.</em>
+</p>
 
 ---
 
 ## Why AquaSonic?
 
-Traditional bioacoustics labs juggle 4–5 disconnected tools:
-* **Triton Compiled** freezes on legacy MATLAB R2018b Runtime (~2 GB) and fails **silently** on Windows because no console exists to show errors.
-* **Raven Pro** imposes a 2 GB single-WAV ceiling and disables filtering inside paged views.
-* **PAMGuard** requires a JVM and complex manual configuration for simple viewing.
-* **Python scripts** suffer from GIL UI lag, high baseline RAM, and fragile PyInstaller/CUDA distribution.
-
-**AquaSonic v1.0.0 solves all of these at the architectural core:**
-1. **Zero Silent Errors:** Built-in **Docked Diagnostics & Error Console**, byte-offset typed errors, **Audio File Health Inspector**, persistent crash logs (`aquasonic_logs/crash-*.log`), global panic modal dialogs, and PAMGuard-style startup crash-recovery checks.
-2. **Universal Audio Ingestion (Any Format, Any Filename):** Magic-byte container sniffing—never trusts extensions, never crashes on spaces/Unicode/symbols or arbitrary filenames.
-3. **User-Configurable High-RAM Caching:** Auto-detects physical system RAM and lets *you* choose your cache budget live (**512 MB → 2 GB → 4 GB → 8 GB → 16 GB → Custom up to 32 GB**) so multi-hour recordings stay hot in RAM while 50+ GB archives still stream cleanly.
-4. **True Multi-Window / Multi-Monitor OS Pop-Outs:** Detach the **Spectrogram, LTSA, 3D Surface, Model Flowchart, LabelVis Click QA, PAMGuard Bearing-Time, AI Studio, or Diagnostics Console** into independent OS windows and drag them onto secondary monitors!
-5. **User-Selectable Interfaces & Themes:** Switch between **11 workspace interfaces** (`Studio Pro`, `Triton 4-Panel`, `Raven Pro`, `PAMGuard`, `LabelVis Click QA`, `Soundscape / FinWhale`, `Model Flowchart`, `AI Studio`, `3D Surface`, `Live Mic / Hydrophone`, `File Inspector`) and **4 studio themes** (including dark-adapted **Ship Bridge Night-Watch**).
+1. **Zero Silent Errors:** Built-in **Diagnostics & Error Console**, byte-offset typed errors, **Audio File Health Inspector**, persistent crash logs (`aquasonic_logs/crash-*.log`), global panic modal dialogs, and startup crash-recovery checks.
+2. **Universal Audio Ingestion (Any Format, Any Filename):** Magic-byte container sniffing—never trusts extensions, never crashes on spaces/Unicode/symbols, and emits explicit **Lossy Calibration Integrity Warnings** for `.mp3`/`.ogg`/`.m4a`.
+3. **User-Configurable High-RAM Caching:** Auto-detects physical RAM (`512 MB → 32 GB` on Desktop; safe `512 MB` budget on WebAssembly) so multi-hour recordings stay hot in RAM while 50+ GB archives stream cleanly.
+4. **True Multi-Window OS Pop-Outs & 11 Interfaces:** Switch between `Studio Pro`, `Triton 4-Panel`, `Raven Pro`, `PAMGuard`, `LabelVis Click QA`, `Soundscape / FinWhale`, `Model Flowchart`, `AI Studio`, `3D Surface`, `Live Mic / Hydrophone`, and `File Inspector`—and detach any panel onto secondary monitors on Desktop.
 
 ---
 
-## Complete Feature Matrix (Unified Ecosystem Parity)
+## Real-World Quantitative Validation Summary
 
-| Domain | Included Capabilities in AquaSonic v1.0.0 |
-| :--- | :--- |
-| **Audio & Scientific Formats** | **Native 64-bit Paged:** `WAV` (8/16/24/32-bit PCM, 32/64-bit IEEE Float), `RF64` (>4 GB WAV), Scripps **`XWAV` (`.x.wav` + `harp`)**, **`XFLAC` (`.x.flac`)**, Triton **`.ltsa` v3/v4**, AquaSonic lossless 64-bit **`.ltsa64`**, `GUANO` metadata.<br>**Universal Pure-Rust (`Symphonia`):** `FLAC`, `MP3`, `OGG/Vorbis`, `Opus`, `AAC / M4A / MP4`, `ALAC`, `AIFF / AIFC`, `CAF`, `MKV / WebM`, `ADPCM`. |
-| **Visualizations & 3D** | Linked **LTSA ↔ Spectrogram ↔ Waveform Mipmap ↔ Welch PSD Spectrum**, **Overview Minimap Scrubber**, **Interactive Draggable dB Colorbar**, **Mel Spectrogram**, **Log-Frequency Axis**, **Glitch-Free Quadrant-Ordered 3D Surface Spectrogram** (Solid / Wireframe / Waterfall + Blinn-Phong lighting + 3D `Time/Freq/dB` cage + zoom/pan), **LabelVis Click QA**, **PAMGuard Bearing-Time (BT)**, **Soundscape Percentile ($L_5..L_{95}$) & Fin Whale Index Plots**, **Live Real-Time Scrolling Spectrogram & VU Meter**, 7 Scientific Colormaps (`Viridis`, `Inferno`, `Magma`, `Cividis`, `Grayscale`, `InvGray`, `Triton Jet`). |
-| **Physics & DSP (`f64` Core)** | Exact **Triton Parity Mode** (raw ADC counts + MATLAB `hanning(N)` + `.tf` linear/extrapolated calibration) **AND** **ISO 18405:2017 (Water, 1 µPa) / ISO 1683 (Air, 20 µPa)** calibration chain. **Halo-Padded Zero-Phase Filtering** (`filtfilt` FIR & `sosfiltfilt` Butterworth stable at 10 Hz / 200 kHz) that works seamlessly in paged mode. Anti-aliased zero-phase **Audio Decimator** (`decimatewav` parity). |
-| **Acoustic & Ecoacoustic Metrics** | `SPL_rms`, `SPL_peak`, `SPL_pk-pk`, `SEL` (1 s ref), Crest Factor, Peak/Center/Q1/Q3 Freq, 90% Energy Bandwidth, Spectral Centroid & Entropy, Zero-Crossing Rate, **IEC 61260 Decidecade (1/3-Octave)** bands, **Triton Soundscape-Metrics** ($L_5/L_{10}/L_{50}/L_{90}/L_{95}$), **Hybrid Millidecade Spectra (HMS — MANTA/NCEI CSV)**, and Biodiversity Indices (**ACI, ADI, AEI, BI, NDSI**). |
-| **Triton Remoras** | `Logger` (Interactive Boxes + SQLite), `BatchLTSA`, `SPICE-Detector` (TKEO + MAD + ICI + `MSN`/`MSP`), `Ship-Detector`, `Airgun-Detector` (10–500 Hz + regular IPI cadence), `FinWhaleIndex` (20 Hz call vs. flanking bands), `Bm-Bcall` & `Fish` XCorr Kernels, `Soundscape-Metrics`, `LabelVis / DetEdit`, `ClusterTool` (Chinese Whispers + 2D PCA / K-Means++), `ImageSet` (Pure-Rust PNG), `Tethys` XML (ITIS TSN codes), `Decimate`. |
-| **PAMGuard Modules & Flowchart** | **Basic (RainbowClick) NBHF Click Classifier**, **Frequency-Sweep Beaked Whale Click Classifier**, **Click Train Identification (CTI)**, **Whistle & Moan Detector** (dual-time-constant adaptive background + ridge contour tracker), **Generalized Power Law (GPL)** Detector (Helble et al., 2012), **Stereo TDOA Bearing Localizer** ($\theta = \arccos(c\Delta t/d)$) + **Bearing-Time Display**, **PAMGuard DL Transform Presets** (`AnimalSpot`, `Ketos`, `Koogu`, `DelphinID`, `PAMGuardZip`), and **Interactive Visual Drag-and-Drop Model Flowchart DAG Builder** (`.aqflow.json`). |
-| **Raven, BirdNET & AI Studio** | **BLED** (Band-Limited Energy Detector), **2D Spectrogram Cross-Correlation (`ZNCC`)** + *"Use Selected Box as Template"*, **Raven TSV Import & Export**. Pure-Rust **ONNX Runtime (`tract-onnx`)** for **BirdNET v2.4+** (+ Geo-Temporal Species Range Filtering) & any custom `.onnx`. **In-App Native Rust AI Trainers:** Raven-Intelligence **Agile Few-Shot MLP** (trains in `< 1 s`) + **Custom 2D Spectrogram CNN** (10 Hz whales to 250 kHz dolphins/bats, SpecAugment, AdamW) + **Standards-Compliant ONNX Binary Exporter** + **Similarity Search** + **Active Learning (`Y`/`N`)** + **1-Click PyTorch Cloud Recipe Export**. |
-| **Audio Playback & Live Capture** | Cross-platform `cpal` playback with **Speed/Time-Expansion (`0.05x–20x`)** for infrasonic whales & ultrasonic dolphins/bats + **Ultrasonic Heterodyne Mixer** + **Live Mic/Hydrophone Real-Time Monitoring & WAV Recording**. |
-| **Exports & Reports** | **SQLite (WAL)**, **Raven Pro TSV**, **Tethys Detection XML (ITIS)**, **Audacity Labels**, **CSV**, **JSON**, **Hybrid Millidecade CSV**, **Multi-Sheet Excel (`.xlsx`)**, **Zero-Font PDF 1.4 Analysis Reports**, **ImageSet PNG**, **Triton `.ltsa` v4 & `.ltsa64`**, **Trained `.onnx` + `model.json`**. |
+All metrics below were produced by running AquaSonic v1.0.0 on **16 real open-access recordings** (NOAA DCLDE 2011 / 2013 / 2015 / 2018 / 2027, SanctSound/MANTA, Cornell BirdNET, `scikit-maad`) via [`scripts/fetch_validation_data.py`](scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](scripts/validate_physics_and_detectors.py). See full tables in **[docs/VALIDATION_AND_REFERENCES.md](docs/VALIDATION_AND_REFERENCES.md)**.
+
+| Benchmark Domain | Independent Reference | Measured Agreement / Result |
+| :--- | :--- | :--- |
+| **Welch PSD (Triton `hanning(1024)` + raw ADC)** | `scipy.signal.welch` + MATLAB `hanning(N)` | **`7.105e-15 dB`** max error (`1.614e-15 dB` RMS) |
+| **Welch PSD + Real Scripps HARP `.tf` (`646_110729_A_HARP.tf`)** | `scipy.signal.welch` + `numpy.interp` | **`1.421e-14 dB`** max error |
+| **Spectrogram Tile (`f32` GPU storage)** | `scipy.signal.spectrogram` (`f64`) | **`9.388e-07 dB`** max error |
+| **ISO 18405 `SPL_rms` / `SPL_peak` / `SPL_pk-pk` / `SEL`** | Exact ISO 18405:2017 definitions | **`5.059e-12 dB`** max error |
+| **Zero-Phase FIR `filtfilt` & Butterworth `sosfiltfilt`** | `scipy.signal.filtfilt` / `sosfiltfilt` | **`3.439e-16`** / **`1.488e-16`** rel RMS diff |
+| **Ecoacoustic Indices (`ADI`, `AEI`, `NDSI`)** | `scikit-maad` on real forest soundscapes | `ADI: 1.858 vs 1.858`, `AEI: 0.504 vs 0.504`, `NDSI: 0.999 vs 0.998` |
+| **Exported `.onnx` Parity (Agile MLP & 2D Spec CNN)** | Python `onnxruntime` (CPUExecutionProvider) | **`8.941e-08`** / **`2.980e-08`** max diff |
+| **Real-Data Detectors & Flowchart** | DCLDE 2011 (192 kHz), 2013 (900 s), 2027 (5 ch FLAC) | BLED: `28` events (`122.7 ms`), SPICE: `330` clicks (`12.9 ms`), Flowchart: `8` nodes (`27.9 ms`) |
+| **All 11 Export Formats** | `sqlite3`, `ElementTree`, `zipfile`, `PIL`, round-trip | **100% PASS** (SQLite, Raven TSV, Tethys XML, XLSX, PDF 1.4, PNG, LTSA v4/64, XWAV, `.aqflow.json`) |
 
 ---
 
-## Workspace Architecture (10-Crate Modular Rust DAG)
+## Architecture & DSP Pipeline
 
-```text
-AquaSonic/
-├── Cargo.toml                           # Workspace v1.0.0 (2027)
-├── docs/
-│   ├── ARCHITECTURE_AND_DECISIONS.md    # Complete ADR: Why X vs Y, Legacy Rationale & All 14 Limitations/Fixes
-│   ├── USER_MANUAL.md                   # Complete Researcher & Power-User Manual
-│   └── COLLEAGUE_QUICK_START.md         # Zero-MATLAB Quick Start for Lab Colleagues
-├── scripts/
-│   ├── package_windows_standalone.ps1   # 1-Click Offline Windows ZIP Packager (supports bundling ONNX + FFmpeg)
-│   ├── convert_pamguard_to_onnx.py      # Converts legacy Ketos (.ktpb) / Koogu / TF PAMGuard models to .onnx
-│   └── export_triton_golden_fixtures.m  # MATLAB Triton differential parity fixture exporter (< 1e-5 dB)
-└── crates/
-    ├── aquasonic-core/      # Typed byte-offset errors, DiagnosticsLog, ISO 18405/1683 & .tf physics, VirtualTimeline
-    ├── aquasonic-io/        # Magic-byte sniffer, WAV/RF64/XWAV/XFLAC/LTSA v3/v4/LTSA64 + Symphonia universal reader
-    ├── aquasonic-dsp/       # f64 STFT/Welch/LTSA/Mel, zero-phase FIR & SOS filtfilt, Soundscape L5..L95, HMS, Decimator, ACI..NDSI
-    ├── aquasonic-cache/     # Dynamic user-configurable RAM manager (sysinfo), ByteBoundedLru, WaveformMipmap, Halo Pager
-    ├── aquasonic-detect/    # BLED, ZNCC XCorr, SPICE, Ship, Airgun, FinWhale20Hz, PAMGuard Click/Whistle/GPL/TDOA, VAD
-    ├── aquasonic-store/     # Bundled SQLite WAL, Raven TSV, Tethys XML (ITIS), ImageSet PNG, Audacity, CSV, JSON, Excel, PDF
-    ├── aquasonic-audio/     # Cross-platform cpal playback (speed/heterodyne) + live mic/hydrophone capture & WAV recording
-    ├── aquasonic-ai/        # Pure-Rust tract-onnx, BirdNET Geo-Filter, Agile MLP & 2D CNN trainers, ONNX writer, PAMGuard DL & Flowchart DAG
-    ├── aquasonic-cli/       # Multi-core headless CLI (`aquasonic`) + full 10-crate torture & parity test suite
-    └── aquasonic-app/       # Standalone Pro Studio GUI (`aquasonic-gui`) — Multi-Window, 4 Themes, 11 Interfaces, Flowchart UI, 3D Surface
+```mermaid
+flowchart LR
+    A["Universal Ingestion<br/>(WAV/RF64/XWAV/XFLAC/FLAC/MP3/OGG/LTSA)"] --> B["Bounded RAM Pager<br/>+ Halo Zero-Phase Filter"]
+    B --> C["f64 DSP Engine<br/>(STFT, Welch, LTSA, ISO 18405, HMS, ACI..NDSI)"]
+    C --> D["Detectors & Remoras<br/>(BLED, ZNCC, SPICE, PAMGuard, GPL, TDOA, Flowchart)"]
+    C --> E["AI Studio<br/>(tract-onnx, BirdNET, Agile MLP, 2D CNN, PCA)"]
+    D --> F["Unified Selection Table & Exports<br/>(SQLite, Raven TSV, Tethys XML, XLSX, PDF, PNG)"]
+    E --> F
+```
+
+### 10-Crate Modular Rust Workspace
+- `aquasonic-core` — Typed byte-offset errors, `DiagnosticLog`, ISO 18405/1683 & Triton `.tf` physics, `VirtualTimeline`
+- `aquasonic-io` — Magic-byte sniffer, 64-bit paged WAV/RF64/XWAV/XFLAC/LTSA v3/v4/LTSA64 + `Symphonia` universal & in-memory reader
+- `aquasonic-dsp` — `f64` STFT/Welch/LTSA/Mel, zero-phase FIR & SOS `filtfilt`, Soundscape $L_5..L_{95}$, Hybrid Millidecades, Decimator, ACI..NDSI
+- `aquasonic-cache` — Dynamic user-configurable RAM manager (`sysinfo` on Desktop, safe `512 MB` on WASM), `ByteBoundedLru`, `WaveformMipmap`, Halo Pager
+- `aquasonic-detect` — BLED, 2D ZNCC XCorr, SPICE, Ship, Airgun, FinWhale 20 Hz, PAMGuard Click/CTI/CW/Whistle/GPL/TDOA, VAD
+- `aquasonic-store` — Bundled SQLite WAL, Raven TSV, Tethys XML (ITIS), ImageSet PNG, Audacity, CSV, JSON, Excel `.xlsx`, Zero-Font PDF 1.4
+- `aquasonic-audio` — Cross-platform `cpal` (Desktop) & **Web Audio API** (`wasm32`) playback with Speed Scaling & Heterodyne + live capture
+- `aquasonic-ai` — Pure-Rust `tract-onnx`, BirdNET Geo-Filter, Agile MLP & 2D CNN trainers, ONNX writer, PAMGuard DL & Visual Flowchart DAG
+- `aquasonic-cli` — Multi-core headless CLI (`aquasonic`) + full torture, parity & real-data validation suite
+- `aquasonic-app` — Standalone Studio GUI (`aquasonic-gui`) for Desktop (`wgpu`/`glow`) & Live WebAssembly (`WebGL2`/Trunk)
+
+---
+
+## Documentation & Quick Links
+- **[Complete Colleague Tutorial (PDF)](docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf)** • **[Editable Word (.docx)](docs/AquaSonic_v1.0.0_Complete_Tutorial.docx)** • **[Markdown Source](docs/TUTORIAL_AND_COMPLETE_GUIDE.md)**
+- **[Real-World Validation & Scientific References](docs/VALIDATION_AND_REFERENCES.md)**
+- **[Architecture & Design Decisions (ADR + WASM Trade-Offs)](docs/ARCHITECTURE_AND_DECISIONS.md)**
+- **[1-Page Colleague Quick Start](docs/COLLEAGUE_QUICK_START.md)**
+
+---
+
+## References & Acknowledgments
+
+- **Real-World Open-Access Datasets:** DCLDE Challenges & Datasets (2011, 2013, 2015, 2018, 2022, 2027), NOAA NCEI Passive Acoustic Data Archive (`gs://noaa-passive-bioacoustic`, SanctSound / MANTA), WHOI Watkins Marine Mammal Sound Database, DOSITS, Orcasound, Cornell BirdNET-Analyzer, `scikit-maad`, Xeno-canto.
+- **Scientific Standards & Key Literature:** ISO 18405:2017; ISO 1683:2015; IEC 61260-1:2014; Martin et al. (2021) Hybrid Millidecades; Helble et al. (2012) GPL; Pieretti et al. (2011) ACI; Villanueva-Rivera et al. (2011) ADI/AEI; Boelman et al. (2007) BI; Kasten et al. (2012) NDSI; Solsona-Berga et al. (2020) DetEdit; Gillespie et al. (2008) PAMGuard; Wiggins & Hildebrand (2007) Triton/HARP; Kahl et al. (2021) BirdNET.
+- **Open-Source Ecosystem & Crates Credited:** `MarineBioAcousticsRC/Triton`, `PAMGuard`, Cornell `Raven` & `BirdNET-Analyzer`, `Sonic Visualiser`, `PyPAM`, `scikit-maad`, `egui`/`eframe`/`wgpu`/`glow`, `Symphonia`, `tract-onnx`, `realfft`, `rayon`, `cpal`, `rusqlite`, `rust_xlsxwriter`, `png`, `sysinfo`, `clap`, `Trunk`.
 
 ---
 

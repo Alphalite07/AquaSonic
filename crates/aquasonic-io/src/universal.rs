@@ -1,4 +1,4 @@
-use crate::sniff::{sniff_file, ContainerKind};
+use crate::sniff::{sniff_bytes, sniff_file, ContainerKind};
 use crate::xwav::{parse_wav_or_xwav, parse_xflac_harp, HarpHeader, WavHeader};
 use aquasonic_core::{
     AquaError, AquaResult, DiagnosticLog, SampleRepresentation, Subsystem, TimeOrigin,
@@ -52,6 +52,11 @@ enum ReaderBackend {
     DirectPcm { wav: WavHeader },
     /// Pure-Rust Symphonia decoder for FLAC, XFLAC, MP3, OGG, AAC/M4A, ALAC, AIFF, CAF, MKV/WebM.
     Symphonia,
+    /// In-memory decoded PCM channels (used on WebAssembly / browser Drag & Drop / lazy-fetched demos).
+    MemoryPcm {
+        channels: Vec<Vec<f64>>,
+        byte_len: u64,
+    },
 }
 
 /// Universal, filename-agnostic, paged audio reader supporting any audio file.
@@ -291,6 +296,170 @@ impl UniversalAudioSource {
         })
     }
 
+    /// Open ANY audio file from in-memory bytes (WAV, XWAV, RF64, FLAC, MP3, OGG, AAC/M4A, AIFF, CAF).
+    /// Enables zero-filesystem decoding in WebAssembly (`wasm32`) and browser Drag & Drop / Fetch!
+    pub fn from_bytes(name: &str, bytes: Vec<u8>, log: &DiagnosticLog) -> AquaResult<Self> {
+        let path = PathBuf::from(name);
+        let byte_len = bytes.len() as u64;
+        let container = sniff_bytes(&bytes);
+        if matches!(container, ContainerKind::Ltsa | ContainerKind::Ltsa64) {
+            return Err(AquaError::UnsupportedFormat {
+                path,
+                detail: format!(
+                    "Buffer is a binary {} file; open it with LtsaFile::read instead.",
+                    container.display_name()
+                ),
+            });
+        }
+
+        let cursor = std::io::Cursor::new(bytes);
+        let mss = MediaSourceStream::new(Box::new(cursor), Default::default());
+        let hint = Hint::new();
+        let mut probed = symphonia::default::get_probe()
+            .format(
+                &hint,
+                mss,
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            )
+            .map_err(|e| AquaError::UnsupportedFormat {
+                path: path.clone(),
+                detail: format!(
+                    "Symphonia memory probe failed ({}): {}",
+                    container.display_name(),
+                    e
+                ),
+            })?;
+
+        let track = probed
+            .format
+            .tracks()
+            .iter()
+            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+            .ok_or_else(|| AquaError::UnsupportedFormat {
+                path: path.clone(),
+                detail: "Audio buffer contains no decodable tracks".into(),
+            })?;
+        let track_id = track.id;
+        let codec_params = track.codec_params.clone();
+        let sample_rate = codec_params.sample_rate.ok_or_else(|| AquaError::DecodeFailure {
+            path: path.clone(),
+            detail: "Audio stream did not report a sample rate".into(),
+        })?;
+        let num_channels = codec_params.channels.map(|c| c.count() as u16).unwrap_or(1);
+        let bits_per_sample = codec_params.bits_per_sample.map(|b| b as u16);
+        let is_lossy = container.is_lossy();
+
+        if is_lossy {
+            log.warn(
+                Subsystem::Io,
+                Some(path.clone()),
+                None,
+                format!(
+                    "Lossy codec detected ({}): spectral levels are relative dB re FS²/Hz only.",
+                    container.display_name()
+                ),
+                Some("Use uncompressed WAV/XWAV/FLAC for absolute ISO 18405 SPL publications.".into()),
+            );
+        }
+
+        let sample_repr = match (is_lossy, bits_per_sample) {
+            (false, Some(bits)) if bits <= 32 => SampleRepresentation::RawAdcCounts {
+                bits_per_sample: bits,
+            },
+            _ => SampleRepresentation::NormalizedFullScale,
+        };
+        let scale_factor = match sample_repr {
+            SampleRepresentation::RawAdcCounts { bits_per_sample } => {
+                2.0_f64.powi(i32::from(bits_per_sample.saturating_sub(1)))
+            }
+            SampleRepresentation::NormalizedFullScale => 1.0,
+        };
+
+        let mut decoder = symphonia::default::get_codecs()
+            .make(&codec_params, &DecoderOptions::default())
+            .map_err(|e| AquaError::DecodeFailure {
+                path: path.clone(),
+                detail: format!("Failed to initialize decoder: {}", e),
+            })?;
+
+        let mut channels: Vec<Vec<f64>> = vec![Vec::new(); num_channels as usize];
+        while let Ok(packet) = probed.format.next_packet() {
+            if packet.track_id() != track_id {
+                continue;
+            }
+            let decoded = match decoder.decode(&packet) {
+                Ok(d) => d,
+                Err(SymphoniaError::DecodeError(_)) => continue,
+                Err(_) => break,
+            };
+            let spec = *decoded.spec();
+            let pkt_ch = spec.channels.count();
+            let mut sbuf = SampleBuffer::<f64>::new(decoded.capacity() as u64, spec);
+            sbuf.copy_interleaved_ref(decoded);
+            let interleaved = sbuf.samples();
+            let pkt_frames = interleaved.len() / pkt_ch.max(1);
+            for c in 0..(num_channels as usize).min(pkt_ch) {
+                let dst = &mut channels[c];
+                dst.reserve(pkt_frames);
+                for f in 0..pkt_frames {
+                    dst.push(interleaved[f * pkt_ch + c] * scale_factor);
+                }
+            }
+        }
+
+        let total_frames = channels.first().map(|c| c.len() as u64).unwrap_or(0);
+        let (time_origin, start_utc) = resolve_timestamp(&path, &None);
+        let timeline = VirtualTimeline::from_segments(
+            vec![TimelineSegment {
+                file_path: path.clone(),
+                raw_file_index: 0,
+                source_start_frame: 0,
+                frame_count: total_frames,
+                sample_rate,
+                timeline_start_sec: 0.0,
+                start_utc,
+            }],
+            time_origin,
+            0.05,
+        );
+        let meta = AudioMetadata {
+            path: path.clone(),
+            container,
+            sample_rate,
+            num_channels,
+            bits_per_sample,
+            total_frames,
+            duration_sec: if total_frames > 0 {
+                total_frames as f64 / sample_rate as f64
+            } else {
+                0.0
+            },
+            sample_repr,
+            is_lossy,
+            time_origin,
+            start_utc,
+            harp: None,
+            guano: None,
+        };
+        log.info(
+            Subsystem::Io,
+            format!(
+                "Loaded {} '{}' in memory ({} Hz, {} ch, {} frames)",
+                container.display_name(),
+                name,
+                meta.sample_rate,
+                meta.num_channels,
+                meta.total_frames
+            ),
+        );
+        Ok(Self {
+            meta,
+            timeline,
+            backend: ReaderBackend::MemoryPcm { channels, byte_len },
+        })
+    }
+
     /// Read a paged slice `[start_frame .. start_frame + frame_count)` for a single channel (`channel` is 0-based).
     /// Returns `f64` samples in the source's native `SampleRepresentation` (raw ADC counts for PCM, normalized for Float/Lossy).
     pub fn read_channel_page(
@@ -317,6 +486,12 @@ impl UniversalAudioSource {
                 self.read_pcm_page(wav, channel, start_frame, frame_count)
             }
             ReaderBackend::Symphonia => self.read_symphonia_page(channel, start_frame, frame_count),
+            ReaderBackend::MemoryPcm { channels, .. } => {
+                let ch = &channels[channel];
+                let s0 = (start_frame as usize).min(ch.len());
+                let s1 = s0.saturating_add(frame_count).min(ch.len());
+                Ok(ch[s0..s1].to_vec())
+            }
         }
     }
 
@@ -533,9 +708,12 @@ impl UniversalAudioSource {
 
     /// Run a quick diagnostic health scan for the AquaSonic Audio File Health Inspector.
     pub fn inspect_health(&self) -> AquaResult<AudioFileHealth> {
-        let file_size_bytes = std::fs::metadata(&self.meta.path)
-            .map(|m| m.len())
-            .unwrap_or(0);
+        let file_size_bytes = match &self.backend {
+            ReaderBackend::MemoryPcm { byte_len, .. } => *byte_len,
+            _ => std::fs::metadata(&self.meta.path)
+                .map(|m| m.len())
+                .unwrap_or(0),
+        };
         let sample_check = self.read_channel_page(0, 0, self.meta.sample_rate as usize * 2)?;
         let clip_thresh = match self.meta.sample_repr {
             SampleRepresentation::RawAdcCounts { bits_per_sample } => {

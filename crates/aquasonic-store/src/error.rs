@@ -10,6 +10,7 @@ pub enum StoreError {
         source: std::io::Error,
     },
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[error("SQLite database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 

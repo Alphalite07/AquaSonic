@@ -41,13 +41,19 @@ use aquasonic_dsp::{
 use aquasonic_io::{
     sniff_file, AudioFileHealth, ContainerKind, Ltsa64File, LtsaFile, UniversalAudioSource,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use aquasonic_store::{
     export_audacity_labels, export_csv, export_excel_xlsx, export_json, export_pdf_report,
     export_raven_tsv, export_spectrogram_png, export_tethys_xml, import_raven_tsv,
     AnalysisReportBundle, ImageSetColormap, ProjectDatabase, ReviewStatus, SelectionRecord,
 };
+#[cfg(target_arch = "wasm32")]
+use aquasonic_store::{AnalysisReportBundle, ReviewStatus, SelectionRecord};
 use chrono::Utc;
+#[cfg(not(target_arch = "wasm32"))]
 use egui::{Color32, RichText, TextureHandle, TextureOptions, ViewportBuilder, ViewportId};
+#[cfg(target_arch = "wasm32")]
+use egui::{Color32, RichText, TextureHandle, TextureOptions};
 use egui_extras::{Column, TableBuilder};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -191,6 +197,16 @@ pub struct AquaSonicApp {
     show_info: bool,
     show_warn: bool,
     show_err: bool,
+
+    // WebAssembly lazy-fetch & file-picker channel
+    #[cfg(target_arch = "wasm32")]
+    web_tx: std::sync::mpsc::Sender<Result<crate::web_bridge::WebLoadedFile, String>>,
+    #[cfg(target_arch = "wasm32")]
+    web_rx: std::sync::mpsc::Receiver<Result<crate::web_bridge::WebLoadedFile, String>>,
+    #[cfg(target_arch = "wasm32")]
+    web_autoload_started: bool,
+    #[cfg(target_arch = "wasm32")]
+    web_autorun_pending: bool,
 }
 
 impl AquaSonicApp {
@@ -199,10 +215,42 @@ impl AquaSonicApp {
         log: DiagnosticLog,
         renderer_name: String,
     ) -> Self {
-        let theme = StudioTheme::ObsidianStudio;
+        #[allow(unused_mut)]
+        let mut theme = StudioTheme::ObsidianStudio;
+        #[allow(unused_mut)]
+        let mut workspace = WorkspaceInterface::StudioPro;
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(t) = crate::web_bridge::read_url_query_param("theme") {
+                theme = match t.as_str() {
+                    "light" => StudioTheme::RavenDaylight,
+                    "night" => StudioTheme::ShipBridgeNightWatch,
+                    "ocean" => StudioTheme::TritonDeepOcean,
+                    _ => StudioTheme::ObsidianStudio,
+                };
+            }
+            if let Some(w) = crate::web_bridge::read_url_query_param("workspace") {
+                workspace = match w.as_str() {
+                    "triton" => WorkspaceInterface::TritonClassic,
+                    "raven" => WorkspaceInterface::RavenPro,
+                    "pamguard" => WorkspaceInterface::PamGuardModular,
+                    "labelvis" => WorkspaceInterface::LabelVisClickQa,
+                    "soundscape" => WorkspaceInterface::SoundscapeRemoras,
+                    "flowchart" => WorkspaceInterface::FlowchartBuilder,
+                    "ai" => WorkspaceInterface::AiStudio,
+                    "surface3d" => WorkspaceInterface::Surface3D,
+                    "live" => WorkspaceInterface::LiveRealtime,
+                    "inspector" => WorkspaceInterface::FileInspector,
+                    _ => WorkspaceInterface::StudioPro,
+                };
+            }
+        }
         apply_studio_theme(&cc.egui_ctx, theme);
         let mem_cfg = MemoryBudgetConfig::auto_detect();
+        #[cfg(not(target_arch = "wasm32"))]
         let prior_crash_log = crash::find_latest_crash_log();
+        #[cfg(target_arch = "wasm32")]
+        let prior_crash_log: Option<PathBuf> = None;
 
         if let Some(ref p) = prior_crash_log {
             log.warn(
@@ -221,12 +269,17 @@ impl AquaSonicApp {
             ),
         );
 
+        #[cfg(target_arch = "wasm32")]
+        let (web_tx, web_rx) = std::sync::mpsc::channel();
+        #[cfg(target_arch = "wasm32")]
+        let web_autorun_pending = crate::web_bridge::read_url_query_param("autorun").is_some();
+
         Self {
             log,
             renderer_name,
             prior_crash_log,
             theme,
-            workspace: WorkspaceInterface::StudioPro,
+            workspace,
             mem_cfg,
             show_settings_window: false,
             show_sidebar: true,
@@ -305,6 +358,14 @@ impl AquaSonicApp {
             show_info: true,
             show_warn: true,
             show_err: true,
+            #[cfg(target_arch = "wasm32")]
+            web_tx,
+            #[cfg(target_arch = "wasm32")]
+            web_rx,
+            #[cfg(target_arch = "wasm32")]
+            web_autoload_started: false,
+            #[cfg(target_arch = "wasm32")]
+            web_autorun_pending,
         }
     }
 
@@ -419,6 +480,171 @@ impl AquaSonicApp {
                 self.dock_open = true;
                 self.dock_tab = BottomDockTab::Console;
             }
+        }
+    }
+
+    fn open_audio_bytes(&mut self, name: String, bytes: Vec<u8>) {
+        self.player.stop();
+        if name.to_ascii_lowercase().ends_with(".tf") {
+            let text = String::from_utf8_lossy(&bytes);
+            match TransferFunction::from_str_table(&name, &text) {
+                Ok(tf) => {
+                    self.log.info(Subsystem::Dsp, format!("Loaded Triton .tf '{}' ({} points)", tf.name, tf.freqs_hz.len()));
+                    self.loaded_tf = Some(tf);
+                    self.cal_kind = UiCalKind::TritonTf;
+                    self.dirty_dsp = true;
+                }
+                Err(e) => {
+                    self.log.error(Subsystem::Dsp, Some(PathBuf::from(&name)), None, e.to_string(), None);
+                    self.dock_open = true;
+                    self.dock_tab = BottomDockTab::Console;
+                }
+            }
+            return;
+        }
+        match UniversalAudioSource::from_bytes(&name, bytes, &self.log) {
+            Ok(src) => {
+                let dur = src.meta.duration_sec.max(0.01);
+                let nyq = src.meta.sample_rate as f64 * 0.5;
+                let health = src.inspect_health().ok();
+                let mm = WaveformMipmap::build_streaming(&src, 0).ok();
+                self.minimap_buckets = mm.as_ref().map(|m| m.query_envelope(0, src.meta.total_frames, 700)).unwrap_or_default();
+                let pager = PagedAudioEngine::with_memory_config(Arc::new(src), &self.mem_cfg);
+
+                self.view_start_sec = 0.0;
+                self.view_span_sec = dur.min(15.0);
+                self.active_channel = 0;
+                self.filter_low_hz = (nyq * 0.05).max(10.0);
+                self.filter_high_hz = (nyq * 0.45).max(self.filter_low_hz + 50.0);
+                self.det_low_hz = (nyq * 0.05).max(20.0);
+                self.det_high_hz = (nyq * 0.40).max(self.det_low_hz + 50.0);
+                self.pager = Some(pager);
+                self.mipmap = mm;
+                self.health = health;
+                self.recompute_overview_ltsa();
+                self.dirty_dsp = true;
+            }
+            Err(e) => {
+                self.log.error(Subsystem::Io, Some(PathBuf::from(&name)), None, format!("Failed to open audio: {}", e), None);
+                self.dock_open = true;
+                self.dock_tab = BottomDockTab::Console;
+            }
+        }
+    }
+
+    fn load_demo_clip(&mut self, idx: usize, ctx: &egui::Context) {
+        let (rel, name) = match idx {
+            1 => ("demo/01_bottlenose_dolphin_dclde2011.wav", "01_bottlenose_dolphin_dclde2011.wav"),
+            2 => ("demo/02_cape_cod_whale_stereo_dclde2027.flac", "02_cape_cod_whale_stereo_dclde2027.flac"),
+            _ => ("demo/03_forest_bird_chorus_maad.ogg", "03_forest_bird_chorus_maad.ogg"),
+        };
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.log.info(Subsystem::Io, format!("Fetching real demo clip '{}'...", name));
+            crate::web_bridge::fetch_demo_clip(
+                rel.to_string(),
+                name.to_string(),
+                self.web_tx.clone(),
+                ctx.clone(),
+            );
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = ctx;
+            let candidates = [PathBuf::from("assets").join(rel), PathBuf::from(rel)];
+            if let Some(found) = candidates.into_iter().find(|p| p.exists()) {
+                self.open_path(found);
+            } else {
+                self.log.warn(Subsystem::Io, None, None, format!("Demo clip '{}' not found in assets/demo/.", name), None);
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn run_autorun_for_workspace(&mut self) {
+        match self.workspace {
+            WorkspaceInterface::StudioPro | WorkspaceInterface::RavenPro => {
+                self.run_detector("BLED");
+            }
+            WorkspaceInterface::LabelVisClickQa => {
+                self.run_detector("SPICE_PAMGUARD");
+            }
+            WorkspaceInterface::PamGuardModular => {
+                self.run_detector("WHISTLE");
+                if let Some(ref pager) = self.pager {
+                    let sr = pager.source.meta.sample_rate as f64;
+                    let nch = pager.source.meta.num_channels as usize;
+                    if nch >= 2 {
+                        let win_s = 1.0;
+                        let win_f = (win_s * sr).round() as usize;
+                        let total_s = self.view_span_sec.min(pager.source.meta.duration_sec);
+                        let steps = (total_s / 0.5).floor().clamp(1.0, 40.0) as usize;
+                        self.bearings_bt.clear();
+                        for i in 0..steps {
+                            let t = i as f64 * 0.5;
+                            let s0 = (t * sr).round() as u64;
+                            if let (Ok(c0), Ok(c1)) = (
+                                pager.read_cached_window(0, s0, win_f),
+                                pager.read_cached_window(1, s0, win_f),
+                            ) {
+                                if let Some(b) = estimate_tdoa_bearing(&c0, &c1, sr, 5.0, 1500.0) {
+                                    self.bearings_bt.push((t, b.bearing_deg, format!("TDOA ({:.2})", b.correlation_peak)));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            WorkspaceInterface::FlowchartBuilder => {
+                if let Some(ref pager) = self.pager {
+                    let sr = pager.source.meta.sample_rate as f64;
+                    let frames = ((self.view_span_sec * sr).round() as usize).min(self.mem_cfg.max_viewport_frames());
+                    if let Ok(ch0) = pager.read_cached_window(0, 0, frames) {
+                        if let Ok(res) = self.flowchart_studio.graph.execute(&ch0, None, sr, None) {
+                            self.flowchart_studio.last_reports = res
+                                .node_reports
+                                .into_iter()
+                                .map(|r| (r.node_id, r))
+                                .collect();
+                            for ev in res.detections {
+                                self.selections.push(SelectionRecord::from_detection("FLOW", "demo", 1, &ev));
+                            }
+                        }
+                    }
+                }
+            }
+            WorkspaceInterface::AiStudio => {
+                let dur = self.pager.as_ref().map(|p| p.source.meta.duration_sec).unwrap_or(5.0);
+                let step = (dur / 16.0).max(0.1);
+                self.selections.clear();
+                for i in 0..16 {
+                    let t0 = i as f64 * step;
+                    let t1 = (t0 + step * 0.85).min(dur);
+                    let lbl = if i % 2 == 0 { "Whistle_Harmonic" } else { "Echolocation_Click" };
+                    self.selections.push(SelectionRecord {
+                        id: (i + 1) as i64,
+                        deployment_id: if i < 12 { "TRAIN_DEP".into() } else { "VAL_DEP".into() },
+                        source_file: "01_bottlenose_dolphin_dclde2011.wav".into(),
+                        channel: 1,
+                        begin_time_sec: t0,
+                        end_time_sec: t1,
+                        low_freq_hz: if i % 2 == 0 { 4000.0 } else { 15000.0 },
+                        high_freq_hz: if i % 2 == 0 { 18000.0 } else { 70000.0 },
+                        label: lbl.into(),
+                        confidence: 0.92,
+                        detector_source: "BLED".into(),
+                        review_status: ReviewStatus::Confirmed,
+                        spl_rms_db: None,
+                        peak_freq_hz: None,
+                        notes: String::new(),
+                        created_utc: Utc::now(),
+                    });
+                }
+                if let Some(ref pager) = self.pager {
+                    self.ai_studio.run_demo_train_agile(pager, 0, &self.selections, &self.log);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -773,10 +999,44 @@ impl eframe::App for AquaSonicApp {
             }
         }
 
-        // Native Drag-and-Drop
-        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-        for p in dropped {
-            self.open_path(p);
+        // WebAssembly: auto-load first real demo clip asynchronously after first paint + poll fetch/file-picker
+        #[cfg(target_arch = "wasm32")]
+        {
+            if !self.web_autoload_started {
+                self.web_autoload_started = true;
+                apply_studio_theme(ctx, self.theme);
+                let demo_idx = crate::web_bridge::read_url_query_param("demo")
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(1);
+                self.load_demo_clip(demo_idx, ctx);
+            }
+            while let Ok(res) = self.web_rx.try_recv() {
+                match res {
+                    Ok(file) => {
+                        self.open_audio_bytes(file.name, file.bytes);
+                        if self.web_autorun_pending {
+                            self.web_autorun_pending = false;
+                            self.recompute_active_window_dsp();
+                            self.run_autorun_for_workspace();
+                        }
+                    }
+                    Err(err) => {
+                        self.log.error(Subsystem::Io, None, None, err, None);
+                    }
+                }
+                ctx.request_repaint();
+            }
+        }
+
+        // Native & Browser Drag-and-Drop
+        let dropped_files = ctx.input(|i| i.raw.dropped_files.clone());
+        for f in dropped_files {
+            if let Some(p) = f.path {
+                self.open_path(p);
+            } else if let Some(bytes) = f.bytes {
+                let name = if f.name.is_empty() { "dropped_audio.wav".into() } else { f.name };
+                self.open_audio_bytes(name, bytes.to_vec());
+            }
         }
 
         if self.dirty_dsp {
@@ -801,11 +1061,30 @@ impl eframe::App for AquaSonicApp {
                 ui.label(RichText::new("AquaSonic v1.0").strong().size(15.0).color(accent));
                 ui.separator();
 
-                if ui.button(if self.show_sidebar { "◀ Sidebar" } else { "▶ Sidebar" }).clicked() { self.show_sidebar = !self.show_sidebar; } if ui.button("📂 Open").clicked() {
+                if ui.button(if self.show_sidebar { "◀ Sidebar" } else { "▶ Sidebar" }).clicked() { self.show_sidebar = !self.show_sidebar; }
+                if ui.button("📂 Open").clicked() {
+                    #[cfg(not(target_arch = "wasm32"))]
                     if let Some(p) = rfd::FileDialog::new().set_title("Open Any Audio / LTSA / .tf").pick_file() {
                         self.open_path(p);
                     }
+                    #[cfg(target_arch = "wasm32")]
+                    crate::web_bridge::trigger_browser_file_picker(self.web_tx.clone(), ctx.clone());
                 }
+                ui.menu_button("🎧 Load Demo", |ui| {
+                    if ui.button("Bottlenose Dolphin (DCLDE 2011, 192 kHz WAV)").clicked() {
+                        self.load_demo_clip(1, ctx);
+                        ui.close_menu();
+                    }
+                    if ui.button("Cape Cod Bay Stereo Whale (DCLDE 2027, FLAC)").clicked() {
+                        self.load_demo_clip(2, ctx);
+                        ui.close_menu();
+                    }
+                    if ui.button("Forest Bird Chorus (scikit-maad / BirdNET, OGG)").clicked() {
+                        self.load_demo_clip(3, ctx);
+                        ui.close_menu();
+                    }
+                });
+                #[cfg(not(target_arch = "wasm32"))]
                 if ui.button("📥 Raven TSV").clicked() {
                     if let Some(p) = rfd::FileDialog::new().set_title("Import Raven Selection Table").pick_file() {
                         let src = self.pager.as_ref().map(|pg| pg.source.meta.path.display().to_string()).unwrap_or_else(|| "imported".into());
@@ -827,6 +1106,13 @@ impl eframe::App for AquaSonicApp {
 
                 // User-Selectable Multi-Window Pop-Out Menu!
                 ui.menu_button("Pop Out Windows", |ui| {
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        ui.label(RichText::new("WebAssembly runs in a single browser tab.").small());
+                        ui.label(RichText::new("Download Desktop (Win/macOS/Linux) for native multi-monitor OS pop-out windows!").small().color(accent));
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
                     ui.checkbox(&mut self.detached.spectrogram, "Detached Spectrogram Window");
                     ui.checkbox(&mut self.detached.ltsa, "Detached LTSA Overview Window");
                     ui.checkbox(&mut self.detached.surface_3d, "Detached 3D Surface Window");
@@ -835,6 +1121,7 @@ impl eframe::App for AquaSonicApp {
                     ui.checkbox(&mut self.detached.bearing, "Detached PAMGuard Bearing-Time Window");
                     ui.checkbox(&mut self.detached.ai_studio, "Detached AI Studio Window");
                     ui.checkbox(&mut self.detached.console, "Detached Error Console Window");
+                    }
                 });
 
                 // Settings / RAM / Theme Dialog Button
@@ -1070,6 +1357,48 @@ impl eframe::App for AquaSonicApp {
 
                 ui.separator();
                 ui.collapsing("Exports, Tethys XML, ImageSet & Decimate", |ui| {
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        if ui.button("Download Raven Pro TSV (.txt)").clicked() {
+                            let mut s = String::from("Selection\tView\tChannel\tBegin Time (s)\tEnd Time (s)\tLow Freq (Hz)\tHigh Freq (Hz)\tLabel\tConfidence\tDetector\n");
+                            for (i, r) in self.selections.iter().enumerate() {
+                                s.push_str(&format!("{}\tSpectrogram 1\t{}\t{:.6}\t{:.6}\t{:.2}\t{:.2}\t{}\t{:.4}\t{}\n", i + 1, r.channel, r.begin_time_sec, r.end_time_sec, r.low_freq_hz, r.high_freq_hz, r.label, r.confidence, r.detector_source));
+                            }
+                            crate::web_bridge::trigger_browser_download("selections_raven.txt", "text/tab-separated-values", s.as_bytes());
+                        }
+                        if ui.button("Download Audacity Labels (.txt)").clicked() {
+                            let mut s = String::new();
+                            for r in &self.selections {
+                                s.push_str(&format!("{:.6}\t{:.6}\t{}\n", r.begin_time_sec, r.end_time_sec, r.label));
+                            }
+                            crate::web_bridge::trigger_browser_download("labels_audacity.txt", "text/plain", s.as_bytes());
+                        }
+                        if ui.button("Download Selections CSV").clicked() {
+                            let mut s = String::from("begin_sec,end_sec,low_hz,high_hz,label,confidence,detector\n");
+                            for r in &self.selections {
+                                s.push_str(&format!("{:.6},{:.6},{:.2},{:.2},{},{:.4},{}\n", r.begin_time_sec, r.end_time_sec, r.low_freq_hz, r.high_freq_hz, r.label, r.confidence, r.detector_source));
+                            }
+                            crate::web_bridge::trigger_browser_download("selections.csv", "text/csv", s.as_bytes());
+                        }
+                        if ui.button("Download Selections JSON").clicked() {
+                            if let Ok(js) = serde_json::to_string_pretty(&self.selections) {
+                                crate::web_bridge::trigger_browser_download("selections.json", "application/json", js.as_bytes());
+                            }
+                        }
+                        if ui.button("Download Hybrid Millidecade CSV").clicked() {
+                            if let Some(ref w) = self.welch {
+                                let hms = compute_hybrid_millidecades(&w.freqs_hz, &w.psd_db);
+                                let mut s = String::from("center_hz,low_hz,high_hz,level_db\n");
+                                for b in &hms {
+                                    s.push_str(&format!("{:.4},{:.4},{:.4},{:.4}\n", b.center_hz, b.low_hz, b.high_hz, b.level_db));
+                                }
+                                crate::web_bridge::trigger_browser_download("hybrid_millidecade.csv", "text/csv", s.as_bytes());
+                            }
+                        }
+                        ui.label(RichText::new("Desktop adds SQLite WAL, Excel .xlsx, PDF 1.4, Tethys XML, ImageSet PNG & Decimate WAV.").small().weak());
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
                     if ui.button("Raven Pro TSV (.txt)").clicked() {
                         if let Some(p) = rfd::FileDialog::new().set_file_name("selections_raven.txt").save_file() { let _ = export_raven_tsv(&self.selections, &p); }
                     }
@@ -1136,6 +1465,7 @@ impl eframe::App for AquaSonicApp {
                             }
                         }
                     });
+                    }
                 });
             });
         });
@@ -1358,6 +1688,7 @@ impl AquaSonicApp {
                     if ui.button(format!("⏹ Stop & Save WAV ({:.1}s)", self.live_input.recorded_duration_sec())).clicked() {
                         let rec = self.live_input.stop_recording_and_take();
                         let sr = self.live_input.sample_rate;
+                        #[cfg(not(target_arch = "wasm32"))]
                         if let Some(p) = rfd::FileDialog::new().set_file_name("live_recording.wav").save_file() {
                             match save_live_wav_i16(&p, sr, &rec) {
                                 Ok(()) => {
@@ -1367,6 +1698,8 @@ impl AquaSonicApp {
                                 Err(e) => self.log.error(Subsystem::Audio, Some(p), None, e.to_string(), None),
                             }
                         }
+                        #[cfg(target_arch = "wasm32")]
+                        { let _ = (rec, sr); }
                     }
                 }
                 ui.monospace(format!("Device: {} ({} Hz)", self.live_input.device_name, self.live_input.sample_rate));
@@ -1402,6 +1735,17 @@ impl AquaSonicApp {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn render_detached_os_windows(
+        &mut self,
+        _ctx: &egui::Context,
+        _total_dur: f64,
+        _nyq: f64,
+        _view_end: f64,
+        _playhead: Option<f64>,
+    ) {}
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn render_detached_os_windows(
         &mut self,
         ctx: &egui::Context,

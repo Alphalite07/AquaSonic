@@ -152,5 +152,10 @@ pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
     style.visuals = v;
     style.spacing.item_spacing = egui::vec2(7.0, 5.0);
     style.spacing.button_padding = egui::vec2(8.0, 4.0);
+    ctx.set_theme(if theme == StudioTheme::RavenDaylight {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    });
     ctx.set_style(style);
 }

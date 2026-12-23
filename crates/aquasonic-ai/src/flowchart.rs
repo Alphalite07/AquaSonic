@@ -18,7 +18,7 @@ use aquasonic_dsp::{
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::time::Instant;
+use web_time::Instant;
 
 /// PAMGuard-style Visual Flowchart Node types — users wire any DSP, Detector, Bearing, or AI chain!
 #[derive(Debug, Clone, Serialize, Deserialize)]

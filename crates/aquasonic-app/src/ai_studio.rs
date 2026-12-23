@@ -103,6 +103,7 @@ impl AiStudioState {
             // =========================================================================
             ui.collapsing("1. BirdNET & Custom ONNX Model Inference", |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    #[cfg(not(target_arch = "wasm32"))]
                     if ui.button("Load Model Manifest (model.json)").clicked() {
                         if let Some(m_path) = rfd::FileDialog::new()
                             .set_title("Open AquaSonic / BirdNET model.json")
@@ -138,6 +139,7 @@ impl AiStudioState {
                         }
                     }
 
+                    #[cfg(not(target_arch = "wasm32"))]
                     if ui.button("Load Raw BirdNET (.onnx + labels.txt)").clicked() {
                         if let Some(onnx_p) = rfd::FileDialog::new()
                             .set_title("Select BirdNET v2.4 .onnx file")
@@ -279,7 +281,9 @@ impl AiStudioState {
             // =========================================================================
             // SECTION 2: NATIVE RUST AI TRAINING STUDIO (AGILE MLP & 2D SPECTROGRAM CNN)
             // =========================================================================
-            ui.collapsing("2. Train Custom AI Model (Zero Python / Zero CUDA Needed)", |ui| {
+            egui::CollapsingHeader::new("2. Train Custom AI Model (Zero Python / Zero CUDA Needed)")
+                .default_open(true)
+                .show(ui, |ui| {
                 ui.label(
                     RichText::new(
                         "Draw or detect labeled boxes across >=2 distinct labels in the Selection Table, then train right here! \
@@ -355,6 +359,7 @@ impl AiStudioState {
                         self.export_trained_model(pager, log);
                     }
 
+                    #[cfg(not(target_arch = "wasm32"))]
                     if ui.add_enabled(pager.is_some() && counts.len() >= 2, egui::Button::new("🐍 Export PyTorch Cloud/HPC Recipe")).clicked() {
                         if let Some(dir) = rfd::FileDialog::new()
                             .set_title("Choose Folder for PyTorch Training Bundle")
@@ -411,7 +416,9 @@ impl AiStudioState {
             // =========================================================================
             // SECTION 3: SIMILARITY SEARCH & 2D PCA / K-MEANS CALL CLUSTER EXPLORER
             // =========================================================================
-            ui.collapsing("3. Raven-Intelligence Similarity Search & Unsupervised Call Clustering", |ui| {
+            egui::CollapsingHeader::new("3. Raven-Intelligence Similarity Search & Unsupervised Call Clustering")
+                .default_open(true)
+                .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add_enabled(pager.is_some(), egui::Button::new("Index Active Recording (1 s windows) & Selections"))
@@ -481,6 +488,18 @@ impl AiStudioState {
         });
 
         action
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn run_demo_train_agile(
+        &mut self,
+        pager: &PagedAudioEngine,
+        channel: usize,
+        selections: &[SelectionRecord],
+        log: &DiagnosticLog,
+    ) {
+        self.run_native_training(pager, channel, selections, log);
+        self.build_similarity_index(pager, channel, selections, log);
     }
 
     fn run_native_training(
@@ -678,6 +697,17 @@ impl AiStudioState {
     }
 
     fn export_trained_model(&mut self, pager: Option<&PagedAudioEngine>, log: &DiagnosticLog) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = pager;
+            log.info(
+                Subsystem::Ai,
+                "In-browser training complete! Use the native Desktop build to save .onnx files directly to disk.",
+            );
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
         let Some(onnx_path) = rfd::FileDialog::new()
             .set_title("Save Trained AquaSonic Model (.onnx)")
             .set_file_name("aquasonic_custom_model.onnx")
@@ -771,6 +801,7 @@ impl AiStudioState {
                 }
             }
             Err(e) => log.error(Subsystem::Ai, Some(onnx_path), None, e.to_string(), None),
+        }
         }
     }
 

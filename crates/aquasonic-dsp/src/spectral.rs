@@ -1,5 +1,6 @@
 use crate::windows::{generate_window, WindowKind};
 use aquasonic_core::{AquaError, AquaResult, CalibrationMode, SampleRepresentation};
+#[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 use realfft::RealFftPlanner;
 use serde::{Deserialize, Serialize};
@@ -121,9 +122,12 @@ pub fn compute_spectrogram(
     let mut planner = RealFftPlanner::<f64>::new();
     let r2c = planner.plan_fft_forward(nfft);
 
-    // Parallel column computation across CPU cores with zero lock contention
-    let columns: Vec<(Vec<f64>, Vec<f32>)> = (0..ntime)
-        .into_par_iter()
+    // Parallel column computation across CPU cores (single-threaded on wasm32)
+    #[cfg(not(target_arch = "wasm32"))]
+    let col_iter = (0..ntime).into_par_iter();
+    #[cfg(target_arch = "wasm32")]
+    let col_iter = 0..ntime;
+    let columns: Vec<(Vec<f64>, Vec<f32>)> = col_iter
         .map(|col| {
             let start = col * hop;
             let slice = &samples[start..start + nfft];
@@ -282,8 +286,11 @@ pub fn compute_ltsa_columns(
     let mut planner = RealFftPlanner::<f64>::new();
     let r2c = planner.plan_fft_forward(nfft);
 
-    let bins: Vec<(Vec<f32>, Vec<i8>)> = (0..ntime)
-        .into_par_iter()
+    #[cfg(not(target_arch = "wasm32"))]
+    let bin_iter = (0..ntime).into_par_iter();
+    #[cfg(target_arch = "wasm32")]
+    let bin_iter = 0..ntime;
+    let bins: Vec<(Vec<f32>, Vec<i8>)> = bin_iter
         .map(|col| {
             let bin_start = col * samples_per_bin;
             let mut accum = vec![0.0f64; nfreq];

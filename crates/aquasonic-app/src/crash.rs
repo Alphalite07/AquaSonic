@@ -69,6 +69,7 @@ pub fn install_panic_hook() {
         eprintln!("{}", report);
 
         // Native OS modal dialog so colleagues ALWAYS see the exact cause instead of silent exit!
+        #[cfg(not(target_arch = "wasm32"))]
         let _ = rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
             .set_title("AquaSonic — Unexpected Error")
@@ -77,6 +78,8 @@ pub fn install_panic_hook() {
                 payload, location, saved_note
             ))
             .show();
+        #[cfg(target_arch = "wasm32")]
+        let _ = saved_note;
     }));
 }
 

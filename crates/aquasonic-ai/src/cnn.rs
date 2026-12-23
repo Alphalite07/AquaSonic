@@ -3,6 +3,7 @@ use crate::error::{AiError, AiResult};
 use crate::eval::{evaluate_predictions, ClassificationReport};
 use crate::onnx_export::export_spec_cnn_to_onnx;
 use crate::onnx_runtime::softmax;
+#[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -536,9 +537,12 @@ pub fn train_spec_cnn(
         let lr =
             cfg.learning_rate * (0.15 + 0.85 * 0.5 * (1.0 + (std::f32::consts::PI * prog).cos()));
 
-        // Parallel forward + exact backprop across training samples using Rayon!
-        let per_sample: Vec<Grads> = (0..train_patches.len())
-            .into_par_iter()
+        // Parallel forward + exact backprop across training samples using Rayon (sequential on wasm32)
+        #[cfg(not(target_arch = "wasm32"))]
+        let sample_iter = (0..train_patches.len()).into_par_iter();
+        #[cfg(target_arch = "wasm32")]
+        let sample_iter = 0..train_patches.len();
+        let per_sample: Vec<Grads> = sample_iter
             .map(|idx| {
                 let sample_seed = cfg.seed.wrapping_add((epoch as u64) * 9973 + idx as u64);
                 let patch = augment_patch(

@@ -10,4 +10,6 @@ aquasonic-core.workspace = true
 aquasonic-io.workspace = true
 aquasonic-dsp.workspace = true
 serde.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 sysinfo.workspace = true

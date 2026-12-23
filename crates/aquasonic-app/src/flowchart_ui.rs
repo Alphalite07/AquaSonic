@@ -249,12 +249,22 @@ impl FlowchartStudioState {
 
             ui.separator();
             if ui.button("Save .aqflow").clicked() {
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(p) = rfd::FileDialog::new().set_file_name("pipeline.aqflow.json").save_file() {
                     if let Err(e) = self.graph.save_json(&p) {
                         log.error(Subsystem::Ai, Some(p), None, e.to_string(), None);
                     }
                 }
+                #[cfg(target_arch = "wasm32")]
+                if let Ok(json_str) = serde_json::to_string_pretty(&self.graph) {
+                    crate::web_bridge::trigger_browser_download(
+                        "pipeline.aqflow.json",
+                        "application/json",
+                        json_str.as_bytes(),
+                    );
+                }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             if ui.button("Load .aqflow").clicked() {
                 if let Some(p) = rfd::FileDialog::new().pick_file() {
                     match FlowGraph::load_json(&p) {

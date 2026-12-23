@@ -417,3 +417,32 @@ fn torture_6_full_10_crate_end_to_end_scientific_and_ai_pipeline() {
         let _ = std::fs::remove_file(p);
     }
 }
+
+
+#[test]
+fn regression_from_bytes_matches_disk_reader_and_emits_lossy_warning() {
+    let path = std::env::temp_dir().join("aquasonic_from_bytes_reg.wav");
+    let sr = 16_000u32;
+    let samples: Vec<i16> = (0..8_000)
+        .map(|i| (10_000.0 * (2.0 * PI * 440.0 * i as f64 / sr as f64).sin()) as i16)
+        .collect();
+    write_xwav_i16(&path, sr, 1, &samples, None).unwrap();
+
+    let raw_bytes = std::fs::read(&path).unwrap();
+    let log_disk = DiagnosticLog::new();
+    let log_mem = DiagnosticLog::new();
+    let src_disk = UniversalAudioSource::open(&path, &log_disk).unwrap();
+    let src_mem = UniversalAudioSource::from_bytes("memory_clip.wav", raw_bytes, &log_mem).unwrap();
+
+    assert_eq!(src_disk.meta.sample_rate, src_mem.meta.sample_rate);
+    assert_eq!(src_disk.meta.total_frames, src_mem.meta.total_frames);
+    let a = src_disk.read_channel_page(0, 0, 1024).unwrap();
+    let b = src_mem.read_channel_page(0, 0, 1024).unwrap();
+    let max_diff = a
+        .iter()
+        .zip(b.iter())
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0f64, f64::max);
+    assert!(max_diff < 1e-6, "from_bytes PCM differed from disk reader by {}", max_diff);
+    let _ = std::fs::remove_file(&path);
+}

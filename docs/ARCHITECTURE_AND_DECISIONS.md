@@ -77,3 +77,20 @@ Unlike scripting/research prototypes (such as Python-based `Bioacoustics-Suite` 
    Added PAMGuard Basic (RainbowClick NBHF) & Frequency-Sweep (Beaked Whale) Click Classifiers, Click Train Identification (CTI), Chinese Whispers clustering, Dual-Alpha Whistle & Moan Contour Tracker, Helble et al. Generalized Power Law (GPL) Detector, Stereo TDOA Bearing Localizer + Bearing-Time Display, AnimalSpot/Ketos/Koogu/DelphinID transform presets (`scripts/convert_pamguard_to_onnx.py` for legacy `.ktpb`/`.kgu`), and a draggable Bézier-wire **Visual Flowchart Builder** with Kahn topological sorting & cycle detection.
 5. **Complete Triton Remora Parity & Real-Time Capture:**  
    Added `Airgun-Detector` (IPI cadence validator), `FinWhaleIndex` (20 Hz call vs. flanking bands), Blue Whale B-Call & Fish XCorr Kernels, Hourly/Binned `Soundscape-Metrics` ($L_5..L_{95}$) & Hybrid Millidecade Spectra CSV, Anti-Aliased Audio Decimator, `LabelVis` Click QA Dashboard, `ImageSet` pure-Rust PNG export, NOAA/SDSU Tethys Detection XML (ITIS codes), and live `cpal` microphone/hydrophone monitoring + WAV recording.
+
+
+---
+
+## 15. WebAssembly (`wasm32-unknown-unknown`) Live Web App Architecture & Trade-Offs
+
+To allow researchers and reviewers to evaluate **AquaSonic v1.0.0** instantly in any modern browser (Chrome, Edge, Firefox, Safari) via **GitHub Pages** (`https://alphalite07.github.io/AquaSonic/`) without installing binaries, AquaSonic compiles the full Rust DSP, `Symphonia` universal decoder, detector suite, Visual Flowchart DAG, and `tract-onnx` AI engine to WebAssembly via **Trunk** (`crates/aquasonic-app/index.html` + `Trunk.toml` + `.github/workflows/pages.yml`):
+
+| Subsystem | Native Desktop (`x86_64` / Apple Silicon) | WebAssembly (`wasm32-unknown-unknown` / GitHub Pages) |
+| :--- | :--- | :--- |
+| **GPU Renderer** | `wgpu` (DX12 / Metal / Vulkan) with OpenGL `glow` fallback | **WebGL2 (`glow`)** for universal cross-browser compatibility |
+| **Audio Ingestion** | 64-bit paged streaming (`> 4 GB` RF64 / XWAV / XFLAC / LTSA) | In-memory `UniversalAudioSource::from_bytes` + browser Drag & Drop, `<input type="file">`, and lazy-fetched real demo clips (`fetch()`, never `include_bytes!`) |
+| **Parallelism** | Multi-core `rayon` work-stealing thread pool | Seamless single-threaded iterator fallback (`#[cfg(target_arch = "wasm32")]`) |
+| **Audio Playback** | Low-latency native `cpal` DAC + live mic/hydrophone capture | **Web Audio API (`web-sys`)** (`AudioContext` + `AudioBufferSourceNode`) supporting Speed Scaling (`0.1x–10x`) & Heterodyne |
+| **Windowing** | True multi-monitor detached OS pop-out windows (`show_viewport_immediate`) | Single-tab responsive layout (with guidance banner pointing to Desktop for multi-monitor pop-outs) |
+| **Memory & Persistence** | `sysinfo` auto-RAM (512 MB – 32 GB) + bundled SQLite WAL + Excel/PDF/PNG/Tethys/Decimate WAV | Safe 512 MB browser budget (~2 GB tab cap) + instant browser **Blob downloads** (Raven TSV, Audacity, CSV, JSON, Hybrid Millidecade CSV, `.aqflow.json`) |
+| **WASM Safety** | Native `std::time::Instant` & `chrono::Utc::now()` | `web-time::Instant` + `chrono` `wasmbind` feature (zero browser runtime panics) |

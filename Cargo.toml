@@ -46,7 +46,11 @@ cpal = "0.15"
 tract-onnx = "0.21"
 png = "0.17"
 sysinfo = "0.33"
-eframe = { version = "0.31", features = ["wgpu"] }
 egui = "0.31"
 egui_extras = "0.31"
 rfd = "0.15"
+web-time = "1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+getrandom = { version = "0.2", features = ["js"] }

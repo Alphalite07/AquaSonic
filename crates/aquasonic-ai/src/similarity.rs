@@ -1,4 +1,5 @@
 use crate::error::{AiError, AiResult};
+#[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -68,10 +69,11 @@ impl SimilarityIndex {
             return Vec::new();
         }
 
-        let mut scored: Vec<(usize, f32)> = self
-            .items
-            .par_iter()
-            .enumerate()
+        #[cfg(not(target_arch = "wasm32"))]
+        let item_iter = self.items.par_iter().enumerate();
+        #[cfg(target_arch = "wasm32")]
+        let item_iter = self.items.iter().enumerate();
+        let mut scored: Vec<(usize, f32)> = item_iter
             .map(|(idx, item)| (idx, dot(&q, &item.vector)))
             .collect();
         scored.sort_by(|a, b| b.1.total_cmp(&a.1));

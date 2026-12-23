@@ -14,9 +14,9 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
-authors = ["Anbu Saravanan (Alphalite07)"]
+authors = ["Anbu Saravanan (Alphalite07) — 2027"]
 license = "MIT"
 repository = "https://github.com/Alphalite07/AquaSonic"
 
@@ -44,6 +44,8 @@ rust_xlsxwriter = "0.90"
 clap = { version = "4", features = ["derive"] }
 cpal = "0.15"
 tract-onnx = "0.21"
+png = "0.17"
+sysinfo = "0.33"
 eframe = { version = "0.31", features = ["wgpu"] }
 egui = "0.31"
 egui_extras = "0.31"

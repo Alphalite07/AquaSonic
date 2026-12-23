@@ -4,13 +4,13 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-repository.workspace = true
 
 [dependencies]
 aquasonic-core.workspace = true
 aquasonic-dsp.workspace = true
 aquasonic-detect.workspace = true
 chrono.workspace = true
+png.workspace = true
 rusqlite.workspace = true
 rust_xlsxwriter.workspace = true
 serde.workspace = true

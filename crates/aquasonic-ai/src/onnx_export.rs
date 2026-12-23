@@ -148,7 +148,7 @@ fn wrap_model_proto(
     let mut model = Vec::new();
     write_int64(&mut model, 1, 7); // ir_version = 7
     write_str(&mut model, 2, "AquaSonic");
-    write_str(&mut model, 3, "0.1.0");
+    write_str(&mut model, 3, "1.0.0");
     write_bytes(&mut model, 7, &graph);
     write_bytes(&mut model, 8, &opset);
     model

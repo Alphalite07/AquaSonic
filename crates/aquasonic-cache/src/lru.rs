@@ -121,6 +121,30 @@ where
         }
     }
 
+    /// Dynamically resize the cache RAM budget at runtime (user-configurable up to 32 GB!).
+    pub fn set_max_bytes(&self, new_max_bytes: usize) {
+        let Ok(mut guard) = self.inner.lock() else {
+            return;
+        };
+        guard.max_bytes = new_max_bytes.max(1024 * 1024);
+        while guard.bytes_used > guard.max_bytes {
+            let Some((old_key, old_gen)) = guard.order.pop_front() else {
+                break;
+            };
+            let is_live = guard
+                .map
+                .get(&old_key)
+                .map(|e| e.gen == old_gen)
+                .unwrap_or(false);
+            if is_live {
+                if let Some(evicted) = guard.map.remove(&old_key) {
+                    guard.bytes_used = guard.bytes_used.saturating_sub(evicted.bytes);
+                    guard.evictions += 1;
+                }
+            }
+        }
+    }
+
     pub fn stats(&self) -> CacheStats {
         self.inner
             .lock()
@@ -134,6 +158,7 @@ where
             })
             .unwrap_or_default()
     }
+
 }
 
 /// Drop stale queue tombstones so repeated `get`s cannot grow the order

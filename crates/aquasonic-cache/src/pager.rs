@@ -62,6 +62,19 @@ impl PagedAudioEngine {
         Self::new(source, 32 * 1024 * 1024, 64 * 1024 * 1024)
     }
 
+    pub fn with_memory_config(
+        source: Arc<UniversalAudioSource>,
+        cfg: &crate::memory::MemoryBudgetConfig,
+    ) -> Self {
+        Self::new(source, cfg.audio_cache_bytes(), cfg.spec_cache_bytes())
+    }
+
+    /// Live-resize audio & spectrogram RAM caches when user changes Memory Profile!
+    pub fn apply_memory_config(&self, cfg: &crate::memory::MemoryBudgetConfig) {
+        self.audio_pages.set_max_bytes(cfg.audio_cache_bytes());
+        self.spec_tiles.set_max_bytes(cfg.spec_cache_bytes());
+    }
+    
     /// Read raw samples for `[start_frame .. start_frame + frame_count)` through the bounded page cache.
     pub fn read_cached_window(
         &self,

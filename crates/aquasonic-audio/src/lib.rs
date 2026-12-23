@@ -1,3 +1,6 @@
+pub mod capture;
+pub use capture::{save_live_wav_i16, LiveAudioInput, LiveInputError};
+
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream};
 use serde::{Deserialize, Serialize};

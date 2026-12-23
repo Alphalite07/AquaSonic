@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai_studio;
 mod app;
 mod canvas;
 mod colormap;

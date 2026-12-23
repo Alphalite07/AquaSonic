@@ -17,6 +17,7 @@ aquasonic-cache.workspace = true
 aquasonic-detect.workspace = true
 aquasonic-store.workspace = true
 aquasonic-audio.workspace = true
+aquasonic-ai.workspace = true
 
 chrono.workspace = true
 eframe.workspace = true

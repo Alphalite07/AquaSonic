@@ -1,3 +1,4 @@
+use crate::ai_studio::{AiStudioAction, AiStudioState};
 use crate::canvas::{
     draw_3d_waterfall_canvas, draw_ltsa_canvas, draw_spectrogram_canvas, draw_waveform_canvas,
     draw_welch_spectrum_canvas, CanvasAction, SelectionDragState,
@@ -39,6 +40,7 @@ enum MainViewTab {
     Triton4Panel,
     MelSpectrogram,
     Waterfall3D,
+    AiStudio,
     FileInspector,
 }
 
@@ -100,6 +102,7 @@ pub struct AquaSonicApp {
 
     // Viewport & Display parameters
     main_tab: MainViewTab,
+    ai_studio: AiStudioState,
     dock_tab: BottomDockTab,
     dock_open: bool,
     view_start_sec: f64,
@@ -197,6 +200,7 @@ impl AquaSonicApp {
             dirty_dsp: false,
             dirty_textures: false,
             main_tab: MainViewTab::Triton4Panel,
+            ai_studio: AiStudioState::default(),
             dock_tab: BottomDockTab::Console,
             dock_open: true,
             view_start_sec: 0.0,
@@ -1062,6 +1066,23 @@ impl AquaSonicApp {
 
 impl eframe::App for AquaSonicApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Active Learning shortcuts: Y confirm / N reject selected row,
+        // never while typing in a text field.
+        if !ctx.wants_keyboard_input() {
+            if let Some(idx) = self.selected_row {
+                if ctx.input(|i| i.key_pressed(egui::Key::Y)) {
+                    if let Some(s) = self.selections.get_mut(idx) {
+                        s.review_status = ReviewStatus::Confirmed;
+                        self.selected_row = (idx + 1 < self.selections.len()).then_some(idx + 1);
+                    }
+                } else if ctx.input(|i| i.key_pressed(egui::Key::N)) {
+                    if let Some(s) = self.selections.get_mut(idx) {
+                        s.review_status = ReviewStatus::Rejected;
+                        self.selected_row = (idx + 1 < self.selections.len()).then_some(idx + 1);
+                    }
+                }
+            }
+        }
         if let Some(path) = self.initial_path.take() {
             self.open_path(path);
         }
@@ -1178,6 +1199,7 @@ impl eframe::App for AquaSonicApp {
                 );
                 ui.selectable_value(&mut self.main_tab, MainViewTab::MelSpectrogram, "Mel");
                 ui.selectable_value(&mut self.main_tab, MainViewTab::Waterfall3D, "3D Surface");
+                ui.selectable_value(&mut self.main_tab, MainViewTab::AiStudio, "AI Studio");
                 ui.selectable_value(
                     &mut self.main_tab,
                     MainViewTab::FileInspector,
@@ -1705,6 +1727,28 @@ impl eframe::App for AquaSonicApp {
                         &mut self.yaw_3d,
                         &mut self.pitch_3d,
                     );
+                }
+                MainViewTab::AiStudio => {
+                    match self.ai_studio.render(
+                        ui,
+                        self.pager.as_ref(),
+                        self.active_channel,
+                        &self.selections,
+                        self.selected_row,
+                        &self.log,
+                    ) {
+                        AiStudioAction::JumpToTime(t) => {
+                            self.view_start_sec = (t - 0.5 * self.view_span_sec).max(0.0);
+                            self.main_tab = MainViewTab::Triton4Panel;
+                            self.dirty_dsp = true;
+                        }
+                        AiStudioAction::AddSelections(recs) => {
+                            self.selections.extend(recs);
+                            self.dock_open = true;
+                            self.dock_tab = BottomDockTab::SelectionTable;
+                        }
+                        AiStudioAction::None => {}
+                    }
                 }
                 MainViewTab::FileInspector => {
                     self.render_file_inspector(ui);

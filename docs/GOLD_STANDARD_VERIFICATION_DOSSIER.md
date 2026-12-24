@@ -10,7 +10,7 @@
 
 ## 1. Executive Scorecard
 
-Every quantitative metric in this dossier was produced by executing **AquaSonic v1.0.0** natively on **real open-access marine and terrestrial bioacoustic recordings** (NOAA NCEI DCLDE 2011/2013/2015/2018/2027, NOAA SanctSound/MANTA, Cornell BirdNET-Analyzer, and `scikit-maad`) fetched via `scripts/fetch_validation_data.py` and independently cross-verified via `scripts/validate_physics_and_detectors.py` against **SciPy**, **exact Scripps Triton MATLAB equations**, **`scikit-maad`**, **Python `onnxruntime`**, and standard file-format parsers.
+Every quantitative metric in this dossier was produced by executing **AquaSonic v1.0.0** (**10-crate** Rust workspace, **64** passing automated workspace tests, **13** workspace interfaces, **4** studio themes, **20** real-data validation benchmarks, and **54** categorized BibTeX references) natively on **real open-access marine and terrestrial bioacoustic recordings** (NOAA NCEI DCLDE 2011/2013/2015/2018/2027, NOAA SanctSound/MANTA, Cornell BirdNET-Analyzer, and `scikit-maad`) fetched via `scripts/fetch_validation_data.py` and independently cross-verified via `scripts/validate_physics_and_detectors.py` against **SciPy**, **exact Scripps Triton MATLAB equations**, **`scikit-maad`**, **Python `onnxruntime`**, and standard file-format parsers.
 
 | Audit Domain | Independent Gold-Standard Reference | Key Measured Result | Acceptance Criterion | Audit Verdict |
 | :--- | :--- | :--- | :--- | :--- |
@@ -30,8 +30,8 @@ AquaSonic v1.0.0 is engineered around five non-negotiable scientific metrology p
 
 1. **Double-Precision (`f64`) Parseval-Calibrated Spectral Physics:** All Welch PSD estimates, hydrophone transfer-function interpolations, ISO 18405 broadband metrics, IEC 61260-1 decidecade bands, MANTA Hybrid Millidecade Spectra (HMS), and zero-phase `filtfilt`/`sosfiltfilt` filters execute in IEEE 754 `f64` precision. GPU spectrogram tiles store `f32` strictly for interactive rendering (`9.388e-07 dB` max residual against `f64` SciPy).
 2. **Exact Dual Calibration Modes with Lossy Codec Guardrails:**
-   - **Scripps Triton Parity Mode:** Raw integer ADC counts paired with MATLAB's strictly interior symmetric `hanning(N)` window ($w[k] = 0.5(1 - \cos(2\pi k / (N+1)))$, $k=1\dots N$) and linear/extrapolated `.tf` hydrophone sensitivity tables (`dB re 1 µPa²/Hz`).
-   - **ISO 18405:2017 (Water, $p_0 = 1\,\mu\text{Pa}$) & ISO 1683:2015 (Air, $p_0 = 20\,\mu\text{Pa}$):** Explicit end-to-end sensor chain calibration (hydrophone/microphone sensitivity, preamp gain, and ADC full-scale peak voltage).
+   - **Scripps Triton Parity Mode:** Raw integer ADC counts paired with MATLAB's strictly interior symmetric `hanning(N)` window (`w[k] = 0.5(1 − cos(2πk / (N + 1)))`, `k = 1…N`) and linear/extrapolated `.tf` hydrophone sensitivity tables (`dB re 1 µPa²/Hz`).
+   - **ISO 18405:2017 (Water, p₀ = 1 µPa) & ISO 1683:2015 (Air, p₀ = 20 µPa):** Explicit end-to-end sensor chain calibration (hydrophone/microphone sensitivity, preamp gain, and ADC full-scale peak voltage).
    - **Lossy Integrity Guard:** Lossy perceptual codecs (`.ogg`, `.mp3`, `.m4a`/AAC) are automatically detected via magic-byte container sniffing and flagged with `calibration_reliable = false` so relative dB levels cannot be silently mistaken for certified absolute SPL.
 3. **Independent Cross-Software Verification:** No core physics claim relies solely on self-referential unit tests. Spectral density, filtering, calibration, ecoacoustic indices, ONNX inference, and scientific export schemas are validated externally against independent reference implementations (`SciPy`, MATLAB Triton equations, `scikit-maad`, Python `onnxruntime`, `sqlite3`, `xml.etree.ElementTree`, `PIL`).
 4. **Zero-Leakage Machine Learning & Open Interoperability:** Native Rust AI Studio training enforces contiguous temporal-block train/validation splitting (zero window overlap) to prevent inflated accuracy from autocorrelated frames, and exports standard `.onnx` graphs verified to single-precision floating-point parity (`< 1.5e-7`) against Python `onnxruntime`, alongside PyTorch HPC recipes (`train_aquasonic_pytorch.py`, `dataset_manifest.json`).
@@ -62,7 +62,7 @@ python scripts/validate_physics_and_detectors.py
 - **Welch PSD (Periodic Hann):** Identical parameters using `scipy.signal.windows.hann(1024, sym=False)`.
 - **Welch PSD + Real Scripps HARP `.tf`:** Added linearly interpolated `646_110729_A_HARP.tf` transfer function (`numpy.interp`) across all interior frequencies above the lowest `.tf` calibration knot and compared bin-for-bin against AquaSonic's calibrated Welch output.
 - **Spectrogram Tile Column (`f32`):** Column `0` of AquaSonic's `f32` GPU spectrogram tile compared against `f64` `scipy.signal.spectrogram(..., mode="psd")`.
-- **ISO 18405:2017 Broadband Metrics:** Zero-mean signal evaluated for `SPL_rms`, `SPL_peak`, `SPL_pk-pk`, and `SEL` ($L_{E} = L_{p,\text{rms}} + 10\log_{10}(T)$) against exact analytical definitions.
+- **ISO 18405:2017 Broadband Metrics:** Zero-mean signal evaluated for `SPL_rms`, `SPL_peak`, `SPL_pk-pk`, and `SEL` (`L_E = L_p,rms + 10·log₁₀(T)`) against exact analytical definitions.
 - **Zero-Phase Filtering:** Evaluated on the first `4,096` samples:
   - `65`-tap `80–400 Hz` bandpass FIR applied via zero-phase `filtfilt` with odd-reflection padding (`padlen = 3 * (len(b) - 1)`), compared by relative RMS difference against `scipy.signal.filtfilt`.
   - 4th-order `400 Hz` lowpass Butterworth applied via `sosfiltfilt`, compared by relative RMS difference against `scipy.signal.sosfiltfilt`.
@@ -145,7 +145,7 @@ Evaluated on `NOPP6_EST_20090328_000000_CH10.wav` (`NFFT = 1024`, `50%` overlap,
 | Module / Detector | Real Benchmark Recording | Output / Detections | Runtime |
 | :--- | :--- | :--- | ---: |
 | **BLED (70–300 Hz, 6 dB SNR)** | DCLDE 2013 Stellwagen Bank (`NOPP6_EST_...wav`, 900 s) | `28` upcall/baleen events | `122.93 ms` |
-| **PAMGuard GPL (70–300 Hz, $\nu=2$)** | DCLDE 2013 Stellwagen Bank (900 s) | `72` tonal/transient whale events | `23.38 ms` |
+| **PAMGuard GPL (70–300 Hz, ν = 2)** | DCLDE 2013 Stellwagen Bank (900 s) | `72` tonal/transient whale events | `23.38 ms` |
 | **Triton FinWhale 20 Hz Index** | DCLDE 2013 Stellwagen Bank LTSA | `0` calls (mean index `-9.53 dB`) | `0.04 ms` |
 | **Triton Ship-Detector** | DCLDE 2013 Stellwagen Bank LTSA | `0` vessel passages | `0.24 ms` |
 | **Triton Airgun-Detector** | DCLDE 2013 Stellwagen Bank | `19` impulsive airgun sequences | `38.34 ms` |
@@ -190,15 +190,15 @@ Trained natively in Rust on 5 real bioacoustic classes (`Bottlenose_Dolphin`, `M
 
 AquaSonic v1.0.0 ships with built-in self-verification so laboratories, quality-assurance officers, and journal reviewers can verify core numerical accuracy directly on their deployment machine without installing Python or MATLAB:
 
-1. **Interactive GUI — Gold-Standard Validation Hub:**
+1. **Interactive GUI — `Gold Standard & Proof` Hub:**
    - Open AquaSonic (Desktop or WebAssembly at `https://alphalite07.github.io/AquaSonic/`).
-   - Launch the **Validation & Docs** / **Gold-Standard Validation Hub** workspace from the top toolbar.
-   - Click **▶ Run Live Self-Verification** to execute deterministic analytical checks (Parseval theorem energy conservation, Triton `hanning(N)` vs. periodic Hann normalization, ISO 18405 broadband SPL/SEL tone calibration, zero-phase Butterworth/FIR symmetry, and `.tf` interpolation) live on the host CPU/WASM runtime.
-   - Inspect per-check residuals, pass/fail badges, and export a timestamped JSON/Markdown verification certificate—or click **Open Verification Dossier PDF** / **Open Complete Tutorial PDF** / **Copy BibTeX (`REFERENCES.bib`)** directly offline from the bundled `docs/` folder.
+   - Launch the **`Gold Standard & Proof`** workspace from the top toolbar.
+   - Click **▶ Run Live Gold-Standard Self-Verification** to execute **8/8** deterministic analytical checks (Parseval theorem energy conservation, Triton `hanning(N)` vs. periodic Hann normalization, ISO 18405 broadband SPL/SEL tone calibration, zero-phase Butterworth/FIR symmetry, `.tf` interpolation, TDOA bearing, click/DAG pipeline, and ONNX parity) live on the host CPU/WASM runtime.
+   - Inspect per-check residuals, pass/fail badges, and export a timestamped PDF/JSON verification certificate—or click **Open Verification Dossier PDF** / **Open Complete Tutorial PDF** / **Copy BibTeX (`REFERENCES.bib`)** directly offline from the bundled `docs/` folder.
 2. **Headless CLI — `aquasonic verify`:**
    - On Linux servers, HPC clusters, and CI pipelines, run:
      ```bash
-     aquasonic verify
+     aquasonic verify --pdf cert.pdf --json cert.json --bib refs.bib
      ```
    - Exits with status code `0` only if every metrology invariant passes within strict double-precision tolerance, printing a machine-readable summary suitable for institutional audit logs.
 
@@ -213,13 +213,13 @@ AquaSonic v1.0.0 ships with built-in self-verification so laboratories, quality-
 | **GPU Spectrogram Tile `f32` Precision** | GPU textures use 32-bit floats (`9.388e-07 dB` max residual vs. `f64`). | All numerical exports, Welch PSD, ISO 18405 metrics, and filter chains compute strictly in IEEE 754 `f64`; `f32` is confined to GPU display tiles. |
 | **WebAssembly Memory Cap (~2 GB)** | Browser sandbox limits linear WASM heap allocation for multi-gigabyte `RF64`/`.x.wav` deployments. | Native standalone Desktop builds (`aquasonic-gui`) and CLI (`aquasonic`) stream arbitrarily large files from disk with configurable RAM cache budgets (up to 32 GB). |
 | **Small-Sample 5-Class CPU AI Benchmark** | The 5-class benchmark uses `80` train / `40` val windows (`65.0%` MLP / `40.0%` CNN accuracy, `0.978` / `0.863` Macro ROC-AUC) to remain fast on CPU (`63.0 ms` / `651.2 ms`). | Strict contiguous temporal-block splitting prevents data leakage; 1-click **PyTorch Cloud/HPC Recipe Export** scales large multi-terabyte datasets onto GPUs. |
-| **Stereo TDOA Bearing on Uncalibrated Windows** | Default automated check on DCLDE 2027 5-ch FLAC returned `180.0°` (`peak corr 0.0`) without array geometry or active call window selection. | PAMGuard workspace exposes explicit hydrophone spacing $d$, sound speed $c$, channel pair selection, and interactive Bearing-Time gating. |
+| **Stereo TDOA Bearing on Uncalibrated Windows** | Default automated check on DCLDE 2027 5-ch FLAC returned `180.0°` (`peak corr 0.0`) without array geometry or active call window selection. | PAMGuard workspace exposes explicit hydrophone spacing `d`, sound speed `c`, channel pair selection, and interactive Bearing-Time gating. |
 
 ---
 
 ## 8. Complete Categorized Bibliography
 
-Full BibTeX entries for direct import into LaTeX, Zotero, Mendeley, and JabRef are bundled alongside this dossier in `docs/REFERENCES.bib`.
+Full BibTeX entries (**54** categorized references) for direct import into LaTeX, Zotero, Mendeley, and JabRef are bundled alongside this dossier in `docs/REFERENCES.bib`.
 
 ### A. International Acoustic Standards
 1. **ISO 18405:2017** — *Underwater acoustics — Terminology*. International Organization for Standardization, Geneva.
@@ -242,7 +242,7 @@ Full BibTeX entries for direct import into LaTeX, Zotero, Mendeley, and JabRef a
 14. **Ulloa, J. S., Haupert, S., Latorre, J. F., Aubin, T., & Sueur, J. (2021).** `scikit-maad`: An open-source and modular toolbox for quantitative soundscape analysis in Python. *Methods in Ecology and Evolution*, 12(12), 2334–2340.
 
 ### D. Authoritative Open-Access Validation Datasets
-15. **NOAA NCEI Passive Acoustic Data Archive (`gs://noaa-passive-bioacoustic`):** DCLDE Challenges & Datasets (2011, 2013, 2015, 2018, 2022, 2027) and NOAA SanctSound / MANTA Sanctuary Soundscape Monitoring Project.
+15. **NOAA National Centers for Environmental Information (2017):** *NOAA NCEI Passive Acoustic Data Collection* (DOI: `10.25921/PF0H-SQ72`, `gs://noaa-passive-bioacoustic`), including DCLDE Challenges & Datasets (2011, 2013, 2015, 2018, 2022, 2027) and NOAA SanctSound / MANTA Sanctuary Soundscape Monitoring Project.
 16. **WHOI Watkins Marine Mammal Sound Database:** Woods Hole Oceanographic Institution.
 17. **Cornell Lab of Ornithology (K. Lisa Yang Center for Conservation Bioacoustics):** BirdNET-Analyzer reference soundscape (`soundscape.wav`).
 18. **`scikit-maad` Reference Soundscapes:** `cold_forest_daylight.wav` and `spinetail.wav` (Ulloa et al., 2021).

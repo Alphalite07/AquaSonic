@@ -1,9 +1,10 @@
+#[cfg(not(target_arch = "wasm32"))]
+use aquasonic_ai::{export_pytorch_training_bundle, ModelInputKind, BUILTIN_EMBEDDING_DIM};
 use aquasonic_ai::{
-    export_pytorch_training_bundle, extract_builtin_acoustic_embedding, extract_mel_patch_2d,
-    scan_audio_with_onnx, train_agile_classifier, train_spec_cnn, AgileModel, AgileTrainConfig,
-    BirdNetScanConfig, ClassificationReport, ClusterPoint2D, EmbeddingItem, EpochMetrics,
-    ModelInputKind, ModelManifest, OnnxSession, SimilarityHit, SimilarityIndex, SpecCnnConfig,
-    SpecCnnModel, BUILTIN_EMBEDDING_DIM,
+    extract_builtin_acoustic_embedding, extract_mel_patch_2d, scan_audio_with_onnx,
+    train_agile_classifier, train_spec_cnn, AgileModel, AgileTrainConfig, BirdNetScanConfig,
+    ClassificationReport, ClusterPoint2D, EmbeddingItem, EpochMetrics, ModelManifest, OnnxSession,
+    SimilarityHit, SimilarityIndex, SpecCnnConfig, SpecCnnModel,
 };
 use aquasonic_cache::PagedAudioEngine;
 use aquasonic_core::{DiagnosticLog, Subsystem};
@@ -13,6 +14,7 @@ use egui::{
     Ui,
 };
 use std::collections::{BTreeMap, HashSet};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +27,7 @@ pub enum TrainerArch {
 pub struct AiStudioState {
     // 1. Loaded ONNX / BirdNET Inference State
     pub loaded_manifest: Option<ModelManifest>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub loaded_onnx_path: Option<PathBuf>,
     pub loaded_session: Option<OnnxSession>,
     pub scan_cfg: BirdNetScanConfig,
@@ -53,6 +56,7 @@ impl Default for AiStudioState {
     fn default() -> Self {
         Self {
             loaded_manifest: None,
+            #[cfg(not(target_arch = "wasm32"))]
             loaded_onnx_path: None,
             loaded_session: None,
             scan_cfg: BirdNetScanConfig::default(),
@@ -103,6 +107,11 @@ impl AiStudioState {
             // =========================================================================
             ui.collapsing("1. BirdNET & Custom ONNX Model Inference", |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    #[cfg(target_arch = "wasm32")]
+                    ui.label(
+                        RichText::new("Desktop build supports loading local ONNX/BirdNET models from disk.")
+                            .small(),
+                    );
                     #[cfg(not(target_arch = "wasm32"))]
                     if ui.button("Load Model Manifest (model.json)").clicked() {
                         if let Some(m_path) = rfd::FileDialog::new()
@@ -345,7 +354,7 @@ impl AiStudioState {
 
                 ui.horizontal_wrapped(|ui| {
                     let can_train = pager.is_some() && counts.len() >= 2;
-                    if ui.add_enabled(can_train, egui::Button::new("🚀 Train Custom AI Now")).clicked() {
+                    if ui.add_enabled(can_train, egui::Button::new("Train Custom AI Now")).clicked() {
                         if let Some(pg) = pager {
                             self.run_native_training(pg, active_channel, selections, log);
                         }
@@ -353,14 +362,14 @@ impl AiStudioState {
 
                     let has_trained = self.trained_agile.is_some() || self.trained_cnn.is_some();
                     if ui
-                        .add_enabled(has_trained, egui::Button::new("💾 Export Trained .onnx + model.json"))
+                        .add_enabled(has_trained, egui::Button::new("Export Trained .onnx + model.json"))
                         .clicked()
                     {
                         self.export_trained_model(pager, log);
                     }
 
                     #[cfg(not(target_arch = "wasm32"))]
-                    if ui.add_enabled(pager.is_some() && counts.len() >= 2, egui::Button::new("🐍 Export PyTorch Cloud/HPC Recipe")).clicked() {
+                    if ui.add_enabled(pager.is_some() && counts.len() >= 2, egui::Button::new("Export PyTorch Cloud/HPC Recipe")).clicked() {
                         if let Some(dir) = rfd::FileDialog::new()
                             .set_title("Choose Folder for PyTorch Training Bundle")
                             .pick_folder()
@@ -438,7 +447,7 @@ impl AiStudioState {
                     if ui
                         .add_enabled(
                             pager.is_some() && !self.sim_index.items.is_empty() && selected_row.is_some(),
-                            egui::Button::new("🔍 Find Top Similar Calls to Selected Row"),
+                            egui::Button::new("Find Top Similar Calls to Selected Row"),
                         )
                         .clicked()
                     {
@@ -704,7 +713,6 @@ impl AiStudioState {
                 Subsystem::Ai,
                 "In-browser training complete! Use the native Desktop build to save .onnx files directly to disk.",
             );
-            return;
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -867,6 +875,7 @@ impl AiStudioState {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn input_shape_for_manifest(man: &ModelManifest) -> Option<Vec<usize>> {
     match man.input_kind {
         ModelInputKind::Waveform1D {

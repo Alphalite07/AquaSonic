@@ -65,11 +65,11 @@ impl AgileModel {
         if let (Some(ref w1), Some(ref b1)) = (&self.w1, &self.b1) {
             let hid = b1.len();
             let mut h = b1.clone();
-            for i in 0..self.input_dim.min(emb.len()) {
-                let xi = if emb[i].is_finite() { emb[i] } else { 0.0 };
+            for (i, &val) in emb.iter().enumerate().take(self.input_dim.min(emb.len())) {
+                let xi = if val.is_finite() { val } else { 0.0 };
                 let row = i * hid;
-                for j in 0..hid {
-                    h[j] += xi * w1.get(row + j).copied().unwrap_or(0.0);
+                for (j, hj) in h.iter_mut().enumerate().take(hid) {
+                    *hj += xi * w1.get(row + j).copied().unwrap_or(0.0);
                 }
             }
             for v in &mut h {
@@ -78,21 +78,20 @@ impl AgileModel {
                 }
             }
             let mut out = self.b_out.clone();
-            for j in 0..hid {
-                let hj = h[j];
+            for (j, &hj) in h.iter().enumerate().take(hid) {
                 let row = j * nc;
-                for c in 0..nc {
-                    out[c] += hj * self.w_out.get(row + c).copied().unwrap_or(0.0);
+                for (c, out_c) in out.iter_mut().enumerate().take(nc) {
+                    *out_c += hj * self.w_out.get(row + c).copied().unwrap_or(0.0);
                 }
             }
             out
         } else {
             let mut out = self.b_out.clone();
-            for i in 0..self.input_dim.min(emb.len()) {
-                let xi = if emb[i].is_finite() { emb[i] } else { 0.0 };
+            for (i, &val) in emb.iter().enumerate().take(self.input_dim.min(emb.len())) {
+                let xi = if val.is_finite() { val } else { 0.0 };
                 let row = i * nc;
-                for c in 0..nc {
-                    out[c] += xi * self.w_out.get(row + c).copied().unwrap_or(0.0);
+                for (c, out_c) in out.iter_mut().enumerate().take(nc) {
+                    *out_c += xi * self.w_out.get(row + c).copied().unwrap_or(0.0);
                 }
             }
             out
@@ -354,11 +353,10 @@ pub fn train_agile_classifier(
                 if let (Some(ref mw1), Some(ref mb1)) = (&w1, &b1) {
                     let hid = mb1.len();
                     let mut pre = mb1.clone();
-                    for i in 0..in_dim {
-                        let xi = x_sample[i];
+                    for (i, &xi) in x_sample.iter().enumerate().take(in_dim) {
                         let r = i * hid;
-                        for j in 0..hid {
-                            pre[j] += xi * mw1[r + j];
+                        for (j, pre_j) in pre.iter_mut().enumerate().take(hid) {
+                            *pre_j += xi * mw1[r + j];
                         }
                     }
                     let mut act: Vec<f32> = pre.iter().map(|&v| v.max(0.0)).collect();
@@ -376,21 +374,19 @@ pub fn train_agile_classifier(
                         }
                     }
                     let mut out = b_out.clone();
-                    for j in 0..hid {
-                        let aj = act[j];
+                    for (j, &aj) in act.iter().enumerate().take(hid) {
                         let r = j * nc;
-                        for c in 0..nc {
-                            out[c] += aj * w_out[r + c];
+                        for (c, out_c) in out.iter_mut().enumerate().take(nc) {
+                            *out_c += aj * w_out[r + c];
                         }
                     }
                     (Some(pre), Some(act), Some(drop_mask), out)
                 } else {
                     let mut out = b_out.clone();
-                    for i in 0..in_dim {
-                        let xi = x_sample[i];
+                    for (i, &xi) in x_sample.iter().enumerate().take(in_dim) {
                         let r = i * nc;
-                        for c in 0..nc {
-                            out[c] += xi * w_out[r + c];
+                        for (c, out_c) in out.iter_mut().enumerate().take(nc) {
+                            *out_c += xi * w_out[r + c];
                         }
                     }
                     (None, None, None, out)
@@ -440,22 +436,20 @@ pub fn train_agile_classifier(
                 for j in 0..hid {
                     g_b1[j] += d_act[j];
                 }
-                for i in 0..in_dim {
-                    let xi = x_sample[i];
+                for (i, &xi) in x_sample.iter().enumerate().take(in_dim) {
                     let r = i * hid;
-                    for j in 0..hid {
-                        g_w1[r + j] += xi * d_act[j];
+                    for (j, &da) in d_act.iter().enumerate().take(hid) {
+                        g_w1[r + j] += xi * da;
                     }
                 }
             } else {
                 for c in 0..nc {
                     db_out[c] += d_logits[c];
                 }
-                for i in 0..in_dim {
-                    let xi = x_sample[i];
+                for (i, &xi) in x_sample.iter().enumerate().take(in_dim) {
                     let r = i * nc;
-                    for c in 0..nc {
-                        dw_out[r + c] += xi * d_logits[c];
+                    for (c, &dl) in d_logits.iter().enumerate().take(nc) {
+                        dw_out[r + c] += xi * dl;
                     }
                 }
             }

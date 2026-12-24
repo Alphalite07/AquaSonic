@@ -354,7 +354,6 @@ fn main() {
             nu: 2.0,
             threshold_multiplier: 3.5,
             min_duration_sec: 0.4,
-            ..GplConfig::default()
         },
     );
     let gpl13_ms = t0.elapsed().as_secs_f64() * 1000.0;

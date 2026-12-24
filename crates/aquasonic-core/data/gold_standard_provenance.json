@@ -755,13 +755,13 @@
       "id": "dataset_noaa_ncei",
       "category": "Datasets",
       "authors": "NOAA National Centers for Environmental Information (NCEI)",
-      "year": "2024",
-      "title": "NOAA NCEI Passive Acoustic Data Archive (gs://noaa-passive-bioacoustic)",
+      "year": "2017",
+      "title": "NOAA NCEI Passive Acoustic Data Collection (gs://noaa-passive-bioacoustic)",
       "venue_or_publisher": "NOAA NCEI",
       "doi_or_url": "https://doi.org/10.25921/PF0H-SQ72",
       "license": "Public Domain",
-      "apa_citation": "NOAA National Centers for Environmental Information. (2024). NOAA NCEI Passive Acoustic Data Archive. https://doi.org/10.25921/PF0H-SQ72",
-      "bibtex": "@misc{dataset_noaa_ncei,\n  author = {{NOAA National Centers for Environmental Information}},\n  title = {{NOAA NCEI} Passive Acoustic Data Archive},\n  year = {2024},\n  doi = {10.25921/PF0H-SQ72},\n  url = {https://www.ncei.noaa.gov/products/passive-acoustic-data}\n}"
+      "apa_citation": "NOAA National Centers for Environmental Information. (2017). Passive Acoustic Data Collection. https://doi.org/10.25921/PF0H-SQ72",
+      "bibtex": "@misc{dataset_noaa_ncei,\n  author = {{NOAA National Centers for Environmental Information}},\n  title = {{NOAA NCEI} Passive Acoustic Data Collection},\n  year = {2017},\n  doi = {10.25921/PF0H-SQ72},\n  url = {https://www.ncei.noaa.gov/products/passive-acoustic-data}\n}"
     },
     {
       "id": "dataset_sanctsound",
@@ -1118,10 +1118,10 @@
       "year": "2024",
       "title": "Trunk: WASM Web Application Bundler for Rust",
       "venue_or_publisher": "GitHub / crates.io",
-      "doi_or_url": "https://trunkrs.dev/",
+      "doi_or_url": "https://trunk-rs.github.io/trunk/",
       "license": "MIT / Apache-2.0",
-      "apa_citation": "Trunk Contributors. (2024). Trunk: WASM Web Application Bundler for Rust [Computer software]. https://trunkrs.dev/",
-      "bibtex": "@software{tool_trunk,\n  author = {{Trunk Contributors}},\n  title = {Trunk: {WASM} Web Application Bundler for {Rust}},\n  year = {2024},\n  url = {https://trunkrs.dev/}\n}"
+      "apa_citation": "Trunk Contributors. (2024). Trunk: WASM Web Application Bundler for Rust [Computer software]. https://trunk-rs.github.io/trunk/",
+      "bibtex": "@software{tool_trunk,\n  author = {{Trunk Contributors}},\n  title = {Trunk: {WASM} Web Application Bundler for {Rust}},\n  year = {2024},\n  url = {https://trunk-rs.github.io/trunk/}\n}"
     }
   ]
 }

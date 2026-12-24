@@ -1,7 +1,10 @@
-use egui::{Color32, IconData, Pos2, Rect, Stroke, Ui};
+#[cfg(not(target_arch = "wasm32"))]
+use egui::IconData;
+use egui::{Color32, Pos2, Rect, Stroke, Ui};
 use std::f32::consts::PI;
 
 /// Generate a crisp 64x64 RGBA native OS window & taskbar icon matching `assets/logo.svg`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn build_app_icon() -> IconData {
     let size = 64usize;
     let mut rgba = vec![0u8; size * size * 4];

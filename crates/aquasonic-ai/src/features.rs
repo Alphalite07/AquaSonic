@@ -39,11 +39,11 @@ pub fn resample_linear(samples: &[f64], src_sr: f64, dst_sr: f64) -> Vec<f32> {
             let (ia, ib) = (a.floor() as usize, b.ceil() as usize);
             let mut sum = 0.0;
             let mut wsum = 0.0;
-            for j in ia..ib.min(samples.len()) {
+            for (j, &s) in samples.iter().enumerate().take(ib.min(samples.len())).skip(ia) {
                 let lo = (j as f64).max(a);
                 let hi = ((j + 1) as f64).min(b);
                 if hi > lo {
-                    sum += samples[j] * (hi - lo);
+                    sum += s * (hi - lo);
                     wsum += hi - lo;
                 }
             }
@@ -304,12 +304,12 @@ pub fn extract_builtin_acoustic_embedding(samples: &[f64], sample_rate: f64) -> 
     // whole clip (captures syllable rhythm & click cadence!)
     let seg_len = (samples.len() / 12).max(1);
     let mut env_vals = [0.0f64; 12];
-    for i in 0..12 {
+    for (i, slot) in env_vals.iter_mut().enumerate() {
         let s0 = i * seg_len;
         let s1 = ((i + 1) * seg_len).min(samples.len());
         if s0 < s1 {
             let sq = samples[s0..s1].iter().map(|&v| v * v).sum::<f64>() / (s1 - s0) as f64;
-            env_vals[i] = sq.sqrt();
+            *slot = sq.sqrt();
         }
     }
     let env_max = env_vals.iter().copied().fold(0.0f64, f64::max).max(1e-12);

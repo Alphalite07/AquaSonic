@@ -154,8 +154,10 @@ pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
         v.override_text_color = Some(Color32::from_rgb(248, 130, 110));
     }
 
-    let mut style = Style::default();
-    style.visuals = v;
+    let mut style = Style {
+        visuals: v,
+        ..Default::default()
+    };
     style.spacing.item_spacing = egui::vec2(7.0, 5.0);
     style.spacing.button_padding = egui::vec2(8.0, 4.0);
     ctx.set_theme(if theme == StudioTheme::RavenDaylight {

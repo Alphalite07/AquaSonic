@@ -39,7 +39,7 @@
 ## Visual Tour (Real NOAA DCLDE & Bioacoustics Recordings)
 
 <p align="center">
-  <img src="assets/screenshots/hero_studio_pro.png" width="96%" alt="AquaSonic v1.0.0 Studio Pro on real DCLDE 2011 Bottlenose Dolphin audio"/>
+  <img src="assets/screenshots/hero_studio_pro.png" width="96%" alt="AquaSonic v1.0.0 Studio Pro on real NOAA DCLDE 2027 Cape Cod Bay marine audio"/>
   <br/><em><strong>Studio Pro</strong> running on real NOAA DCLDE 2027 Cape Cod Bay marine audio with live BLED detections, minimap scrubber, and Selection Table.</em>
 </p>
 
@@ -72,7 +72,7 @@
 
 ## Real-World Quantitative Validation Summary
 
-All metrics below were produced by running AquaSonic v1.0.0 on **16 real open-access recordings** (NOAA DCLDE 2011 / 2013 / 2015 / 2018 / 2027, SanctSound/MANTA, Cornell BirdNET, `scikit-maad`) via [`scripts/fetch_validation_data.py`](scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](scripts/validate_physics_and_detectors.py). See full tables in **[docs/VALIDATION_AND_REFERENCES.md](docs/VALIDATION_AND_REFERENCES.md)**.
+All metrics below were produced by running AquaSonic v1.0.0 on **12 real open-access audio recordings** (plus real Scripps HARP `.tf` calibration files and NOAA SanctSound references, across **20 quantitative benchmarks** and **64 passing workspace tests**) via [`scripts/fetch_validation_data.py`](scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](scripts/validate_physics_and_detectors.py). See full tables in **[docs/VALIDATION_AND_REFERENCES.md](docs/VALIDATION_AND_REFERENCES.md)**.
 
 | Benchmark Domain | Independent Reference | Measured Agreement / Result |
 | :--- | :--- | :--- |
@@ -83,8 +83,8 @@ All metrics below were produced by running AquaSonic v1.0.0 on **16 real open-ac
 | **Zero-Phase FIR `filtfilt` & Butterworth `sosfiltfilt`** | `scipy.signal.filtfilt` / `sosfiltfilt` | **`3.439e-16`** / **`1.488e-16`** rel RMS diff |
 | **Ecoacoustic Indices (`ADI`, `AEI`, `NDSI`)** | `scikit-maad` on real forest soundscapes | `ADI: 1.858 vs 1.858`, `AEI: 0.504 vs 0.504`, `NDSI: 0.999 vs 0.998` |
 | **Exported `.onnx` Parity (Agile MLP & 2D Spec CNN)** | Python `onnxruntime` (CPUExecutionProvider) | **`8.941e-08`** / **`2.980e-08`** max diff |
-| **Real-Data Detectors & Flowchart** | DCLDE 2011 (192 kHz), 2013 (900 s), 2027 (5 ch FLAC) | BLED: `28` events (`122.7 ms`), SPICE: `330` clicks (`12.9 ms`), Flowchart: `8` nodes (`27.9 ms`) |
-| **All 11 Export Formats** | `sqlite3`, `ElementTree`, `zipfile`, `PIL`, round-trip | **100% PASS** (SQLite, Raven TSV, Tethys XML, XLSX, PDF 1.4, PNG, LTSA v4/64, XWAV, `.aqflow.json`) |
+| **Real-Data Detectors & Flowchart** | DCLDE 2011 (192 kHz), 2013 (900 s), 2027 (5 ch FLAC) | BLED: `28` events (`122.93 ms`), SPICE: `330` clicks (`13.06 ms`), Flowchart: `8` nodes (`27.67 ms`) |
+| **All 9 Export Format Groups** | `sqlite3`, `ElementTree`, `zipfile`, `PIL`, round-trip | **9/9 PASS** (SQLite, Raven TSV, Tethys XML, XLSX, PDF 1.4, PNG, LTSA v4/64, XWAV, `.aqflow.json`) |
 
 ---
 
@@ -125,7 +125,7 @@ flowchart LR
 
 ## References & Acknowledgments
 
-- **Real-World Open-Access Datasets:** DCLDE Challenges & Datasets (2011, 2013, 2015, 2018, 2022, 2027), NOAA NCEI Passive Acoustic Data Archive (`gs://noaa-passive-bioacoustic`, SanctSound / MANTA), WHOI Watkins Marine Mammal Sound Database, DOSITS, Orcasound, Cornell BirdNET-Analyzer, `scikit-maad`, Xeno-canto.
+- **Real-World Open-Access Datasets:** DCLDE Challenges & Datasets (2011, 2013, 2015, 2018, 2022, 2027), NOAA NCEI Passive Acoustic Data Collection (2017, DOI [`10.25921/PF0H-SQ72`](https://doi.org/10.25921/PF0H-SQ72), `gs://noaa-passive-bioacoustic`), SanctSound / MANTA, WHOI Watkins Marine Mammal Sound Database, DOSITS, Orcasound, Cornell BirdNET-Analyzer, `scikit-maad`, Xeno-canto.
 - **Scientific Standards & Key Literature:** ISO 18405:2017; ISO 1683:2015; IEC 61260-1:2014; Martin et al. (2021) Hybrid Millidecades; Helble et al. (2012) GPL; Pieretti et al. (2011) ACI; Villanueva-Rivera et al. (2011) ADI/AEI; Boelman et al. (2007) BI; Kasten et al. (2012) NDSI; Solsona-Berga et al. (2020) DetEdit; Gillespie et al. (2008) PAMGuard; Wiggins & Hildebrand (2007) Triton/HARP; Kahl et al. (2021) BirdNET.
 - **Open-Source Ecosystem & Crates Credited:** `MarineBioAcousticsRC/Triton`, `PAMGuard`, Cornell `Raven` & `BirdNET-Analyzer`, `Sonic Visualiser`, `PyPAM`, `scikit-maad`, `egui`/`eframe`/`wgpu`/`glow`, `Symphonia`, `tract-onnx`, `realfft`, `rayon`, `cpal`, `rusqlite`, `rust_xlsxwriter`, `png`, `sysinfo`, `clap`, `Trunk`.
 
@@ -135,14 +135,14 @@ flowchart LR
 
 If you use **AquaSonic** in your research, publications, or acoustic monitoring workflows, please cite:
 
-> Saravanan, A. (2026). *AquaSonic: A Cross-Platform, MATLAB-Independent Native Rust Bioacoustics and Marine Passive Acoustic Monitoring (PAM) Workstation* (Version 1.0.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25562296
+> Saravanan, A. (2027). *AquaSonic: A Cross-Platform, MATLAB-Independent Native Rust Bioacoustics and Marine Passive Acoustic Monitoring (PAM) Workstation* (Version 1.0.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25562296
 
 ```bibtex
-@software{saravanan_2026_aquasonic,
+@software{saravanan2027aquasonic,
   author       = {Saravanan, Anbu},
   title        = {{AquaSonic: A Cross-Platform, MATLAB-Independent Native Rust Bioacoustics and Marine Passive Acoustic Monitoring (PAM) Workstation}},
   version      = {1.0.0},
-  year         = {2026},
+  year         = {2027},
   publisher    = {Zenodo},
   doi          = {10.5281/zenodo.25562296},
   url          = {https://doi.org/10.5281/zenodo.25562296}

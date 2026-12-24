@@ -4,6 +4,7 @@ mod ai_studio;
 mod app;
 mod canvas;
 mod colormap;
+#[cfg(not(target_arch = "wasm32"))]
 mod crash;
 mod flowchart_ui;
 mod icon;

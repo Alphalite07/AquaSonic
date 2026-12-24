@@ -300,7 +300,9 @@ fn check_5_extreme_marine_butterworth() -> SelfTestCheckResult {
                 let dc_supp_db = 20.0 * (dc_in / dc_out.max(1e-15)).log10();
                 let ac_rms = (interior.iter().map(|v| v * v).sum::<f64>() / interior.len() as f64)
                     .sqrt();
-                let ok = all_finite && dc_supp_db > 40.0 && (ac_rms - 0.7071).abs() < 0.05;
+                let ok = all_finite
+                    && dc_supp_db > 40.0
+                    && (ac_rms - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.05;
                 (
                     format!("DC -{:.1} dB, finite={}", dc_supp_db, all_finite),
                     ok,
@@ -398,7 +400,7 @@ fn check_7_spice_beaked_cti_and_dag() -> SelfTestCheckResult {
         for d in -35i32..=35 {
             let t_ms = d as f64 / 100.0;
             let env = (-0.5 * (t_ms / 0.14).powi(2)).exp();
-            sig[(c as i32 + d) as usize] =
+            sig[(c + d) as usize] =
                 1500.0 * env * (2.0 * PI * (36.0 * t_ms + 10.0 * t_ms * t_ms)).cos();
         }
     }

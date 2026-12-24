@@ -17,7 +17,6 @@ Outputs:
 """
 
 import json
-import math
 import sqlite3
 import zipfile
 import xml.etree.ElementTree as ET

@@ -352,7 +352,7 @@ fn torture_6_full_10_crate_end_to_end_scientific_and_ai_pipeline() {
         .iter()
         .chain(high_hits.iter())
         .map(|ev| {
-            let mut r = SelectionRecord::from_detection("E2E_SITE", &wav_path.display().to_string(), 1, ev);
+            let mut r = SelectionRecord::from_detection("E2E_SITE", wav_path.display().to_string(), 1, ev);
             r.review_status = ReviewStatus::Confirmed;
             r
         })

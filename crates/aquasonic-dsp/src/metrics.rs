@@ -197,7 +197,12 @@ pub fn compute_decidecade_bands(freqs_hz: &[f64], psd_db: &[f64]) -> Vec<Decidec
     if !df.is_finite() || df <= 0.0 {
         return Vec::new();
     }
-    let f_max = *freqs_hz.last().unwrap();
+    let Some(&f_max) = freqs_hz.last() else {
+        return Vec::new();
+    };
+    if !f_max.is_finite() || f_max <= 0.0 {
+        return Vec::new();
+    }
     let mut bands = Vec::new();
 
     // Cover standard marine & terrestrial range from ~10 Hz (m = -20) up to Nyquist

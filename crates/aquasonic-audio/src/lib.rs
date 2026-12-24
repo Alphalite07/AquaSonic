@@ -443,7 +443,8 @@ impl AudioPlayer {
 
     pub fn stop(&mut self) {
         if let Some(src) = self.source.take() {
-            let _ = src.stop();
+            let sched: &web_sys::AudioScheduledSourceNode = src.as_ref();
+            let _ = sched.stop();
         }
         self.playing = false;
     }

@@ -276,8 +276,12 @@ impl FlowGraph {
 
         for e in &self.edges {
             if in_deg.contains_key(&e.from_node) && in_deg.contains_key(&e.to_node) {
-                adj.get_mut(&e.from_node).unwrap().push(e.to_node);
-                *in_deg.get_mut(&e.to_node).unwrap() += 1;
+                if let Some(nbrs) = adj.get_mut(&e.from_node) {
+                    nbrs.push(e.to_node);
+                }
+                if let Some(deg) = in_deg.get_mut(&e.to_node) {
+                    *deg += 1;
+                }
             }
         }
 
@@ -292,10 +296,11 @@ impl FlowGraph {
             order.push(u);
             if let Some(nbrs) = adj.get(&u) {
                 for &v in nbrs {
-                    let d = in_deg.get_mut(&v).unwrap();
-                    *d -= 1;
-                    if *d == 0 {
-                        q.push_back(v);
+                    if let Some(d) = in_deg.get_mut(&v) {
+                        *d = d.saturating_sub(1);
+                        if *d == 0 {
+                            q.push_back(v);
+                        }
                     }
                 }
             }
@@ -748,8 +753,8 @@ mod flowchart_tests {
                 let t_ms = d as f64 / 100.0;
                 let env = (-0.5 * (t_ms / 0.14).powi(2)).exp();
                 let val = 1500.0 * env * (2.0 * PI * (36.0 * t_ms + 10.0 * t_ms * t_ms)).cos();
-                ch0[(c as i32 + d) as usize] = val;
-                ch1[(c as i32 + d + 50) as usize] = val; // 60 deg bearing!
+                ch0[(c + d) as usize] = val;
+                ch1[(c + d + 50) as usize] = val; // 60 deg bearing!
             }
         }
         let g = FlowGraph::preset_beaked_whale_bearing();

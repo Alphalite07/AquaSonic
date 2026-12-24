@@ -78,11 +78,11 @@ impl FlowchartStudioState {
         ui: &mut Ui,
         pager: Option<&PagedAudioEngine>,
         active_channel: usize,
-        view_start_sec: f64,
-        view_span_sec: f64,
+        view_window_sec: (f64, f64),
         loaded_onnx: Option<(&OnnxSession, &ModelManifest)>,
         log: &DiagnosticLog,
     ) -> Option<FlowExecutionResult> {
+        let (view_start_sec, view_span_sec) = view_window_sec;
         let mut run_result = None;
 
         // Top Flowchart Toolbar

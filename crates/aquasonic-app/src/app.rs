@@ -6,6 +6,7 @@ use crate::canvas::{
     SelectionDragState, Surface3dMode,
 };
 use crate::colormap::{render_db_matrix_to_image, Colormap};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::crash;
 use crate::flowchart_ui::FlowchartStudioState;
 use crate::provenance_ui::{ProvenanceHubAction, ProvenanceHubState, ProvenanceTab};
@@ -16,7 +17,9 @@ use crate::user_guide_ui::{
 use aquasonic_ai::{
     run_pamguard_dl_pipeline, PamGuardFramework, PamGuardTransformConfig,
 };
-use aquasonic_audio::{save_live_wav_i16, AudioPlayer, LiveAudioInput, PlaybackSettings};
+#[cfg(not(target_arch = "wasm32"))]
+use aquasonic_audio::save_live_wav_i16;
+use aquasonic_audio::{AudioPlayer, LiveAudioInput, PlaybackSettings};
 use aquasonic_cache::{
     ActiveFilterSpec, MemoryBudgetConfig, MemoryPreset, PagedAudioEngine, PeakBucket,
     WaveformMipmap,
@@ -34,13 +37,14 @@ use aquasonic_detect::{
     PamGuardClickPreset, ShipDetectorConfig, SpiceClickConfig, TemplateMatchConfig, VadConfig,
     WhistleMoanConfig,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use aquasonic_dsp::{compute_decidecade_bands, decimate_signal, export_hybrid_millidecade_csv};
 use aquasonic_dsp::{
-    compute_decidecade_bands, compute_ecoacoustic_indices, compute_hybrid_millidecades,
-    compute_ltsa_columns, compute_mel_spectrogram, compute_selection_metrics,
-    compute_soundscape_percentiles, compute_spectrogram, compute_welch_psd, decimate_signal,
-    export_hybrid_millidecade_csv, EcoacousticIndices, FilterBand, LtsaConfig, LtsaResult,
-    SelectionMetrics, SoundscapePercentiles, SpectrogramConfig, SpectrogramResult, WelchResult,
-    WindowKind,
+    compute_ecoacoustic_indices, compute_hybrid_millidecades, compute_ltsa_columns,
+    compute_mel_spectrogram, compute_selection_metrics, compute_soundscape_percentiles,
+    compute_spectrogram, compute_welch_psd, EcoacousticIndices, FilterBand, LtsaConfig,
+    LtsaResult, SelectionMetrics, SoundscapePercentiles, SpectrogramConfig, SpectrogramResult,
+    WelchResult, WindowKind,
 };
 use aquasonic_io::{
     sniff_file, AudioFileHealth, ContainerKind, Ltsa64File, LtsaFile, UniversalAudioSource,
@@ -52,7 +56,7 @@ use aquasonic_store::{
     AnalysisReportBundle, ImageSetColormap, ProjectDatabase, ReviewStatus, SelectionRecord,
 };
 #[cfg(target_arch = "wasm32")]
-use aquasonic_store::{AnalysisReportBundle, ReviewStatus, SelectionRecord};
+use aquasonic_store::{ReviewStatus, SelectionRecord};
 use chrono::Utc;
 #[cfg(not(target_arch = "wasm32"))]
 use egui::{Color32, RichText, TextureHandle, TextureOptions, ViewportBuilder, ViewportId};
@@ -92,9 +96,11 @@ struct DetachedWindows {
     spectrogram: bool,
     ltsa: bool,
     surface_3d: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     flowchart: bool,
     labelvis: bool,
     bearing: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     ai_studio: bool,
     console: bool,
     gold_standard: bool,
@@ -185,6 +191,7 @@ pub struct AquaSonicApp {
     pamguard_dl_fw: PamGuardFramework,
     tdoa_spacing_m: f64,
     tdoa_sound_speed: f64,
+    #[cfg(not(target_arch = "wasm32"))]
     decimate_factor: usize,
     new_sel_label: String,
 
@@ -363,6 +370,7 @@ impl AquaSonicApp {
             pamguard_dl_fw: PamGuardFramework::AnimalSpot,
             tdoa_spacing_m: 1.5,
             tdoa_sound_speed: 1500.0,
+            #[cfg(not(target_arch = "wasm32"))]
             decimate_factor: 2,
             new_sel_label: "Call".into(),
             selections: Vec::new(),
@@ -663,10 +671,8 @@ impl AquaSonicApp {
                     self.ai_studio.run_demo_train_agile(pager, 0, &self.selections, &self.log);
                 }
             }
-            WorkspaceInterface::GoldStandardHub => {
-                if self.provenance_hub.last_certificate.is_none() {
-                    self.provenance_hub.run_self_test(&self.log);
-                }
+            WorkspaceInterface::GoldStandardHub if self.provenance_hub.last_certificate.is_none() => {
+                self.provenance_hub.run_self_test(&self.log);
             }
             _ => {}
         }
@@ -979,6 +985,7 @@ impl AquaSonicApp {
         self.log.info(Subsystem::Detect, format!("Computed {} stereo TDOA bearings (spacing={} m).", self.bearings_bt.len(), self.tdoa_spacing_m));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn build_report_bundle(&self) -> Option<AnalysisReportBundle> {
         let pager = self.pager.as_ref()?;
         let cal = self.active_calibration();
@@ -1086,7 +1093,7 @@ impl eframe::App for AquaSonicApp {
                 ui.separator();
 
                 if ui.button(if self.show_sidebar { "◀ Sidebar" } else { "▶ Sidebar" }).clicked() { self.show_sidebar = !self.show_sidebar; }
-                if ui.button("📂 Open").clicked() {
+                if ui.button("Open").clicked() {
                     #[cfg(not(target_arch = "wasm32"))]
                     if let Some(p) = rfd::FileDialog::new().set_title("Open Any Audio / LTSA / .tf").pick_file() {
                         self.open_path(p);
@@ -1094,7 +1101,7 @@ impl eframe::App for AquaSonicApp {
                     #[cfg(target_arch = "wasm32")]
                     crate::web_bridge::trigger_browser_file_picker(self.web_tx.clone(), ctx.clone());
                 }
-                ui.menu_button("🎧 Load Demo", |ui| {
+                ui.menu_button("Load Demo", |ui| {
                     if ui.button("Bottlenose Dolphin (DCLDE 2011, 192 kHz WAV)").clicked() {
                         self.load_demo_clip(1, ctx);
                         ui.close_menu();
@@ -1109,7 +1116,7 @@ impl eframe::App for AquaSonicApp {
                     }
                 });
                 #[cfg(not(target_arch = "wasm32"))]
-                if ui.button("📥 Raven TSV").clicked() {
+                if ui.button("Raven TSV").clicked() {
                     if let Some(p) = rfd::FileDialog::new().set_title("Import Raven Selection Table").pick_file() {
                         let src = self.pager.as_ref().map(|pg| pg.source.meta.path.display().to_string()).unwrap_or_else(|| "imported".into());
                         if let Ok(rows) = import_raven_tsv(&p, "RAVEN", &src) {
@@ -1179,7 +1186,7 @@ impl eframe::App for AquaSonicApp {
                 });
 
                 // Settings / RAM / Theme Dialog Button
-                if ui.button(format!("⚙ RAM: {} MB / Theme", self.mem_cfg.total_budget_mb)).clicked() {
+                if ui.button(format!("RAM: {} MB / Theme", self.mem_cfg.total_budget_mb)).clicked() {
                     self.show_settings_window = !self.show_settings_window;
                 }
 
@@ -1210,7 +1217,7 @@ impl eframe::App for AquaSonicApp {
         // =========================================================================
         if self.show_settings_window {
             let mut open = self.show_settings_window;
-            egui::Window::new("⚙ AquaSonic v1.0 — Performance, RAM & Appearance")
+            egui::Window::new("AquaSonic v1.0 — Performance, RAM & Appearance")
                 .open(&mut open)
                 .default_width(430.0)
                 .show(ctx, |ui| {
@@ -1239,7 +1246,7 @@ impl eframe::App for AquaSonicApp {
                                 }
                             }
                         });
-                    let max_slider = self.mem_cfg.system_ram_mb.max(4096).min(32768);
+                    let max_slider = self.mem_cfg.system_ram_mb.clamp(4096, 32768);
                     if ui
                         .add(egui::Slider::new(&mut self.mem_cfg.total_budget_mb, 256..=max_slider).text("Total Cache MB"))
                         .changed()
@@ -1286,7 +1293,7 @@ impl eframe::App for AquaSonicApp {
                 if let Some(ref pg) = self.pager {
                     if pg.source.meta.is_lossy {
                         egui::Frame::new().fill(Color32::from_rgb(95, 28, 22)).corner_radius(egui::CornerRadius::same(4)).inner_margin(6.0).show(ui, |ui| {
-                            ui.label(RichText::new("⚠ LOSSY CODEC: Relative dB FS only — do not cite as calibrated ISO 18405 SPL.").small().color(Color32::from_rgb(255, 210, 195)));
+                            ui.label(RichText::new("[!] LOSSY CODEC: Relative dB FS only — do not cite as calibrated ISO 18405 SPL.").small().color(Color32::from_rgb(255, 210, 195)));
                         });
                         ui.add_space(4.0);
                     }
@@ -1566,7 +1573,28 @@ impl eframe::App for AquaSonicApp {
                     ui.selectable_value(&mut self.dock_tab, BottomDockTab::Console, "Diagnostics & Error Console");
                     ui.selectable_value(&mut self.dock_tab, BottomDockTab::SelectionTable, format!("Selection Table ({})", self.selections.len()));
                     ui.selectable_value(&mut self.dock_tab, BottomDockTab::MetricsAndCache, "ISO Metrics & RAM Telemetry");
-                    if ui.small_button("Pop Out Console").clicked() { self.detached.console = true; } if let Some(ref cp) = self.prior_crash_log { ui.separator(); ui.label(RichText::new(format!("Prior crash log: {}", cp.display())).color(Color32::from_rgb(255, 165, 90)).small()); }
+                    if ui.small_button("Pop Out Console").clicked() {
+                        self.detached.console = true;
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let mut dismiss_crash = false;
+                    if let Some(ref cp) = self.prior_crash_log {
+                        ui.separator();
+                        ui.label(
+                            RichText::new(format!("Prior crash log: {}", cp.display()))
+                                .color(Color32::from_rgb(255, 165, 90))
+                                .small(),
+                        );
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if ui.small_button("Dismiss").clicked() {
+                            let _ = crash::mark_crash_log_seen(cp);
+                            dismiss_crash = true;
+                        }
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if dismiss_crash {
+                        self.prior_crash_log = None;
+                    }
                 });
                 ui.separator();
                 match self.dock_tab {
@@ -1723,8 +1751,7 @@ impl AquaSonicApp {
             ui,
             self.pager.as_ref(),
             self.active_channel,
-            self.view_start_sec,
-            self.view_span_sec,
+            (self.view_start_sec, self.view_span_sec),
             onnx_pair,
             &self.log,
         ) {
@@ -1764,7 +1791,7 @@ impl AquaSonicApp {
         ui.heading("Live Real-Time Microphone / Hydrophone Monitor & Recorder");
         ui.horizontal_wrapped(|ui| {
             if !self.live_input.is_active() {
-                if ui.button("🎙 Start Live Monitoring").clicked() {
+                if ui.button("▶ Start Live Monitoring").clicked() {
                     if let Err(e) = self.live_input.start_monitoring(10) {
                         self.log.error(Subsystem::Audio, None, None, e.to_string(), Some("Connect a microphone or USB hydrophone ADC.".into()));
                     } else {
@@ -1774,9 +1801,9 @@ impl AquaSonicApp {
             } else {
                 if ui.button("■ Stop Monitoring").clicked() { self.live_input.stop(); }
                 if !self.live_input.is_recording() {
-                    if ui.button("🔴 Start Recording WAV").clicked() { self.live_input.start_recording(); }
+                    if ui.button("[REC] Start Recording WAV").clicked() { self.live_input.start_recording(); }
                 } else {
-                    if ui.button(format!("⏹ Stop & Save WAV ({:.1}s)", self.live_input.recorded_duration_sec())).clicked() {
+                    if ui.button(format!("■ Stop & Save WAV ({:.1}s)", self.live_input.recorded_duration_sec())).clicked() {
                         let rec = self.live_input.stop_recording_and_take();
                         let sr = self.live_input.sample_rate;
                         #[cfg(not(target_arch = "wasm32"))]

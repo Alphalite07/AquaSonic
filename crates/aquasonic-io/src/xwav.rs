@@ -131,8 +131,9 @@ fn parse_harp_body_channels(
             body.len()
         )));
     }
+    let read_err = |e: std::io::Error| header_err(format!("HARP chunk truncated or unreadable: {e}"));
     let mut cur = Cursor::new(body);
-    let raw_ver = cur.read_u8().unwrap();
+    let raw_ver = cur.read_u8().map_err(read_err)?;
     // Triton rdxwavhd.m normalises ASCII '0'..='2' (48..=50) only; some
     // writers stored the version as a character rather than a number.
     let wav_version_number = if (b'0'..=b'2').contains(&raw_ver) {
@@ -147,16 +148,16 @@ fn parse_harp_body_channels(
         )));
     }
 
-    let firmware_version = read_ascii_trimmed(&mut cur, 10).unwrap();
-    let instrument_id = read_ascii_trimmed(&mut cur, 4).unwrap();
-    let site_name = read_ascii_trimmed(&mut cur, 4).unwrap();
-    let experiment_name = read_ascii_trimmed(&mut cur, 8).unwrap();
-    let disk_sequence_number = cur.read_u8().unwrap();
-    let disk_serial_number = read_ascii_trimmed(&mut cur, 8).unwrap();
-    let num_raw_files = cur.read_u16::<LittleEndian>().unwrap() as usize;
-    let lon_raw = cur.read_i32::<LittleEndian>().unwrap();
-    let lat_raw = cur.read_i32::<LittleEndian>().unwrap();
-    let depth_m = cur.read_i16::<LittleEndian>().unwrap();
+    let firmware_version = read_ascii_trimmed(&mut cur, 10).map_err(read_err)?;
+    let instrument_id = read_ascii_trimmed(&mut cur, 4).map_err(read_err)?;
+    let site_name = read_ascii_trimmed(&mut cur, 4).map_err(read_err)?;
+    let experiment_name = read_ascii_trimmed(&mut cur, 8).map_err(read_err)?;
+    let disk_sequence_number = cur.read_u8().map_err(read_err)?;
+    let disk_serial_number = read_ascii_trimmed(&mut cur, 8).map_err(read_err)?;
+    let num_raw_files = cur.read_u16::<LittleEndian>().map_err(read_err)? as usize;
+    let lon_raw = cur.read_i32::<LittleEndian>().map_err(read_err)?;
+    let lat_raw = cur.read_i32::<LittleEndian>().map_err(read_err)?;
+    let depth_m = cur.read_i16::<LittleEndian>().map_err(read_err)?;
 
     // Harp v2 inserts one f32 `drate` per channel before the 8 reserved
     // bytes, and one f32 `dt` per channel at the end of each 32-byte
@@ -181,8 +182,16 @@ fn parse_harp_body_channels(
     } else {
         0
     };
-    let entry_len = 32 + 4 * channels;
-    let expected_len = 56 + 4 * channels + num_raw_files * entry_len;
+    let chan_bytes = channels
+        .checked_mul(4)
+        .ok_or_else(|| header_err("HARP channel count overflow".into()))?;
+    let entry_len = 32usize
+        .checked_add(chan_bytes)
+        .ok_or_else(|| header_err("HARP entry size overflow".into()))?;
+    let expected_len = 56usize
+        .checked_add(chan_bytes)
+        .and_then(|v| num_raw_files.checked_mul(entry_len).and_then(|m| v.checked_add(m)))
+        .ok_or_else(|| header_err("HARP expected chunk size overflow".into()))?;
     if body.len() < expected_len {
         return Err(header_err(format!(
             "HARP chunk truncated: header declares {} raw files needing {} body bytes, chunk holds {}",
@@ -194,30 +203,30 @@ fn parse_harp_body_channels(
 
     let mut drate = Vec::with_capacity(channels);
     for _ in 0..channels {
-        drate.push(cur.read_f32::<LittleEndian>().unwrap());
+        drate.push(cur.read_f32::<LittleEndian>().map_err(read_err)?);
     }
     let mut _reserved = [0u8; 8];
-    cur.read_exact(&mut _reserved).unwrap();
+    cur.read_exact(&mut _reserved).map_err(read_err)?;
 
     let mut raw_files = Vec::with_capacity(num_raw_files);
     for _ in 0..num_raw_files {
-        let year = cur.read_u8().unwrap();
-        let month = cur.read_u8().unwrap();
-        let day = cur.read_u8().unwrap();
-        let hour = cur.read_u8().unwrap();
-        let minute = cur.read_u8().unwrap();
-        let second = cur.read_u8().unwrap();
-        let ticks_ms = cur.read_u16::<LittleEndian>().unwrap();
-        let byte_loc = cur.read_u32::<LittleEndian>().unwrap();
-        let byte_length = cur.read_u32::<LittleEndian>().unwrap();
-        let write_length = cur.read_u32::<LittleEndian>().unwrap();
-        let sample_rate = cur.read_u32::<LittleEndian>().unwrap();
-        let gain = cur.read_u8().unwrap();
+        let year = cur.read_u8().map_err(read_err)?;
+        let month = cur.read_u8().map_err(read_err)?;
+        let day = cur.read_u8().map_err(read_err)?;
+        let hour = cur.read_u8().map_err(read_err)?;
+        let minute = cur.read_u8().map_err(read_err)?;
+        let second = cur.read_u8().map_err(read_err)?;
+        let ticks_ms = cur.read_u16::<LittleEndian>().map_err(read_err)?;
+        let byte_loc = cur.read_u32::<LittleEndian>().map_err(read_err)?;
+        let byte_length = cur.read_u32::<LittleEndian>().map_err(read_err)?;
+        let write_length = cur.read_u32::<LittleEndian>().map_err(read_err)?;
+        let sample_rate = cur.read_u32::<LittleEndian>().map_err(read_err)?;
+        let gain = cur.read_u8().map_err(read_err)?;
         let mut _pad = [0u8; 7];
-        cur.read_exact(&mut _pad).unwrap();
+        cur.read_exact(&mut _pad).map_err(read_err)?;
         let mut dt = Vec::with_capacity(channels);
         for _ in 0..channels {
-            dt.push(cur.read_f32::<LittleEndian>().unwrap());
+            dt.push(cur.read_f32::<LittleEndian>().map_err(read_err)?);
         }
 
         raw_files.push(HarpRawFileEntry {

@@ -8,3 +8,6 @@ dist/
 validation_data/
 
 crates/aquasonic-app/dist/
+__pycache__/
+*.pyc
+

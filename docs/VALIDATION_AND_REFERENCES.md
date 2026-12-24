@@ -3,7 +3,7 @@
 **Author:** Anbu Saravanan ([ORCID: 0009-0009-1770-7700](https://orcid.org/0009-0009-1770-7700))  
 **Version:** `v1.0.0` (2027) • **Zenodo DOI:** [10.5281/zenodo.25562296](https://doi.org/10.5281/zenodo.25562296)
 
-Every metric on this page was produced by executing AquaSonic v1.0.0 natively on **real open-access bioacoustics recordings** downloaded via [`scripts/fetch_validation_data.py`](../scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](../scripts/validate_physics_and_detectors.py) against **SciPy**, **Scripps Triton MATLAB equations**, **`scikit-maad`**, and **Python `onnxruntime`**.
+Every metric on this page (**20** real-data validation benchmarks, backed by **64** passing automated tests across the **10-crate** workspace) was produced by executing AquaSonic v1.0.0 natively on **12 real open-access bioacoustics recordings** (plus real Scripps HARP `.tf` calibration files and NOAA SanctSound references) downloaded via [`scripts/fetch_validation_data.py`](../scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](../scripts/validate_physics_and_detectors.py) against **SciPy**, **Scripps Triton MATLAB equations**, **`scikit-maad`**, and **Python `onnxruntime`**.
 
 ---
 
@@ -65,7 +65,7 @@ Evaluated on real NOAA NEFSC Stellwagen Bank recording `NOPP6_EST_20090328_00000
 | Module / Detector | Real Benchmark Recording | Output / Detections | Runtime |
 | :--- | :--- | :--- | ---: |
 | **BLED (70–300 Hz, 6 dB SNR)** | DCLDE 2013 Stellwagen Bank (`NOPP6_EST_...wav`, 900 s) | `28` upcall/baleen events | `122.93 ms` |
-| **PAMGuard GPL (70–300 Hz, $\nu=2$)** | DCLDE 2013 Stellwagen Bank (900 s) | `72` tonal/transient whale events | `23.38 ms` |
+| **PAMGuard GPL (70–300 Hz, ν = 2)** | DCLDE 2013 Stellwagen Bank (900 s) | `72` tonal/transient whale events | `23.38 ms` |
 | **Triton FinWhale 20 Hz Index** | DCLDE 2013 Stellwagen Bank LTSA | `0` calls (mean index `-9.53 dB`) | `0.04 ms` |
 | **Triton Ship-Detector** | DCLDE 2013 Stellwagen Bank LTSA | `0` vessel passages | `0.24 ms` |
 | **Triton Airgun-Detector** | DCLDE 2013 Stellwagen Bank | `19` impulsive airgun sequences | `38.34 ms` |
@@ -113,11 +113,13 @@ Trained natively in Rust on **5 real bioacoustic classes** (`Bottlenose_Dolphin`
 ## 7. Authoritative Scientific References & Open-Access Datasets
 
 ### Open-Access Datasets Used
-1. **DCLDE Challenges & Datasets (2011, 2013, 2015, 2018, 2022, 2027)** — NOAA NCEI Passive Acoustic Data Archive (`gs://noaa-passive-bioacoustic`).
+1. **NOAA National Centers for Environmental Information (2017)** — *NOAA NCEI Passive Acoustic Data Collection*, DOI [`10.25921/PF0H-SQ72`](https://doi.org/10.25921/PF0H-SQ72) (`gs://noaa-passive-bioacoustic`), including DCLDE Challenges & Datasets (2011, 2013, 2015, 2018, 2022, 2027).
 2. **NOAA SanctSound / MANTA** — Sanctuary Soundscape Monitoring Project & Hybrid Millidecade sound level metrics.
 3. **WHOI Watkins Marine Mammal Sound Database** — Woods Hole Oceanographic Institution.
 4. **Cornell BirdNET-Analyzer Example Soundscape** — K. Lisa Yang Center for Conservation Bioacoustics.
 5. **`scikit-maad` Reference Soundscapes** — Ulloa et al. (2021).
+
+> Full machine-readable citations (**54** categorized BibTeX entries) are bundled in [`docs/REFERENCES.bib`](REFERENCES.bib).
 
 ### Standards & Peer-Reviewed Literature
 * **ISO 18405:2017** — Underwater acoustics — Terminology.

@@ -633,13 +633,13 @@ pub fn draw_3d_waterfall_canvas(
 
     // 1. Sample normalized heightfield & apply 1 pass of gentle 3x3 smoothing so noisy bins sculpt cleanly
     let mut raw_h = vec![vec![0.0f32; ny]; nx];
-    for ix in 0..nx {
+    for (ix, row) in raw_h.iter_mut().enumerate().take(nx) {
         let col = (ix * (sp.ntime - 1)) / (nx - 1);
-        for iy in 0..ny {
+        for (iy, cell) in row.iter_mut().enumerate().take(ny) {
             let bin = (iy * (sp.nfreq - 1)) / (ny - 1);
             let db = sp.psd_db_f32[col * sp.nfreq + bin];
             let norm = if db.is_finite() { ((db - min_db) / span).clamp(0.0, 1.0) } else { 0.0 };
-            raw_h[ix][iy] = norm;
+            *cell = norm;
         }
     }
     let mut smooth_h = raw_h.clone();

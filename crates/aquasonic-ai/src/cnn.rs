@@ -161,19 +161,18 @@ impl SpecCnnModel {
         // 4. Global Average Pooling
         let spatial = (ph * pw).max(1) as f32;
         let mut gap = vec![0.0f32; self.c2];
-        for oc in 0..self.c2 {
+        for (oc, g_slot) in gap.iter_mut().enumerate().take(self.c2) {
             let base = oc * ph * pw;
             let s: f32 = c2_act[base..base + ph * pw].iter().sum();
-            gap[oc] = s / spatial;
+            *g_slot = s / spatial;
         }
 
         // 5. Linear + Softmax
         let mut logits = self.fc_b.clone();
-        for c in 0..self.c2 {
-            let gc = gap[c];
+        for (c, &gc) in gap.iter().enumerate().take(self.c2) {
             let r = c * nc;
-            for k in 0..nc {
-                logits[k] += gc * self.fc_w[r + k];
+            for (k, logit) in logits.iter_mut().enumerate().take(nc) {
+                *logit += gc * self.fc_w[r + k];
             }
         }
         let probs = softmax(&logits);
@@ -339,8 +338,8 @@ fn sample_grads(model: &SpecCnnModel, patch: &[f32], target: usize) -> Grads {
     // 2. GlobalAvgPool + ReLU2 backward
     let inv_sp = 1.0 / (ph * pw).max(1) as f32;
     let mut d_c2 = vec![0.0f32; model.c2 * ph * pw];
-    for oc in 0..model.c2 {
-        let g = d_gap[oc] * inv_sp;
+    for (oc, &dg) in d_gap.iter().enumerate().take(model.c2) {
+        let g = dg * inv_sp;
         let base = oc * ph * pw;
         for i in base..base + ph * pw {
             if cache.c2_pre[i] > 0.0 {
@@ -353,7 +352,7 @@ fn sample_grads(model: &SpecCnnModel, patch: &[f32], target: usize) -> Grads {
     let mut g_c2_w = vec![0.0f32; model.conv2_w.len()];
     let mut g_c2_b = vec![0.0f32; model.c2];
     let mut d_p1 = vec![0.0f32; model.c1 * ph * pw];
-    for oc in 0..model.c2 {
+    for (oc, g_b) in g_c2_b.iter_mut().enumerate().take(model.c2) {
         let obase = oc * ph * pw;
         for y in 0..ph {
             for x in 0..pw {
@@ -361,7 +360,7 @@ fn sample_grads(model: &SpecCnnModel, patch: &[f32], target: usize) -> Grads {
                 if go == 0.0 {
                     continue;
                 }
-                g_c2_b[oc] += go;
+                *g_b += go;
                 for ic in 0..model.c1 {
                     let wbase = (oc * model.c1 + ic) * 9;
                     let ibase = ic * ph * pw;
@@ -398,7 +397,7 @@ fn sample_grads(model: &SpecCnnModel, patch: &[f32], target: usize) -> Grads {
     // 5. Conv1 backward
     let mut g_c1_w = vec![0.0f32; model.conv1_w.len()];
     let mut g_c1_b = vec![0.0f32; model.c1];
-    for oc in 0..model.c1 {
+    for (oc, g_b) in g_c1_b.iter_mut().enumerate().take(model.c1) {
         let obase = oc * h * w;
         let wbase = oc * 9;
         for y in 0..h {
@@ -407,7 +406,7 @@ fn sample_grads(model: &SpecCnnModel, patch: &[f32], target: usize) -> Grads {
                 if go == 0.0 {
                     continue;
                 }
-                g_c1_b[oc] += go;
+                *g_b += go;
                 for ky in 0..3 {
                     let iy = y as isize + ky as isize - 1;
                     if iy < 0 || iy >= h as isize {

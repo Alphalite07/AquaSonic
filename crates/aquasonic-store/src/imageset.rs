@@ -91,5 +91,5 @@ fn lerp_rgb(t: f32, stops: &[(f32, [u8; 3])]) -> [u8; 3] {
             ];
         }
     }
-    stops.last().unwrap().1
+    stops.last().map(|s| s.1).unwrap_or([0, 0, 0])
 }

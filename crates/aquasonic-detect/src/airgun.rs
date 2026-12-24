@@ -86,9 +86,9 @@ pub fn run_airgun_detector(
             let end = (i + min_sep_frames).min(nf);
             let mut best_i = i;
             let mut best_v = env[i];
-            for j in (i + 1)..end {
-                if env[j] > best_v {
-                    best_v = env[j];
+            for (j, &v) in env.iter().enumerate().take(end).skip(i + 1) {
+                if v > best_v {
+                    best_v = v;
                     best_i = j;
                 }
             }
@@ -132,9 +132,7 @@ pub fn run_airgun_detector(
             }
             let count = run_end - run_start + 1;
             if count >= cfg.min_consecutive_shots {
-                for idx in run_start..=run_end {
-                    confirmed_indices[idx] = true;
-                }
+                confirmed_indices[run_start..=run_end].fill(true);
             }
             run_start = run_end;
         } else {

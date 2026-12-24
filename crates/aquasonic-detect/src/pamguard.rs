@@ -665,10 +665,10 @@ pub fn estimate_tdoa_bearing(
 
     for (idx, lag) in (-max_lag..=max_lag).enumerate() {
         let mut dot = 0.0;
-        for i in 0..n {
+        for (i, &v0) in ch0.iter().enumerate().take(n) {
             let j = i as isize + lag;
             if j >= 0 && j < n as isize {
-                dot += (ch0[i] - m0) * (ch1[j as usize] - m1);
+                dot += (v0 - m0) * (ch1[j as usize] - m1);
             }
         }
         let r = dot / denom;
@@ -797,7 +797,7 @@ mod pamguard_and_triton_remora_tests {
         let n = (fs * 30.0) as usize;
         let mut x = vec![0.0f64; n];
         let mut rng: u64 = 55;
-        for i in 0..n {
+        for (i, sample) in x.iter_mut().enumerate().take(n) {
             rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
             let noise = ((rng >> 33) as f64 / (u32::MAX as f64) - 0.5) * 20.0;
             let t = i as f64 / fs;
@@ -806,7 +806,7 @@ mod pamguard_and_triton_remora_tests {
             } else {
                 0.0
             };
-            x[i] = noise + call;
+            *sample = noise + call;
         }
         let ltsa = compute_ltsa_columns(
             &x,
@@ -838,7 +838,7 @@ mod pamguard_and_triton_remora_tests {
         let n = 32_000usize;
         let mut x = vec![0.0f64; n];
         let mut rng: u64 = 2027;
-        for i in 0..n {
+        for (i, sample) in x.iter_mut().enumerate().take(n) {
             rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
             let noise = ((rng >> 33) as f64 / (u32::MAX as f64) - 0.5) * 10.0;
             let t = i as f64 / fs;
@@ -850,7 +850,7 @@ mod pamguard_and_triton_remora_tests {
             } else {
                 0.0
             };
-            x[i] = noise + sig;
+            *sample = noise + sig;
         }
         let spec = compute_spectrogram(
             &x,
@@ -919,7 +919,7 @@ mod pamguard_and_triton_remora_tests {
                 let env = (-0.5 * (t_ms / 0.14).powi(2)).exp();
                 // Upsweep from 30 kHz to 46 kHz across 0.8 ms (+20 kHz/ms!)
                 let phase = 2.0 * PI * (38.0 * t_ms + 0.5 * 20.0 * t_ms * t_ms);
-                bw[(c as i32 + d) as usize] = 1500.0 * env * phase.cos();
+                bw[(c + d) as usize] = 1500.0 * env * phase.cos();
             }
         }
         let clicks = run_spice_click_detector(

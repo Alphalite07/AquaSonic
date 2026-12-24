@@ -98,11 +98,16 @@ fn percentile_sorted(sorted: &[f64], p: f64) -> f64 {
 /// Compute Martin et al. (2021) / MANTA / SanctSound Hybrid Millidecade Spectra (HMS):
 /// 1 Hz linear bands below 435 Hz, logarithmic millidecade bands (`10^(m/1000)`) above 435 Hz.
 pub fn compute_hybrid_millidecades(freqs_hz: &[f64], psd_db: &[f64]) -> Vec<HybridMillidecadeBin> {
-    if freqs_hz.len() < 2 {
+    if freqs_hz.len() < 2 || psd_db.len() < freqs_hz.len() {
         return Vec::new();
     }
     let df = (freqs_hz[1] - freqs_hz[0]).max(1e-6);
-    let f_max = *freqs_hz.last().unwrap();
+    let Some(&f_max) = freqs_hz.last() else {
+        return Vec::new();
+    };
+    if !f_max.is_finite() || f_max <= 0.0 {
+        return Vec::new();
+    }
     let mut edges: Vec<(f64, f64, f64)> = Vec::new();
 
     // Linear 1 Hz bands up to 435 Hz (or Nyquist)

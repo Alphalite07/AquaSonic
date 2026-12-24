@@ -22,13 +22,13 @@
 
 > **Tip — Zero Silent Errors:** Unlike legacy compiled MATLAB apps that freeze or close silently on Windows, AquaSonic displays every warning, byte offset, and calibration alert transparently in the docked **Diagnostics & Error Console** at the bottom of the window.
 
-![Figure 1.1 — AquaSonic v1.0.0 Studio Pro running on real NOAA DCLDE 2011 Bottlenose Dolphin 192 kHz audio with BLED detections, minimap scrubber, and Diagnostics Console](../assets/screenshots/hero_studio_pro.png)
+![Figure 1.1 — AquaSonic v1.0.0 Studio Pro running on real NOAA DCLDE 2027 Cape Cod Bay marine audio with live BLED detections, minimap scrubber, and Selection Table](../assets/screenshots/hero_studio_pro.png)
 
 ---
 
 ## Chapter 2: Guided Tour of the Interface
 
-### 11 User-Selectable Workspace Interfaces
+### 13 User-Selectable Workspace Interfaces
 Use the **Interface** dropdown in the top toolbar to switch layouts in 1 click without closing your audio:
 
 | Interface Preset | Best Suited For |
@@ -38,12 +38,14 @@ Use the **Interface** dropdown in the top toolbar to switch layouts in 1 click w
 | **Raven Pro** | Large-file paged spectrogram + Selection Table + BLED & 2D ZNCC template matching |
 | **PAMGuard** | Odontocete Click Classifier, Whistle & Moan contours, GPL whale detector & Stereo Bearing-Time (BT) display |
 | **LabelVis Click QA** | Rapid click quality assurance: concatenated click spectra, mean MSP, waveform stack (MSN), and ICI histogram |
-| **Soundscape / FinWhale** | Soundscape exceedance percentiles ($L_5..L_{95}$), Hybrid Millidecade Spectra (HMS), and 20 Hz Fin Whale Index |
+| **Soundscape / FinWhale** | Soundscape exceedance percentiles (L₅–L₉₅), Hybrid Millidecade Spectra (HMS), and 20 Hz Fin Whale Index |
 | **Model Flowchart** | PAMGuard-style drag-and-drop visual DAG pipeline builder (`.aqflow.json`) with live per-node timing badges |
 | **AI Studio** | BirdNET v2.4 ONNX scanning, Active Learning (`Y`/`N`), Agile Few-Shot MLP & 2D CNN training, Similarity Search & 2D PCA |
 | **3D Surface** | Interactive GPU-accelerated Gouraud-shaded 3D Surface / Wireframe / Waterfall spectrogram |
 | **Live Mic / Hydrophone** | Real-time scrolling spectrogram, VU meter, and direct WAV recording from any OS audio device or USB ADC |
 | **File Inspector** | Magic-byte container sniff report, HARP / GUANO headers, clipping count, duty-cycle gap list, and calibration reliability |
+| **Gold Standard & Proof** | Live 8/8 numerical self-verification, 20-benchmark metrology scorecard, dataset provenance, and 1-click PDF / BibTeX export |
+| **User Guide & Help** | Embedded offline searchable tutorial, keyboard shortcuts, calibration formulas, troubleshooting FAQ, and 54-entry BibTeX bibliography |
 
 ### 4 Studio Themes & True Multi-Monitor Pop-Outs
 - Click **⚙ RAM / Theme** in the top bar to switch between **Obsidian Studio (Pro Dark)**, **Triton Deep Ocean**, **Raven Daylight (Light / Print)**, and **Ship Bridge Night-Watch (Dark-Adapted Red)**—and adjust your live RAM cache budget (**512 MB → 2 GB → 4 GB → 8 GB → 16 GB → Custom up to 32 GB**).
@@ -72,7 +74,7 @@ Use the **Interface** dropdown in the top toolbar to switch layouts in 1 click w
 
 1. **Detect & Classify Clicks:** Load a high-sample-rate odontocete recording (e.g. DCLDE 2011 `01_bottlenose_dolphin_dclde2011.wav` at 192 kHz). Run **SPICE + PAMGuard Click Classifier** (choose `Delphinid`, `NBHF Porpoise / Kogia`, `Beaked Whale FM Sweep`, or `Sperm Whale`). AquaSonic automatically runs **Click Train Identification (CTI)** and **Chinese Whispers** spectral clustering.
 2. **Quality-Assure in `LabelVis Click QA`:** Switch to **LabelVis Click QA** to inspect the concatenated click spectrogram, mean power spectrum (`MSP`), normalized waveform stack (`MSN`), and Inter-Click Interval (ICI) histogram.
-3. **Track Whistles & Stereo Bearings:** Load a multi-channel towed-array or autonomous array recording (e.g. DCLDE 2027 `02_cape_cod_whale_stereo_dclde2027.flac`) and switch to **PAMGuard** to run **Whistle & Moan**, **GPL Whale Detector**, and **Stereo TDOA Bearing** ($\theta = \arccos(c \Delta t / d)$) on the Bearing-Time display.
+3. **Track Whistles & Stereo Bearings:** Load a multi-channel towed-array or autonomous array recording (e.g. DCLDE 2027 `02_cape_cod_whale_stereo_dclde2027.flac`) and switch to **PAMGuard** to run **Whistle & Moan**, **GPL Whale Detector**, and **Stereo TDOA Bearing** (`θ = arccos(c · Δt / d)`) on the Bearing-Time display.
 4. **Build & Execute a Custom Visual Flowchart (`.aqflow.json`):** Switch to **Model Flowchart**, pick a preset (e.g. *Marine PAM All-in-One Chain*) or drag nodes onto the canvas, wire outputs to inputs, and click **▶ Run Flowchart**. Every node reports its live execution time in milliseconds and hit count in green badges, and all outputs flow into the Selection Table.
 
 ![Figure 4.1 — LabelVis Click QA displaying concatenated click spectra, mean MSP, waveform stack, and ICI distribution on real DCLDE 2011 Bottlenose Dolphin clicks](../assets/screenshots/labelvis_click_qa.png)
@@ -133,8 +135,8 @@ aquasonic detect recording.wav --mode bled --low-hz 70 --high-hz 300 --snr-db 6.
 ## Chapter 8: Physics, Calibration & Diagnostics Reference
 
 - **Two Explicit Calibration Modes:**
-  1. **Triton Parity Mode:** Raw integer ADC counts + exact MATLAB interior `hanning(N)` ($w[k] = 0.5(1 - \cos(2\pi k / (N+1)))$) + linear/extrapolated `.tf` hydrophone sensitivity table (`dB re 1 µPa²/Hz`).
-  2. **ISO 18405:2017 (Water, $p_0 = 1\,\mu\text{Pa}$) / ISO 1683 (Air, $p_0 = 20\,\mu\text{Pa}$):** Full end-to-end sensor chain (`Sensitivity dB re V/µPa` + `Preamp Gain dB` + `ADC V_peak`).
+  1. **Triton Parity Mode:** Raw integer ADC counts + exact MATLAB interior `hanning(N)` (`w[k] = 0.5(1 − cos(2πk / (N + 1)))`) + linear/extrapolated `.tf` hydrophone sensitivity table (`dB re 1 µPa²/Hz`).
+  2. **ISO 18405:2017 (Water, p₀ = 1 µPa) / ISO 1683:2015 (Air, p₀ = 20 µPa):** Full end-to-end sensor chain (`Sensitivity dB re V/µPa` + `Preamp Gain dB` + `ADC V_peak`).
 - **Diagnostics & Crash Recovery:** Every error logs a timestamp, subsystem, file path, byte offset, and actionable hint. On Desktop, unexpected panics are written to `aquasonic_logs/crash-*.log` with a modal dialog and flagged on the next launch.
 - **Troubleshooting FAQ:**
   - *My file has `.wav` extension but won't open as audio:* Check **File Inspector**—AquaSonic sniffs magic bytes and will tell you if it is actually a renamed `.ltsa`, `.flac`, or truncated header.
@@ -153,11 +155,11 @@ All metrics below were measured reproducibly on real open-access NOAA DCLDE, San
 | **ISO 18405 `SPL_rms` / `Peak` / `Pk-Pk` / `SEL`** | Exact ISO 18405:2017 equations | **`5.059e-12 dB`** max error |
 | **Zero-Phase FIR `filtfilt` & Butterworth `sosfiltfilt`** | `scipy.signal.filtfilt` / `sosfiltfilt` | **`3.439e-16`** / **`1.488e-16`** rel RMS diff |
 | **Ecoacoustic Indices (`ADI`, `AEI`, `NDSI`)** | `scikit-maad` on real forest soundscapes | `ADI: 1.858 vs 1.858`, `AEI: 0.504 vs 0.504`, `NDSI: 0.999 vs 0.998` |
-| **Exported `.onnx` Parity (Agile MLP & 2D CNN)** | Python `onnxruntime` (CPUExecutionProvider) | **`8.941e-08`** / **`1.192e-07`** max diff |
-| **All 11 Export Formats** | `sqlite3`, `ElementTree`, `zipfile`, `PIL`, round-trip | **100% PASS** (SQLite, Raven TSV, Tethys XML, XLSX, PDF 1.4, PNG, LTSA v4/64, XWAV, `.aqflow.json`) |
+| **Exported `.onnx` Parity (Agile MLP & 2D CNN)** | Python `onnxruntime` (CPUExecutionProvider) | **`8.941e-08`** / **`2.980e-08`** max diff |
+| **All 9 Export Format Groups** | `sqlite3`, `ElementTree`, `zipfile`, `PIL`, round-trip | **9/9 PASS** (SQLite, Raven TSV, Tethys XML, XLSX, PDF 1.4, PNG, LTSA v4/64, XWAV, `.aqflow.json`) |
 
 ### Datasets, Standards & Open-Source Credits
-- **Open-Access Datasets:** DCLDE (2011, 2013, 2015, 2018, 2022, 2027) via NOAA NCEI (`gs://noaa-passive-bioacoustic`), NOAA SanctSound / MANTA, WHOI Watkins Marine Mammal Sound Database, Cornell BirdNET-Analyzer, `scikit-maad`.
+- **Open-Access Datasets:** DCLDE (2011, 2013, 2015, 2018, 2022, 2027) via NOAA NCEI Passive Acoustic Data Collection (2017, DOI `10.25921/PF0H-SQ72`, `gs://noaa-passive-bioacoustic`), NOAA SanctSound / MANTA, WHOI Watkins Marine Mammal Sound Database, Cornell BirdNET-Analyzer, `scikit-maad`.
 - **Standards & Literature:** ISO 18405:2017; ISO 1683:2015; IEC 61260-1:2014; Martin et al. (2021) Hybrid Millidecades; Wiggins & Hildebrand (2007) Triton/HARP; Gillespie et al. (2008) PAMGuard; Helble et al. (2012) GPL; Solsona-Berga et al. (2020) DetEdit; Kahl et al. (2021) BirdNET; Pieretti et al. (2011) ACI; Villanueva-Rivera et al. (2011) ADI/AEI; Boelman et al. (2007) BI; Kasten et al. (2012) NDSI.
 - **Open-Source Software & Crates:** `MarineBioAcousticsRC/Triton`, `PAMGuard`, Cornell `Raven` & `BirdNET-Analyzer`, `Sonic Visualiser`, `PyPAM`, `scikit-maad`, `egui`/`eframe`/`wgpu`/`glow`, `Symphonia`, `tract-onnx`, `realfft`, `rayon`, `cpal`, `rusqlite`, `rust_xlsxwriter`, `png`, `sysinfo`, `clap`, `Trunk`.
 
@@ -167,10 +169,10 @@ All metrics below were measured reproducibly on real open-access NOAA DCLDE, San
 
 AquaSonic v1.0.0 embeds its entire metrology audit trail, live numerical self-verification engine, interactive user guide, and citation bibliography directly inside the application—so every researcher, peer reviewer, or field technician can verify physics parity and read the full documentation offline without ever leaving the workstation.
 
-### 10.1 Gold-Standard Validation Hub (In-App Live Self-Verification)
-1. Open the **Gold-Standard Validation Hub** directly from the top toolbar (available on both native Desktop and the live WebAssembly app at [https://alphalite07.github.io/AquaSonic/](https://alphalite07.github.io/AquaSonic/)).
-2. Review the live **Executive Metrology Scorecard** summarizing AquaSonic's independent cross-software residuals against `SciPy`, Scripps Triton MATLAB equations, `scikit-maad`, and Python `onnxruntime` (e.g., `7.105e-15 dB` Welch PSD Triton parity, `1.421e-14 dB` real Scripps HARP `.tf` calibration parity, `5.059e-12 dB` ISO 18405 SPL/SEL parity, and `8.941e-08` ONNX Runtime parity).
-3. Click **▶ Run Live Self-Verification** to execute deterministic DSP, calibration, and filter-symmetry checks directly on your machine's CPU/WASM runtime in real time, displaying green **PASS** badges and exact measured residuals.
+### 10.1 Gold-Standard Validation Hub (`Gold Standard & Proof`)
+1. Open the **`Gold Standard & Proof`** interface directly from the top toolbar (available on both native Desktop and the live WebAssembly app at [https://alphalite07.github.io/AquaSonic/](https://alphalite07.github.io/AquaSonic/)).
+2. Review the live **Executive Metrology Scorecard** summarizing AquaSonic's **20 real-data validation benchmarks** and **64 passing workspace tests** across its **10-crate** Rust workspace, independently verified against `SciPy`, Scripps Triton MATLAB equations, `scikit-maad`, and Python `onnxruntime` (e.g., `7.105e-15 dB` Welch PSD Triton parity, `1.421e-14 dB` real Scripps HARP `.tf` calibration parity, `5.059e-12 dB` ISO 18405 SPL/SEL parity, and `8.941e-08` / `2.980e-08` ONNX Runtime parity).
+3. Click **▶ Run Live Gold-Standard Self-Verification** to execute **8/8** deterministic DSP, calibration, zero-phase filter, TDOA bearing, click/DAG, and ONNX parity checks directly on your machine's CPU/WASM runtime in real time, displaying green **PASS** badges and exact measured residuals.
 4. Click **Open Verification Dossier PDF** (`docs/AquaSonic_v1.0.0_Verification_Dossier.pdf`) or **Open Complete Tutorial PDF** (`docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf`) to launch the bundled publication-grade PDFs offline in one click.
 
 ![Figure 10.1 — AquaSonic In-App Gold-Standard Validation Hub displaying live self-verification residuals, cross-software audit scorecard, and one-click offline PDF access](../assets/screenshots/gold_standard_hub.png)
@@ -179,14 +181,14 @@ AquaSonic v1.0.0 embeds its entire metrology audit trail, live numerical self-ve
 For laboratory servers, institutional IT validation, and continuous integration pipelines, run the built-in metrology self-test from any terminal:
 
 ```bash
-# Execute all built-in DSP, calibration, filter, and format invariants headlessly
-aquasonic verify
+# Execute all 8/8 built-in DSP, calibration, filter, TDOA, DAG, and ONNX invariants headlessly
+aquasonic verify --pdf cert.pdf --json cert.json --bib refs.bib
 ```
 
-`aquasonic verify` prints a structured pass/fail metrology report and exits with code `0` only when every physics and numerical invariant passes within double-precision tolerance.
+`aquasonic verify` prints a structured pass/fail metrology report, exports an optional timestamped PDF 1.4 verification certificate, JSON summary, and 54-entry BibTeX file, and exits with code `0` only when every physics and numerical invariant passes within double-precision tolerance.
 
-### 10.3 Embedded In-App User Guide & Complete Categorized Bibliography (`REFERENCES.bib`)
-- Switch to the **User Guide & Bibliography** tab inside AquaSonic to browse searchable chapters, keyboard shortcuts, calibration formulas, and troubleshooting tips offline—ideal for shipboard cruises or remote field stations without internet access.
-- Copy ready-to-paste **BibTeX** citations for AquaSonic (`DOI: 10.5281/zenodo.25562296`), ISO 18405:2017, ISO 1683:2015, IEC 61260-1:2014, Martin et al. (2021), Wiggins & Hildebrand (2007), Gillespie et al. (2008), Helble et al. (2012), Kahl et al. (2021), and all ecoacoustic index references directly from the app or from the bundled `docs/REFERENCES.bib` file.
+### 10.3 Embedded In-App User Guide & Complete Categorized Bibliography (`User Guide & Help`)
+- Switch to the **`User Guide & Help`** interface inside AquaSonic to browse searchable chapters, keyboard shortcuts, calibration formulas, and troubleshooting tips offline—ideal for shipboard cruises or remote field stations without internet access.
+- Copy ready-to-paste **BibTeX** citations for AquaSonic (`DOI: 10.5281/zenodo.25562296`), ISO 18405:2017, ISO 1683:2015, IEC 61260-1:2014, Martin et al. (2021), Wiggins & Hildebrand (2007), Gillespie et al. (2008), Helble et al. (2012), Kahl et al. (2021), and all ecoacoustic index references directly from the app or from the bundled `docs/REFERENCES.bib` file (**54** categorized BibTeX entries).
 
 ![Figure 10.2 — AquaSonic Embedded In-App User Guide & Complete Categorized Bibliography with one-click BibTeX copy and offline PDF launcher](../assets/screenshots/in_app_user_guide.png)

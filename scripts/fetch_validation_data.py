@@ -13,8 +13,6 @@ Downloads lightweight, authoritative open-access recordings from:
 All downloaded files are stored in `validation_data/` (gitignored).
 """
 
-import os
-import sys
 import json
 import hashlib
 from pathlib import Path

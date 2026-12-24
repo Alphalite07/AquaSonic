@@ -5,6 +5,7 @@
 Welcome to **AquaSonic v1.0.0** — a fast, standalone desktop bioacoustics & marine PAM workbench for **Windows, macOS, and Linux**. No MATLAB, no MATLAB Runtime, no Python, and no CUDA installation required.
 
 ## 1. Launch
+* **Live Browser (Zero Download):** Open **[https://alphalite07.github.io/AquaSonic/](https://alphalite07.github.io/AquaSonic/)** in Chrome, Edge, Firefox, or Safari.
 * **Windows:** Unzip `AquaSonic-windows-x86_64.zip` and double-click **`aquasonic-gui.exe`** *(SmartScreen: click **More info → Run anyway** on unsigned lab builds)*.
 * **macOS:** Extract `AquaSonic-macos-universal.tar.gz` and open **`AquaSonic.app`** *(Gatekeeper: Right-click → **Open**)*.
 * **Linux:** Extract `AquaSonic-linux-x86_64.tar.gz` and run `./aquasonic-gui`.
@@ -13,9 +14,9 @@ Welcome to **AquaSonic v1.0.0** — a fast, standalone desktop bioacoustics & ma
 Click **📂 Open** or **drag and drop** any file onto the window: `.x.wav`, `.x.flac`, `.wav`, `RF64` (>4 GB), `.flac`, `.mp3`, `.ogg`, `.aac`, `.m4a`, `.aiff`, `.ltsa`, `.ltsa64`, or `.tf` calibration files. Arbitrary filenames always open cleanly.
 
 ## 3. Customize Your Workspace in 5 Seconds
-* **Choose Interface:** Top bar → **Interface:** (`Studio Pro`, `Triton 4-Panel`, `Raven Pro`, `PAMGuard`, `LabelVis Click QA`, `Model Flowchart`, `AI Studio`, `3D Surface`, `Live Mic / Hydrophone`).
+* **Choose From 13 Interfaces:** Top bar → **Interface:** (`Studio Pro`, `Triton 4-Panel`, `Raven Pro`, `PAMGuard`, `LabelVis Click QA`, `Soundscape / FinWhale`, `Model Flowchart`, `AI Studio`, `3D Surface`, `Live Mic / Hydrophone`, `File Inspector`, `Gold Standard & Proof`, `User Guide & Help`).
 * **Pop Out to Second Monitor:** Top bar → **⧉ Pop Out Windows** → detach Spectrogram, LTSA, 3D Surface, Flowchart, or Console into its own OS window!
-* **Adjust RAM & Theme:** Top bar → **⚙ RAM / Theme** → pick your RAM budget (up to 16–32 GB) and theme (including **Raven Daylight** or **Ship Bridge Night-Watch**).
+* **Adjust RAM & 4 Studio Themes:** Top bar → **⚙ RAM / Theme** → pick your RAM budget (up to 16–32 GB on Desktop) and switch between **Obsidian Studio**, **Triton Deep Ocean**, **Raven Daylight**, and **Ship Bridge Night-Watch**.
 
 ## 4. Zero Silent Errors
 If anything ever fails, click the top-right **`Console: XE | YW`** badge → **Copy Full Error Report** and send it to your lab lead. Crash logs are also saved automatically in `aquasonic_logs/`.

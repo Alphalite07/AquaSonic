@@ -38,3 +38,7 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           cargo check --target wasm32-unknown-unknown -p aquasonic-app
+
+      - name: Verify Gold-Standard Provenance Registry (zero drift)
+        if: runner.os == 'Linux'
+        run: python3 scripts/sync_provenance_registry.py --check

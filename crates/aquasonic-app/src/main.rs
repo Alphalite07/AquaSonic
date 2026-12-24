@@ -7,7 +7,9 @@ mod colormap;
 mod crash;
 mod flowchart_ui;
 mod icon;
+mod provenance_ui;
 mod theme;
+mod user_guide_ui;
 mod web_bridge;
 
 use app::AquaSonicApp;

@@ -85,6 +85,8 @@ def main():
                 ("labelvis_click_qa.png", "demo=1&workspace=labelvis&autorun=1&theme=obsidian", 5.0),
                 ("pamguard_bearing_time.png", "demo=2&workspace=pamguard&autorun=1&theme=ocean", 5.0),
                 ("ai_studio.png", "demo=1&workspace=ai&autorun=1&theme=obsidian", 5.5),
+                ("gold_standard_hub.png", "demo=1&workspace=goldstandard&autorun=1&theme=obsidian", 4.5),
+                ("in_app_user_guide.png", "demo=1&workspace=guide&theme=obsidian", 4.0),
             ]
             for fname, query, wait_s in shots:
                 page = context.new_page()

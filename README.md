@@ -25,7 +25,9 @@
   &nbsp;&nbsp;•&nbsp;&nbsp;
   <a href="docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf"><strong>📘 Complete Colleague Tutorial (PDF)</strong></a>
   &nbsp;&nbsp;•&nbsp;&nbsp;
-  <a href="docs/VALIDATION_AND_REFERENCES.md"><strong>🔬 Real-Data Validation Report</strong></a>
+  <a href="docs/AquaSonic_v1.0.0_Verification_Dossier.pdf"><strong>🛡️ Verification Dossier (PDF)</strong></a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="docs/REFERENCES.bib"><strong>📚 Full BibTeX (.bib)</strong></a>
 </p>
 
 ---
@@ -48,6 +50,8 @@
 | ![Visual Model Flowchart](assets/screenshots/flowchart_builder.png) | ![LabelVis Click QA](assets/screenshots/labelvis_click_qa.png) |
 | **PAMGuard Stereo Bearing-Time (DCLDE 2027 FLAC)** | **AI Studio (ONNX, Agile MLP, 2D CNN & PCA)** |
 | ![PAMGuard Bearing-Time](assets/screenshots/pamguard_bearing_time.png) | ![AI Studio](assets/screenshots/ai_studio.png) |
+| **Gold-Standard Validation Hub & Live Self-Test (8/8 PASS)** | **Embedded Searchable User Guide & 1-Click PDFs** |
+| ![Gold-Standard Hub](assets/screenshots/gold_standard_hub.png) | ![In-App User Guide](assets/screenshots/in_app_user_guide.png) |
 
 <p align="center">
   <img src="assets/screenshots/themes_and_multiwindow.png" width="90%" alt="4 Studio Themes Showcase"/>
@@ -61,7 +65,8 @@
 1. **Zero Silent Errors:** Built-in **Diagnostics & Error Console**, byte-offset typed errors, **Audio File Health Inspector**, persistent crash logs (`aquasonic_logs/crash-*.log`), global panic modal dialogs, and startup crash-recovery checks.
 2. **Universal Audio Ingestion (Any Format, Any Filename):** Magic-byte container sniffing—never trusts extensions, never crashes on spaces/Unicode/symbols, and emits explicit **Lossy Calibration Integrity Warnings** for `.mp3`/`.ogg`/`.m4a`.
 3. **User-Configurable High-RAM Caching:** Auto-detects physical RAM (`512 MB → 32 GB` on Desktop; safe `512 MB` budget on WebAssembly) so multi-hour recordings stay hot in RAM while 50+ GB archives stream cleanly.
-4. **True Multi-Window OS Pop-Outs & 11 Interfaces:** Switch between `Studio Pro`, `Triton 4-Panel`, `Raven Pro`, `PAMGuard`, `LabelVis Click QA`, `Soundscape / FinWhale`, `Model Flowchart`, `AI Studio`, `3D Surface`, `Live Mic / Hydrophone`, and `File Inspector`—and detach any panel onto secondary monitors on Desktop.
+4. **True Multi-Window OS Pop-Outs & 13 Interfaces:** Switch between `Studio Pro`, `Triton 4-Panel`, `Raven Pro`, `PAMGuard`, `LabelVis Click QA`, `Soundscape / FinWhale`, `Model Flowchart`, `AI Studio`, `3D Surface`, `Live Mic / Hydrophone`, `File Inspector`, **`Gold Standard & Proof`**, and **`User Guide & Help`**—and detach any panel onto secondary monitors on Desktop.
+5. **Built-In Live Gold-Standard Self-Verification & Citations:** Click **`▶ Run Live Gold-Standard Self-Verification`** inside the GUI (Desktop or Browser!) or run **`aquasonic verify --pdf cert.pdf --json cert.json --bib refs.bib`** in any terminal to prove 8/8 physics, calibration, zero-phase filter, TDOA bearing, click/DAG, and ONNX parity checks live on your machine and export a timestamped **PDF 1.4 Verification Certificate**.
 
 ---
 
@@ -111,7 +116,8 @@ flowchart LR
 
 ## Documentation & Quick Links
 - **[Complete Colleague Tutorial (PDF)](docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf)** • **[Editable Word (.docx)](docs/AquaSonic_v1.0.0_Complete_Tutorial.docx)** • **[Markdown Source](docs/TUTORIAL_AND_COMPLETE_GUIDE.md)**
-- **[Real-World Validation & Scientific References](docs/VALIDATION_AND_REFERENCES.md)**
+- **[Gold-Standard Verification Dossier (PDF)](docs/AquaSonic_v1.0.0_Verification_Dossier.pdf)** • **[Markdown Dossier](docs/GOLD_STANDARD_VERIFICATION_DOSSIER.md)** • **[Real-Data Validation Report](docs/VALIDATION_AND_REFERENCES.md)**
+- **[Complete Bibliography (`REFERENCES.bib` — 54 Entries)](docs/REFERENCES.bib)**
 - **[Architecture & Design Decisions (ADR + WASM Trade-Offs)](docs/ARCHITECTURE_AND_DECISIONS.md)**
 - **[1-Page Colleague Quick Start](docs/COLLEAGUE_QUICK_START.md)**
 

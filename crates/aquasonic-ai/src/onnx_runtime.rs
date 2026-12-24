@@ -34,6 +34,30 @@ impl OnnxSession {
         Ok(Self { plan })
     }
 
+    /// Load and optimize an `.onnx` model directly from in-memory bytes (Desktop + WASM).
+    pub fn load_from_bytes(bytes: &[u8], input_shape: Option<&[usize]>) -> AiResult<Self> {
+        let mut cursor = std::io::Cursor::new(bytes);
+        let mut model = tract_onnx::onnx()
+            .model_for_read(&mut cursor)
+            .map_err(|e| AiError::Onnx(format!("Failed to parse ONNX bytes: {}", e)))?;
+
+        if let Some(shape) = input_shape {
+            model = model
+                .with_input_fact(0, f32::fact(shape).into())
+                .map_err(|e| {
+                    AiError::Onnx(format!("Failed to set input shape {:?}: {}", shape, e))
+                })?;
+        }
+
+        let plan = model
+            .into_optimized()
+            .map_err(|e| AiError::Onnx(format!("ONNX optimization failed: {}", e)))?
+            .into_runnable()
+            .map_err(|e| AiError::Onnx(format!("ONNX plan compile failed: {}", e)))?;
+
+        Ok(Self { plan })
+    }
+
     /// Execute single-input, single-output `f32` forward pass.
     pub fn run_f32(&self, shape: &[usize], input: &[f32]) -> AiResult<Vec<f32>> {
         let outs = self.run_multi_output_f32(shape, input)?;

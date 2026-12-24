@@ -23,12 +23,19 @@ jobs:
         shell: pwsh
         run: |
           $stage = "AquaSonic-windows-x86_64"
-          New-Item -ItemType Directory -Force -Path "$stage\docs", "$stage\models" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$stage\docs", "$stage\assets\demo", "$stage\models" | Out-Null
           Copy-Item target\release\aquasonic-gui.exe "$stage\"
           Copy-Item target\release\aquasonic.exe "$stage\"
-          Copy-Item docs\ARCHITECTURE_AND_DECISIONS.md "$stage\docs\"
-          Copy-Item docs\COLLEAGUE_QUICK_START.md "$stage\docs\"
-          Copy-Item README.md "$stage\"
+          Copy-Item docs\ARCHITECTURE_AND_DECISIONS.md "$stage\docs\" -ErrorAction SilentlyContinue
+          Copy-Item docs\COLLEAGUE_QUICK_START.md "$stage\docs\" -ErrorAction SilentlyContinue
+          Copy-Item docs\VALIDATION_AND_REFERENCES.md "$stage\docs\"
+          Copy-Item docs\GOLD_STANDARD_VERIFICATION_DOSSIER.md "$stage\docs\" -ErrorAction SilentlyContinue
+          Copy-Item docs\AquaSonic_v1.0.0_Complete_Tutorial.pdf "$stage\docs\"
+          Copy-Item docs\AquaSonic_v1.0.0_Verification_Dossier.pdf "$stage\docs\"
+          Copy-Item docs\REFERENCES.bib "$stage\docs\"
+          Copy-Item assets\logo.svg "$stage\assets\"
+          Copy-Item assets\demo\* "$stage\assets\demo\" -Recurse
+          Copy-Item README.md, LICENSE, CITATION.cff "$stage\" -ErrorAction SilentlyContinue
           Compress-Archive -Path "$stage\*" -DestinationPath "AquaSonic-windows-x86_64.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
@@ -52,7 +59,7 @@ jobs:
         run: |
           STAGE="AquaSonic-macos-universal"
           APP="$STAGE/AquaSonic.app"
-          mkdir -p "$APP/Contents/MacOS" "$STAGE/docs" "$STAGE/models"
+          mkdir -p "$APP/Contents/MacOS" "$STAGE/docs" "$STAGE/assets/demo" "$STAGE/models"
           lipo -create target/aarch64-apple-darwin/release/aquasonic-gui target/x86_64-apple-darwin/release/aquasonic-gui -output "$APP/Contents/MacOS/aquasonic-gui"
           lipo -create target/aarch64-apple-darwin/release/aquasonic target/x86_64-apple-darwin/release/aquasonic -output "$STAGE/aquasonic"
           chmod +x "$APP/Contents/MacOS/aquasonic-gui" "$STAGE/aquasonic"
@@ -70,8 +77,13 @@ jobs:
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           EOF
-          cp docs/ARCHITECTURE_AND_DECISIONS.md docs/COLLEAGUE_QUICK_START.md "$STAGE/docs/"
+          cp docs/ARCHITECTURE_AND_DECISIONS.md docs/COLLEAGUE_QUICK_START.md "$STAGE/docs/" 2>/dev/null || true
+          cp docs/VALIDATION_AND_REFERENCES.md docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf docs/AquaSonic_v1.0.0_Verification_Dossier.pdf docs/REFERENCES.bib "$STAGE/docs/"
+          cp docs/GOLD_STANDARD_VERIFICATION_DOSSIER.md "$STAGE/docs/" 2>/dev/null || true
+          cp assets/logo.svg "$STAGE/assets/"
+          cp -r assets/demo/. "$STAGE/assets/demo/"
           cp README.md "$STAGE/"
+          cp LICENSE CITATION.cff "$STAGE/" 2>/dev/null || true
           tar -czf AquaSonic-macos-universal.tar.gz "$STAGE"
       - uses: actions/upload-artifact@v4
         with:
@@ -94,10 +106,15 @@ jobs:
       - name: Package Linux tar.gz
         run: |
           STAGE="AquaSonic-linux-x86_64"
-          mkdir -p "$STAGE/docs" "$STAGE/models"
+          mkdir -p "$STAGE/docs" "$STAGE/assets/demo" "$STAGE/models"
           cp target/release/aquasonic-gui target/release/aquasonic "$STAGE/"
-          cp docs/ARCHITECTURE_AND_DECISIONS.md docs/COLLEAGUE_QUICK_START.md "$STAGE/docs/"
+          cp docs/ARCHITECTURE_AND_DECISIONS.md docs/COLLEAGUE_QUICK_START.md "$STAGE/docs/" 2>/dev/null || true
+          cp docs/VALIDATION_AND_REFERENCES.md docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf docs/AquaSonic_v1.0.0_Verification_Dossier.pdf docs/REFERENCES.bib "$STAGE/docs/"
+          cp docs/GOLD_STANDARD_VERIFICATION_DOSSIER.md "$STAGE/docs/" 2>/dev/null || true
+          cp assets/logo.svg "$STAGE/assets/"
+          cp -r assets/demo/. "$STAGE/assets/demo/"
           cp README.md "$STAGE/"
+          cp LICENSE CITATION.cff "$STAGE/" 2>/dev/null || true
           tar -czf AquaSonic-linux-x86_64.tar.gz "$STAGE"
       - uses: actions/upload-artifact@v4
         with:

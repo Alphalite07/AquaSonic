@@ -10,6 +10,7 @@ name = "aquasonic"
 path = "src/main.rs"
 
 [dependencies]
+aquasonic-ai.workspace = true
 aquasonic-core.workspace = true
 aquasonic-io.workspace = true
 aquasonic-dsp.workspace = true
@@ -21,5 +22,4 @@ clap.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-aquasonic-ai.workspace = true
 byteorder.workspace = true

@@ -9,6 +9,7 @@ pub mod manifest;
 pub mod onnx_export;
 pub mod onnx_runtime;
 pub mod pamguard_dl;
+pub mod self_test;
 pub mod similarity;
 
 pub use agile::{train_agile_classifier, AgileModel, AgileTrainConfig, AgileTrainOutput, EpochMetrics};
@@ -26,9 +27,12 @@ pub use flowchart::{
     FlowEdge, FlowExecutionResult, FlowGraph, FlowNode, FlowNodeKind, NodeRunReport,
 };
 pub use manifest::{ModelInputKind, ModelManifest};
-pub use onnx_export::{export_agile_mlp_to_onnx, export_spec_cnn_to_onnx};
+pub use onnx_export::{
+    encode_agile_mlp_to_onnx_bytes, export_agile_mlp_to_onnx, export_spec_cnn_to_onnx,
+};
 pub use onnx_runtime::{sigmoid, softmax, OnnxSession};
 pub use pamguard_dl::{
     run_pamguard_dl_pipeline, PamGuardFramework, PamGuardNormMode, PamGuardTransformConfig,
 };
+pub use self_test::run_live_gold_standard_self_test;
 pub use similarity::{ClusterPoint2D, EmbeddingItem, SimilarityHit, SimilarityIndex};

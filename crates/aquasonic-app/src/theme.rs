@@ -51,10 +51,12 @@ pub enum WorkspaceInterface {
     Surface3D,
     LiveRealtime,
     FileInspector,
+    GoldStandardHub,
+    UserGuide,
 }
 
 impl WorkspaceInterface {
-    pub const ALL: [WorkspaceInterface; 11] = [
+    pub const ALL: [WorkspaceInterface; 13] = [
         WorkspaceInterface::StudioPro,
         WorkspaceInterface::TritonClassic,
         WorkspaceInterface::RavenPro,
@@ -66,6 +68,8 @@ impl WorkspaceInterface {
         WorkspaceInterface::Surface3D,
         WorkspaceInterface::LiveRealtime,
         WorkspaceInterface::FileInspector,
+        WorkspaceInterface::GoldStandardHub,
+        WorkspaceInterface::UserGuide,
     ];
 
     pub fn name(self) -> &'static str {
@@ -81,6 +85,8 @@ impl WorkspaceInterface {
             WorkspaceInterface::Surface3D => "3D Surface",
             WorkspaceInterface::LiveRealtime => "Live Mic / Hydrophone",
             WorkspaceInterface::FileInspector => "File Inspector",
+            WorkspaceInterface::GoldStandardHub => "Gold Standard & Proof",
+            WorkspaceInterface::UserGuide => "User Guide & Help",
         }
     }
 }

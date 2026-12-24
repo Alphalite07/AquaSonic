@@ -135,3 +135,11 @@ pub fn read_url_query_param(key: &str) -> Option<String> {
     }
     None
 }
+
+/// Open a URL (e.g. a Trunk-copied PDF or external citation link) in a new browser tab.
+#[cfg(target_arch = "wasm32")]
+pub fn open_url_new_tab(url: &str) {
+    if let Some(window) = web_sys::window() {
+        let _ = window.open_with_url_and_target(url, "_blank");
+    }
+}

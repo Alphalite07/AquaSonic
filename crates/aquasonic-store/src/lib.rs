@@ -1,3 +1,4 @@
+pub mod certificate;
 pub mod error;
 pub mod exporters;
 pub mod imageset;
@@ -7,6 +8,11 @@ pub mod pdf;
 pub mod sqlite;
 pub mod tethys;
 
+pub use certificate::{
+    export_references_file, export_verification_certificate_json,
+    export_verification_certificate_pdf, format_references_bibtex, format_references_markdown,
+    format_references_ris, render_verification_certificate_pdf_bytes,
+};
 pub use error::{StoreError, StoreResult};
 pub use exporters::{
     export_audacity_labels, export_csv, export_excel_xlsx, export_json, export_raven_tsv,
@@ -18,7 +24,3 @@ pub use pdf::export_pdf_report;
 #[cfg(not(target_arch = "wasm32"))]
 pub use sqlite::{DeploymentSplit, ProjectDatabase};
 pub use tethys::{export_tethys_xml, lookup_itis_tsn};
-
-
-
-

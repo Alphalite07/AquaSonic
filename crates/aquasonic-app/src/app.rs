@@ -8,7 +8,11 @@ use crate::canvas::{
 use crate::colormap::{render_db_matrix_to_image, Colormap};
 use crate::crash;
 use crate::flowchart_ui::FlowchartStudioState;
+use crate::provenance_ui::{ProvenanceHubAction, ProvenanceHubState, ProvenanceTab};
 use crate::theme::{apply_studio_theme, StudioTheme, WorkspaceInterface};
+use crate::user_guide_ui::{
+    open_doc_pdf, UserGuideAction, UserGuideState, DOSSIER_PDF_NAME, TUTORIAL_PDF_NAME,
+};
 use aquasonic_ai::{
     run_pamguard_dl_pipeline, PamGuardFramework, PamGuardTransformConfig,
 };
@@ -93,6 +97,8 @@ struct DetachedWindows {
     bearing: bool,
     ai_studio: bool,
     console: bool,
+    gold_standard: bool,
+    user_guide: bool,
 }
 
 pub struct AquaSonicApp {
@@ -187,6 +193,8 @@ pub struct AquaSonicApp {
     selected_row: Option<usize>,
     ai_studio: AiStudioState,
     flowchart_studio: FlowchartStudioState,
+    provenance_hub: ProvenanceHubState,
+    user_guide: UserGuideState,
 
     // Playback + Live Real-Time Input Capture
     player: AudioPlayer,
@@ -241,6 +249,8 @@ impl AquaSonicApp {
                     "surface3d" => WorkspaceInterface::Surface3D,
                     "live" => WorkspaceInterface::LiveRealtime,
                     "inspector" => WorkspaceInterface::FileInspector,
+                    "goldstandard" | "proof" | "provenance" => WorkspaceInterface::GoldStandardHub,
+                    "guide" | "help" => WorkspaceInterface::UserGuide,
                     _ => WorkspaceInterface::StudioPro,
                 };
             }
@@ -273,6 +283,13 @@ impl AquaSonicApp {
         let (web_tx, web_rx) = std::sync::mpsc::channel();
         #[cfg(target_arch = "wasm32")]
         let web_autorun_pending = crate::web_bridge::read_url_query_param("autorun").is_some();
+
+        #[allow(unused_mut)]
+        let mut provenance_hub = ProvenanceHubState::new();
+        #[cfg(target_arch = "wasm32")]
+        if workspace == WorkspaceInterface::GoldStandardHub && web_autorun_pending {
+            provenance_hub.run_self_test(&log);
+        }
 
         Self {
             log,
@@ -352,6 +369,8 @@ impl AquaSonicApp {
             selected_row: None,
             ai_studio: AiStudioState::default(),
             flowchart_studio: FlowchartStudioState::default(),
+            provenance_hub,
+            user_guide: UserGuideState::new(),
             player: AudioPlayer::new(),
             playback_settings: PlaybackSettings::default(),
             live_input: LiveAudioInput::new(),
@@ -642,6 +661,11 @@ impl AquaSonicApp {
                 }
                 if let Some(ref pager) = self.pager {
                     self.ai_studio.run_demo_train_agile(pager, 0, &self.selections, &self.log);
+                }
+            }
+            WorkspaceInterface::GoldStandardHub => {
+                if self.provenance_hub.last_certificate.is_none() {
+                    self.provenance_hub.run_self_test(&self.log);
                 }
             }
             _ => {}
@@ -1121,6 +1145,36 @@ impl eframe::App for AquaSonicApp {
                     ui.checkbox(&mut self.detached.bearing, "Detached PAMGuard Bearing-Time Window");
                     ui.checkbox(&mut self.detached.ai_studio, "Detached AI Studio Window");
                     ui.checkbox(&mut self.detached.console, "Detached Error Console Window");
+                    ui.separator();
+                    ui.checkbox(&mut self.detached.gold_standard, "Detached Gold-Standard Hub Window");
+                    ui.checkbox(&mut self.detached.user_guide, "Detached User Guide Window");
+                    }
+                });
+
+                // Proof & Help Quick Menu
+                ui.menu_button("Proof & Help", |ui| {
+                    if ui.button("Gold-Standard Proof & Self-Test").clicked() {
+                        self.workspace = WorkspaceInterface::GoldStandardHub;
+                        self.provenance_hub.active_tab = ProvenanceTab::OverviewSelfTest;
+                        ui.close_menu();
+                    }
+                    if ui.button("References & Citations (APA/BibTeX)").clicked() {
+                        self.workspace = WorkspaceInterface::GoldStandardHub;
+                        self.provenance_hub.open_references_tab();
+                        ui.close_menu();
+                    }
+                    if ui.button("Interactive User Guide & Help").clicked() {
+                        self.workspace = WorkspaceInterface::UserGuide;
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Open Illustrated Tutorial PDF").clicked() {
+                        let _ = open_doc_pdf(TUTORIAL_PDF_NAME, &self.log);
+                        ui.close_menu();
+                    }
+                    if ui.button("Open Verification Dossier PDF").clicked() {
+                        let _ = open_doc_pdf(DOSSIER_PDF_NAME, &self.log);
+                        ui.close_menu();
                     }
                 });
 
@@ -1209,6 +1263,17 @@ impl eframe::App for AquaSonicApp {
                         }
                         self.log.info(Subsystem::System, format!("Updated RAM budget live -> {} MB", self.mem_cfg.total_budget_mb));
                     }
+                    ui.separator();
+                    ui.strong("3. Gold-Standard Proof & User Guide");
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Gold-Standard Proof & Self-Test").clicked() {
+                            self.workspace = WorkspaceInterface::GoldStandardHub;
+                            self.provenance_hub.active_tab = ProvenanceTab::OverviewSelfTest;
+                        }
+                        if ui.button("Interactive User Guide & PDF").clicked() {
+                            self.workspace = WorkspaceInterface::UserGuide;
+                        }
+                    });
                 });
             self.show_settings_window = open;
         }
@@ -1467,6 +1532,26 @@ impl eframe::App for AquaSonicApp {
                     });
                     }
                 });
+
+                ui.separator();
+                egui::CollapsingHeader::new("Gold Standard, Proof & Help")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        if ui
+                            .button(RichText::new("Gold-Standard Proof & Self-Test").color(accent))
+                            .clicked()
+                        {
+                            self.workspace = WorkspaceInterface::GoldStandardHub;
+                            self.provenance_hub.active_tab = ProvenanceTab::OverviewSelfTest;
+                        }
+                        if ui.button("References & Citations (APA/BibTeX)").clicked() {
+                            self.workspace = WorkspaceInterface::GoldStandardHub;
+                            self.provenance_hub.open_references_tab();
+                        }
+                        if ui.button("Interactive User Guide & PDF").clicked() {
+                            self.workspace = WorkspaceInterface::UserGuide;
+                        }
+                    });
             });
         });
 
@@ -1610,6 +1695,12 @@ impl eframe::App for AquaSonicApp {
                 }
                 WorkspaceInterface::FileInspector => {
                     self.render_file_inspector(ui);
+                }
+                WorkspaceInterface::GoldStandardHub => {
+                    self.render_gold_standard_hub(ui, ctx, accent, false);
+                }
+                WorkspaceInterface::UserGuide => {
+                    self.render_user_guide(ui, ctx, accent, false);
                 }
             }
         });
@@ -1875,6 +1966,87 @@ impl AquaSonicApp {
             );
             if close { self.detached.console = false; }
         }
+
+        if self.detached.gold_standard {
+            let mut close = false;
+            let accent = self.theme.accent();
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("aquasonic_win_gold_standard"),
+                ViewportBuilder::default()
+                    .with_title("AquaSonic v1.0 — Gold-Standard Proof & Verification Hub")
+                    .with_inner_size([1160.0, 740.0]),
+                |vctx, _| {
+                    if vctx.input(|i| i.viewport().close_requested()) { close = true; }
+                    egui::CentralPanel::default().show(vctx, |ui| {
+                        self.render_gold_standard_hub(ui, vctx, accent, true);
+                    });
+                },
+            );
+            if close { self.detached.gold_standard = false; }
+        }
+
+        if self.detached.user_guide {
+            let mut close = false;
+            let accent = self.theme.accent();
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("aquasonic_win_user_guide"),
+                ViewportBuilder::default()
+                    .with_title("AquaSonic v1.0 — Interactive User Guide & Documentation")
+                    .with_inner_size([1120.0, 720.0]),
+                |vctx, _| {
+                    if vctx.input(|i| i.viewport().close_requested()) { close = true; }
+                    egui::CentralPanel::default().show(vctx, |ui| {
+                        self.render_user_guide(ui, vctx, accent, true);
+                    });
+                },
+            );
+            if close { self.detached.user_guide = false; }
+        }
+    }
+
+    fn render_gold_standard_hub(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        accent: Color32,
+        is_detached: bool,
+    ) {
+        match self.provenance_hub.render(ui, ctx, &self.log, accent, is_detached) {
+            ProvenanceHubAction::PopOutHub => {
+                self.detached.gold_standard = true;
+            }
+            ProvenanceHubAction::OpenDossierPdf => {
+                let _ = open_doc_pdf(DOSSIER_PDF_NAME, &self.log);
+            }
+            ProvenanceHubAction::None => {}
+        }
+    }
+
+    fn render_user_guide(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        accent: Color32,
+        is_detached: bool,
+    ) {
+        match self.user_guide.render(ui, &self.log, accent, is_detached) {
+            UserGuideAction::SwitchWorkspace(ws) => {
+                self.workspace = ws;
+            }
+            UserGuideAction::LoadDemoClip(idx) => {
+                self.load_demo_clip(idx, ctx);
+                self.workspace = WorkspaceInterface::StudioPro;
+            }
+            UserGuideAction::RunSelfTest => {
+                self.workspace = WorkspaceInterface::GoldStandardHub;
+                self.provenance_hub.active_tab = ProvenanceTab::OverviewSelfTest;
+                self.provenance_hub.run_self_test(&self.log);
+            }
+            UserGuideAction::PopOutGuide => {
+                self.detached.user_guide = true;
+            }
+            UserGuideAction::None => {}
+        }
     }
 
     fn render_console_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -1914,8 +2086,8 @@ impl AquaSonicApp {
         ui.horizontal(|ui| {
             if let Some(idx) = self.selected_row {
                 if let Some(sel) = self.selections.get_mut(idx) {
-                    if ui.button("✓ Confirm (Y)").clicked() { sel.review_status = ReviewStatus::Confirmed; }
-                    if ui.button("✗ Reject (N)").clicked() { sel.review_status = ReviewStatus::Rejected; }
+                    if ui.button("[OK] Confirm (Y)").clicked() { sel.review_status = ReviewStatus::Confirmed; }
+                    if ui.button("[X] Reject (N)").clicked() { sel.review_status = ReviewStatus::Rejected; }
                     if ui.button("▶ Play").clicked() { play_sel = Some((sel.begin_time_sec, (sel.end_time_sec - sel.begin_time_sec).max(0.05))); }
                     if ui.button("Delete").clicked() { del_i = Some(idx); }
                 }

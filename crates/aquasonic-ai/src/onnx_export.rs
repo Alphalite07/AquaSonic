@@ -175,7 +175,9 @@ fn check_tensor(name: &str, dims: &[usize], data: &[f32]) -> AiResult<()> {
     Ok(())
 }
 
-pub fn export_agile_mlp_to_onnx(model: &AgileModel, path: &Path) -> AiResult<()> {
+/// Encode an AquaSonic trained Agile Few-Shot MLP / Linear Probe to in-memory ONNX IR v7 / Opset 13 bytes.
+/// Works identically on native desktop and WebAssembly (no filesystem required).
+pub fn encode_agile_mlp_to_onnx_bytes(model: &AgileModel) -> AiResult<Vec<u8>> {
     if model.labels.is_empty() || model.input_dim == 0 {
         return Err(AiError::InvalidInput(
             "ONNX export: empty labels/input_dim".into(),
@@ -244,13 +246,17 @@ pub fn export_agile_mlp_to_onnx(model: &AgileModel, path: &Path) -> AiResult<()>
         &[encode_attr_int("axis", 1)],
     ));
 
-    let bytes = wrap_model_proto(
+    Ok(wrap_model_proto(
         "aquasonic_agile_mlp",
         &nodes,
         &inits,
         &[encode_value_info_f32("input", &[1, in_dim])],
         &[encode_value_info_f32("probs", &[1, out_dim])],
-    );
+    ))
+}
+
+pub fn export_agile_mlp_to_onnx(model: &AgileModel, path: &Path) -> AiResult<()> {
+    let bytes = encode_agile_mlp_to_onnx_bytes(model)?;
     std::fs::write(path, bytes).map_err(|source| AiError::Io {
         path: path.to_path_buf(),
         source,

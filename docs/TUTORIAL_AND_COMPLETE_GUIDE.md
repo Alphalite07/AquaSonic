@@ -160,3 +160,33 @@ All metrics below were measured reproducibly on real open-access NOAA DCLDE, San
 - **Open-Access Datasets:** DCLDE (2011, 2013, 2015, 2018, 2022, 2027) via NOAA NCEI (`gs://noaa-passive-bioacoustic`), NOAA SanctSound / MANTA, WHOI Watkins Marine Mammal Sound Database, Cornell BirdNET-Analyzer, `scikit-maad`.
 - **Standards & Literature:** ISO 18405:2017; ISO 1683:2015; IEC 61260-1:2014; Martin et al. (2021) Hybrid Millidecades; Wiggins & Hildebrand (2007) Triton/HARP; Gillespie et al. (2008) PAMGuard; Helble et al. (2012) GPL; Solsona-Berga et al. (2020) DetEdit; Kahl et al. (2021) BirdNET; Pieretti et al. (2011) ACI; Villanueva-Rivera et al. (2011) ADI/AEI; Boelman et al. (2007) BI; Kasten et al. (2012) NDSI.
 - **Open-Source Software & Crates:** `MarineBioAcousticsRC/Triton`, `PAMGuard`, Cornell `Raven` & `BirdNET-Analyzer`, `Sonic Visualiser`, `PyPAM`, `scikit-maad`, `egui`/`eframe`/`wgpu`/`glow`, `Symphonia`, `tract-onnx`, `realfft`, `rayon`, `cpal`, `rusqlite`, `rust_xlsxwriter`, `png`, `sysinfo`, `clap`, `Trunk`.
+
+---
+
+## Chapter 10: In-App Gold-Standard Validation Hub, Live Self-Verification (`aquasonic verify`), Embedded User Guide & Complete Bibliography
+
+AquaSonic v1.0.0 embeds its entire metrology audit trail, live numerical self-verification engine, interactive user guide, and citation bibliography directly inside the application—so every researcher, peer reviewer, or field technician can verify physics parity and read the full documentation offline without ever leaving the workstation.
+
+### 10.1 Gold-Standard Validation Hub (In-App Live Self-Verification)
+1. Open the **Gold-Standard Validation Hub** directly from the top toolbar (available on both native Desktop and the live WebAssembly app at [https://alphalite07.github.io/AquaSonic/](https://alphalite07.github.io/AquaSonic/)).
+2. Review the live **Executive Metrology Scorecard** summarizing AquaSonic's independent cross-software residuals against `SciPy`, Scripps Triton MATLAB equations, `scikit-maad`, and Python `onnxruntime` (e.g., `7.105e-15 dB` Welch PSD Triton parity, `1.421e-14 dB` real Scripps HARP `.tf` calibration parity, `5.059e-12 dB` ISO 18405 SPL/SEL parity, and `8.941e-08` ONNX Runtime parity).
+3. Click **▶ Run Live Self-Verification** to execute deterministic DSP, calibration, and filter-symmetry checks directly on your machine's CPU/WASM runtime in real time, displaying green **PASS** badges and exact measured residuals.
+4. Click **Open Verification Dossier PDF** (`docs/AquaSonic_v1.0.0_Verification_Dossier.pdf`) or **Open Complete Tutorial PDF** (`docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf`) to launch the bundled publication-grade PDFs offline in one click.
+
+![Figure 10.1 — AquaSonic In-App Gold-Standard Validation Hub displaying live self-verification residuals, cross-software audit scorecard, and one-click offline PDF access](../assets/screenshots/gold_standard_hub.png)
+
+### 10.2 Headless CLI Self-Verification (`aquasonic verify`)
+For laboratory servers, institutional IT validation, and continuous integration pipelines, run the built-in metrology self-test from any terminal:
+
+```bash
+# Execute all built-in DSP, calibration, filter, and format invariants headlessly
+aquasonic verify
+```
+
+`aquasonic verify` prints a structured pass/fail metrology report and exits with code `0` only when every physics and numerical invariant passes within double-precision tolerance.
+
+### 10.3 Embedded In-App User Guide & Complete Categorized Bibliography (`REFERENCES.bib`)
+- Switch to the **User Guide & Bibliography** tab inside AquaSonic to browse searchable chapters, keyboard shortcuts, calibration formulas, and troubleshooting tips offline—ideal for shipboard cruises or remote field stations without internet access.
+- Copy ready-to-paste **BibTeX** citations for AquaSonic (`DOI: 10.5281/zenodo.25562296`), ISO 18405:2017, ISO 1683:2015, IEC 61260-1:2014, Martin et al. (2021), Wiggins & Hildebrand (2007), Gillespie et al. (2008), Helble et al. (2012), Kahl et al. (2021), and all ecoacoustic index references directly from the app or from the bundled `docs/REFERENCES.bib` file.
+
+![Figure 10.2 — AquaSonic Embedded In-App User Guide & Complete Categorized Bibliography with one-click BibTeX copy and offline PDF launcher](../assets/screenshots/in_app_user_guide.png)

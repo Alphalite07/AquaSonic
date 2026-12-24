@@ -1,10 +1,11 @@
 use aquasonic_ai::{
-    extract_builtin_acoustic_embedding, train_agile_classifier, AgileTrainConfig, OnnxSession,
+    extract_builtin_acoustic_embedding, run_live_gold_standard_self_test, train_agile_classifier,
+    AgileTrainConfig, OnnxSession,
 };
 use aquasonic_cache::{ActiveFilterSpec, PagedAudioEngine};
 use aquasonic_core::{
-    AcousticMedium, AquaError, CalibrationMode, DiagnosticLog, DiagnosticSeverity,
-    SampleRepresentation, SensorCalibrationChain,
+    load_gold_standard_provenance, AcousticMedium, AquaError, CalibrationMode, DiagnosticLog,
+    DiagnosticSeverity, SampleRepresentation, SelfTestCertificate, SensorCalibrationChain,
 };
 use aquasonic_detect::{run_bled, BledConfig};
 use aquasonic_dsp::{
@@ -15,7 +16,9 @@ use aquasonic_io::{
     sniff_file, ContainerKind, LtsaDirectoryEntry, LtsaFile, LtsaHeader, UniversalAudioSource,
 };
 use aquasonic_store::{
-    export_excel_xlsx, export_pdf_report, export_raven_tsv, import_raven_tsv,
+    export_excel_xlsx, export_pdf_report, export_raven_tsv, export_verification_certificate_json,
+    export_verification_certificate_pdf, format_references_bibtex, format_references_markdown,
+    format_references_ris, import_raven_tsv, render_verification_certificate_pdf_bytes,
     AnalysisReportBundle, ProjectDatabase, ReviewStatus, SelectionRecord,
 };
 use byteorder::{LittleEndian, WriteBytesExt};
@@ -445,4 +448,137 @@ fn regression_from_bytes_matches_disk_reader_and_emits_lossy_warning() {
         .fold(0.0f64, f64::max);
     assert!(max_diff < 1e-6, "from_bytes PCM differed from disk reader by {}", max_diff);
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn gold_standard_provenance_registry_is_complete_and_valid() {
+    use std::collections::HashSet;
+
+    let prov = load_gold_standard_provenance();
+    assert_eq!(prov.version, "1.0.0");
+    assert_eq!(prov.release_year, 2027);
+    assert_eq!(prov.author, "Anbu Saravanan");
+    assert_eq!(prov.orcid, "0009-0009-1770-7700");
+    assert_eq!(prov.zenodo_doi, "10.5281/zenodo.25562296");
+
+    assert!(
+        prov.pillars.len() >= 5,
+        "Expected >= 5 metrology pillars, got {}",
+        prov.pillars.len()
+    );
+    assert!(
+        prov.datasets.len() >= 10,
+        "Expected >= 10 benchmark datasets, got {}",
+        prov.datasets.len()
+    );
+    assert!(
+        prov.methodology.len() >= 5,
+        "Expected >= 5 methodology steps, got {}",
+        prov.methodology.len()
+    );
+    assert!(
+        prov.validation_results.len() >= 15,
+        "Expected >= 15 validation metrics, got {}",
+        prov.validation_results.len()
+    );
+    assert!(
+        prov.references.len() >= 40,
+        "Expected >= 40 references, got {}",
+        prov.references.len()
+    );
+
+    let categories: HashSet<&str> = prov.references.iter().map(|r| r.category.as_str()).collect();
+    for expected in [
+        "AquaSonic",
+        "Standards",
+        "Papers",
+        "Datasets",
+        "Software & Crates",
+    ] {
+        assert!(
+            categories.contains(expected),
+            "Missing reference category '{}'",
+            expected
+        );
+    }
+
+    let bib = format_references_bibtex(&prov.references);
+    assert!(bib.contains("@software{saravanan2027aquasonic"));
+    assert!(bib.contains("10.5281/zenodo.25562296"));
+    assert!(bib.contains("@techreport{iso18405_2017"));
+
+    let ris = format_references_ris(&prov.references);
+    assert!(ris.contains("TY  - COMP"));
+    assert!(ris.contains("TY  - STD"));
+    assert!(ris.contains("TY  - JOUR"));
+    assert!(ris.contains("TY  - DATA"));
+    assert!(ris.contains("DO  - 10.5281/zenodo.25562296"));
+    assert!(ris.contains("ER  - "));
+
+    let md = format_references_markdown(&prov.references);
+    assert!(md.contains("Anbu Saravanan"));
+    assert!(md.contains("0009-0009-1770-7700"));
+    assert!(md.contains("10.5281/zenodo.25562296"));
+    for heading in [
+        "## AquaSonic",
+        "## Standards",
+        "## Papers",
+        "## Datasets",
+        "## Software & Crates",
+    ] {
+        assert!(md.contains(heading), "Missing Markdown section '{}'", heading);
+    }
+}
+
+#[test]
+fn gold_standard_live_self_test_all_8_checks_pass_and_certificate_pdf_valid() {
+    let cert = run_live_gold_standard_self_test();
+    assert_eq!(cert.aquasonic_version, "1.0.0");
+    assert_eq!(cert.author, "Anbu Saravanan");
+    assert_eq!(cert.orcid, "0009-0009-1770-7700");
+    assert_eq!(cert.zenodo_doi, "10.5281/zenodo.25562296");
+    assert_eq!(cert.total_count, 8);
+    assert_eq!(cert.passed_count, 8);
+    assert!(cert.all_passed, "All 8 live Gold-Standard checks must pass");
+    for c in &cert.checks {
+        assert!(
+            c.passed,
+            "Self-test check #{} '{}' failed: measured={}, threshold={}, detail={}",
+            c.id, c.name, c.measured, c.threshold, c.detail
+        );
+    }
+
+    let pdf_bytes = render_verification_certificate_pdf_bytes(&cert);
+    assert!(
+        pdf_bytes.starts_with(b"%PDF-1.4"),
+        "PDF certificate must start with %PDF-1.4 header"
+    );
+    assert!(
+        pdf_bytes.ends_with(b"%%EOF\n"),
+        "PDF certificate must end with %%EOF trailer"
+    );
+    let pdf_text = String::from_utf8_lossy(&pdf_bytes);
+    assert!(pdf_text.contains("VERIFIED PASS"));
+    assert!(pdf_text.contains("10.5281/zenodo.25562296"));
+
+    let dir = std::env::temp_dir();
+    let pdf_path = dir.join("aquasonic_test_verification_cert.pdf");
+    let json_path = dir.join("aquasonic_test_verification_cert.json");
+
+    export_verification_certificate_pdf(&cert, &pdf_path).unwrap();
+    export_verification_certificate_json(&cert, &json_path).unwrap();
+
+    let disk_pdf = std::fs::read(&pdf_path).unwrap();
+    assert_eq!(disk_pdf, pdf_bytes);
+
+    let json_text = std::fs::read_to_string(&json_path).unwrap();
+    assert!(!json_text.trim().is_empty());
+    let parsed: SelfTestCertificate = serde_json::from_str(&json_text).unwrap();
+    assert!(parsed.all_passed);
+    assert_eq!(parsed.passed_count, 8);
+    assert_eq!(parsed.total_count, 8);
+    assert_eq!(parsed.zenodo_doi, "10.5281/zenodo.25562296");
+
+    let _ = std::fs::remove_file(&pdf_path);
+    let _ = std::fs::remove_file(&json_path);
 }

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-AquaSonic v1.0.0 (2027) — Reproducible Publication-Grade Tutorial Builder (PDF + DOCX)
-Converts `docs/TUTORIAL_AND_COMPLETE_GUIDE.md` + `assets/logo.svg` + `assets/screenshots/*.png`
-into:
-  1. `docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf` (via Playwright Chromium HTML/CSS -> PDF)
-  2. `docs/AquaSonic_v1.0.0_Complete_Tutorial.docx` (via python-docx)
+AquaSonic v1.0.0 (2027) — Reproducible Publication-Grade Documentation Builder (PDF + DOCX)
+Builds in one command:
+  1. `docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf` (from `docs/TUTORIAL_AND_COMPLETE_GUIDE.md`)
+  2. `docs/AquaSonic_v1.0.0_Complete_Tutorial.docx` (from `docs/TUTORIAL_AND_COMPLETE_GUIDE.md`)
+  3. `docs/AquaSonic_v1.0.0_Verification_Dossier.pdf` (from `docs/GOLD_STANDARD_VERIFICATION_DOSSIER.md`)
 """
 
 import base64
@@ -20,9 +20,13 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 ASSETS = ROOT / "assets"
+
 MD_PATH = DOCS / "TUTORIAL_AND_COMPLETE_GUIDE.md"
 PDF_PATH = DOCS / "AquaSonic_v1.0.0_Complete_Tutorial.pdf"
 DOCX_PATH = DOCS / "AquaSonic_v1.0.0_Complete_Tutorial.docx"
+
+DOSSIER_MD_PATH = DOCS / "GOLD_STANDARD_VERIFICATION_DOSSIER.md"
+DOSSIER_PDF_PATH = DOCS / "AquaSonic_v1.0.0_Verification_Dossier.pdf"
 
 
 def img_to_data_uri(img_path: Path) -> str:
@@ -186,30 +190,19 @@ def markdown_to_html_body(md_text: str):
     return "\n".join(out), toc
 
 
-def build_pdf(md_text: str):
-    body_html, toc = markdown_to_html_body(md_text)
-    logo_uri = img_to_data_uri(ASSETS / "logo.svg")
-    toc_items = "\n".join(
-        f'<li><a href="#{slug}">{html.escape(title)}</a></li>' for title, slug in toc
-    )
-
-    full_html = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8"/>
-<style>
-  @page {{
+BASE_CSS = """
+  @page {
     size: A4;
     margin: 18mm 16mm 18mm 16mm;
-  }}
-  body {{
+  }
+  body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     color: #0f172a;
-    font-size: 9.8pt;
-    line-height: 1.48;
+    font-size: 9.6pt;
+    line-height: 1.46;
     margin: 0;
-  }}
-  .cover {{
+  }
+  .cover {
     page-break-after: always;
     display: flex;
     flex-direction: column;
@@ -220,68 +213,128 @@ def build_pdf(md_text: str):
     background: linear-gradient(160deg, #0b1120 0%, #112240 55%, #0e3a5c 100%);
     color: #f8fafc;
     border-radius: 10px;
-    padding: 28mm 18mm;
+    padding: 26mm 18mm;
     box-sizing: border-box;
-  }}
-  .cover img {{ width: 110px; height: 110px; margin-bottom: 16px; }}
-  .cover h1 {{ font-size: 28pt; margin: 6px 0; letter-spacing: 0.4px; color: #38bdf8; }}
-  .cover .sub {{ font-size: 13pt; color: #cbd5e1; max-width: 440px; margin: 10px auto 24px; }}
-  .cover .pill {{
-    display: inline-block; padding: 5px 14px; border-radius: 999px;
+  }
+  .cover.metrology {
+    background: linear-gradient(155deg, #050b18 0%, #0a192f 52%, #0f294a 100%);
+    border: 1.5px solid rgba(56, 189, 248, 0.35);
+  }
+  .cover .kicker {
+    font-size: 8.5pt;
+    letter-spacing: 2.2px;
+    text-transform: uppercase;
+    color: #fbbf24;
+    font-weight: 700;
+    margin-bottom: 10px;
+  }
+  .cover img { width: 108px; height: 108px; margin-bottom: 14px; }
+  .cover h1 { font-size: 26pt; margin: 6px 0; letter-spacing: 0.4px; color: #38bdf8; }
+  .cover.metrology h1 { font-size: 24pt; color: #f8fafc; }
+  .cover .sub { font-size: 12.2pt; color: #cbd5e1; max-width: 470px; margin: 10px auto 20px; }
+  .cover .pill {
+    display: inline-block; padding: 5px 13px; border-radius: 999px;
     background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.45);
-    color: #7dd3fc; font-size: 9.5pt; margin: 4px;
-  }}
-  .cover .meta-box {{
-    margin-top: 34px; padding: 14px 22px; background: rgba(15, 23, 42, 0.55);
-    border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 8px; font-size: 9.5pt; color: #e2e8f0;
-    line-height: 1.7;
-  }}
-  .cover a {{ color: #38bdf8; text-decoration: none; }}
-  .toc {{ page-break-after: always; padding-top: 6mm; }}
-  .toc h2 {{ color: #0369a1; border-bottom: 2px solid #38bdf8; padding-bottom: 6px; }}
-  .toc ol {{ font-size: 10.5pt; line-height: 1.85; }}
-  .toc a {{ color: #0f172a; text-decoration: none; }}
-  h1 {{ font-size: 18pt; color: #0c4a6e; }}
-  h2.chapter {{
-    font-size: 14.5pt; color: #0369a1; border-bottom: 1.6px solid #38bdf8;
+    color: #7dd3fc; font-size: 9pt; margin: 4px;
+  }
+  .cover.metrology .pill {
+    background: rgba(251, 191, 36, 0.12); border-color: rgba(251, 191, 36, 0.45);
+    color: #fde68a;
+  }
+  .cover .kpi-strip {
+    display: flex; justify-content: center; gap: 12px; margin-top: 20px; flex-wrap: wrap;
+  }
+  .cover .kpi {
+    background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(56, 189, 248, 0.3);
+    border-radius: 8px; padding: 10px 14px; min-width: 112px;
+  }
+  .cover .kpi .val { font-size: 12pt; font-weight: 700; color: #34d399; font-family: "Cascadia Code", Consolas, monospace; }
+  .cover .kpi .lbl { font-size: 7.6pt; color: #94a3b8; margin-top: 2px; }
+  .cover .meta-box {
+    margin-top: 28px; padding: 14px 22px; background: rgba(15, 23, 42, 0.62);
+    border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 8px; font-size: 9.2pt; color: #e2e8f0;
+    line-height: 1.68;
+  }
+  .cover a { color: #38bdf8; text-decoration: none; }
+  .toc { page-break-after: always; padding-top: 6mm; }
+  .toc h2 { color: #0369a1; border-bottom: 2px solid #38bdf8; padding-bottom: 6px; }
+  .toc ol { font-size: 10.2pt; line-height: 1.82; }
+  .toc a { color: #0f172a; text-decoration: none; }
+  h1 { font-size: 17.5pt; color: #0c4a6e; }
+  h2.chapter {
+    font-size: 14pt; color: #0369a1; border-bottom: 1.6px solid #38bdf8;
     padding-bottom: 4px; margin-top: 18px; page-break-after: avoid;
-  }}
-  h3 {{ font-size: 11.2pt; color: #1e3a5f; margin-top: 13px; page-break-after: avoid; }}
-  p {{ margin: 6px 0; }}
-  code {{
-    font-family: "Cascadia Code", Consolas, monospace; font-size: 8.6pt;
+  }
+  h3 { font-size: 11pt; color: #1e3a5f; margin-top: 12px; page-break-after: avoid; }
+  p { margin: 5.5px 0; }
+  code {
+    font-family: "Cascadia Code", Consolas, monospace; font-size: 8.3pt;
     background: #f1f5f9; color: #0c4a6e; padding: 1px 4px; border-radius: 3px;
-  }}
-  pre {{
+  }
+  pre {
     background: #0f172a; color: #e2e8f0; padding: 10px 12px; border-radius: 6px;
-    font-size: 8.2pt; overflow-x: auto; page-break-inside: avoid;
-  }}
-  pre code {{ background: none; color: inherit; padding: 0; }}
-  table {{
-    width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 8.5pt;
+    font-size: 8.1pt; overflow-x: auto; page-break-inside: avoid;
+  }
+  pre code { background: none; color: inherit; padding: 0; }
+  table {
+    width: 100%; border-collapse: collapse; margin: 9px 0; font-size: 8.2pt;
     page-break-inside: avoid;
-  }}
-  th {{ background: #0c4a6e; color: #ffffff; text-align: left; padding: 6px 8px; }}
-  td {{ border-bottom: 1px solid #cbd5e1; padding: 5px 8px; vertical-align: top; }}
-  tr:nth-child(even) td {{ background: #f8fafc; }}
-  .callout {{
+  }
+  th { background: #0c4a6e; color: #ffffff; text-align: left; padding: 5.5px 7px; }
+  td { border-bottom: 1px solid #cbd5e1; padding: 4.8px 7px; vertical-align: top; }
+  tr:nth-child(even) td { background: #f8fafc; }
+  .callout {
     background: #f0f9ff; border-left: 4px solid #0284c7; padding: 8px 12px;
-    margin: 10px 0; border-radius: 0 6px 6px 0; font-size: 9.2pt; page-break-inside: avoid;
-  }}
-  figure.shot {{
+    margin: 9px 0; border-radius: 0 6px 6px 0; font-size: 9pt; page-break-inside: avoid;
+  }
+  figure.shot {
     margin: 10px 0 14px; text-align: center; page-break-inside: avoid;
-  }}
-  figure.shot img {{
+  }
+  figure.shot img {
     max-width: 100%; border-radius: 6px; border: 1px solid #cbd5e1;
     box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
-  }}
-  figure.shot figcaption {{
+  }
+  figure.shot figcaption {
     font-size: 8.4pt; color: #475569; margin-top: 4px; font-style: italic;
-  }}
-  ul, ol {{ margin: 5px 0 8px 18px; padding: 0; }}
-  li {{ margin: 2.5px 0; }}
-  hr {{ border: none; border-top: 1px solid #e2e8f0; margin: 14px 0; }}
-</style>
+  }
+  ul, ol { margin: 5px 0 8px 18px; padding: 0; }
+  li { margin: 2.5px 0; }
+  hr { border: none; border-top: 1px solid #e2e8f0; margin: 13px 0; }
+"""
+
+
+def render_pdf(browser, html_content: str, out_pdf: Path, header_label: str, tmp_name: str):
+    tmp_html = DOCS / tmp_name
+    tmp_html.write_text(html_content, encoding="utf-8")
+    try:
+        page = browser.new_page()
+        page.goto(tmp_html.as_uri(), wait_until="load")
+        page.pdf(
+            path=str(out_pdf),
+            format="A4",
+            print_background=True,
+            display_header_footer=True,
+            header_template=f'<div style="font-size:7.5pt;color:#64748b;width:100%;text-align:right;padding-right:16mm;">{html.escape(header_label)}</div>',
+            footer_template='<div style="font-size:7.5pt;color:#64748b;width:100%;display:flex;justify-content:space-between;padding:0 16mm;"><span>Anbu Saravanan • ORCID: 0009-0009-1770-7700 • DOI: 10.5281/zenodo.25562296</span><span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span></div>',
+            margin={"top": "18mm", "bottom": "18mm", "left": "16mm", "right": "16mm"},
+        )
+        page.close()
+    finally:
+        tmp_html.unlink(missing_ok=True)
+    print(f"[PDF ] Built {out_pdf} ({out_pdf.stat().st_size / 1e6:.2f} MB)")
+
+
+def build_tutorial_html(md_text: str) -> str:
+    body_html, toc = markdown_to_html_body(md_text)
+    logo_uri = img_to_data_uri(ASSETS / "logo.svg")
+    toc_items = "\n".join(
+        f'<li><a href="#{slug}">{html.escape(title)}</a></li>' for title, slug in toc
+    )
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<style>{BASE_CSS}</style>
 </head>
 <body>
   <section class="cover">
@@ -313,26 +366,58 @@ def build_pdf(md_text: str):
 </body>
 </html>
 """
-    tmp_html = DOCS / "_tmp_tutorial_render.html"
-    tmp_html.write_text(full_html, encoding="utf-8")
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            page = browser.new_page()
-            page.goto(tmp_html.as_uri(), wait_until="load")
-            page.pdf(
-                path=str(PDF_PATH),
-                format="A4",
-                print_background=True,
-                display_header_footer=True,
-                header_template='<div style="font-size:7.5pt;color:#64748b;width:100%;text-align:right;padding-right:16mm;">AquaSonic v1.0.0 (2027) — Complete Tutorial Guide</div>',
-                footer_template='<div style="font-size:7.5pt;color:#64748b;width:100%;display:flex;justify-content:space-between;padding:0 16mm;"><span>Anbu Saravanan • DOI: 10.5281/zenodo.25562296</span><span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span></div>',
-                margin={"top": "18mm", "bottom": "18mm", "left": "16mm", "right": "16mm"},
-            )
-            browser.close()
-    finally:
-        tmp_html.unlink(missing_ok=True)
-    print(f"[PDF ] Built {PDF_PATH} ({PDF_PATH.stat().st_size / 1e6:.2f} MB)")
+
+
+def build_dossier_html(md_text: str) -> str:
+    body_html, toc = markdown_to_html_body(md_text)
+    logo_uri = img_to_data_uri(ASSETS / "logo.svg")
+    toc_items = "\n".join(
+        f'<li><a href="#{slug}">{html.escape(title)}</a></li>' for title, slug in toc
+    )
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<style>{BASE_CSS}</style>
+</head>
+<body>
+  <section class="cover metrology">
+    <img src="{logo_uri}" alt="AquaSonic Logo"/>
+    <div class="kicker">Formal Metrology &amp; Scientific Audit Report</div>
+    <h1>AquaSonic v1.0.0 (2027)<br/>Gold-Standard Verification Dossier</h1>
+    <div class="sub">Independent Cross-Software Quantitative Verification on Real NOAA DCLDE, SanctSound, Scripps HARP, Cornell BirdNET &amp; scikit-maad Bioacoustic Recordings</div>
+    <div>
+      <span class="pill">ISO 18405:2017</span>
+      <span class="pill">IEC 61260-1 / MANTA HMS</span>
+      <span class="pill">Scripps Triton Parity</span>
+      <span class="pill">ONNX Runtime Parity</span>
+    </div>
+    <div class="kpi-strip">
+      <div class="kpi"><div class="val">7.105e-15 dB</div><div class="lbl">Welch PSD vs SciPy/Triton</div></div>
+      <div class="kpi"><div class="val">1.421e-14 dB</div><div class="lbl">Real HARP .tf Parity</div></div>
+      <div class="kpi"><div class="val">5.059e-12 dB</div><div class="lbl">ISO 18405 SPL / SEL</div></div>
+      <div class="kpi"><div class="val">8.941e-08</div><div class="lbl">ONNX Runtime Parity</div></div>
+    </div>
+    <div class="meta-box">
+      <strong>Author:</strong> Anbu Saravanan (ORCID: 0009-0009-1770-7700)<br/>
+      <strong>Version:</strong> v1.0.0 (2027) &nbsp;|&nbsp; <strong>License:</strong> MIT &nbsp;|&nbsp; <strong>Audit Status:</strong> ALL CHECKS PASS<br/>
+      <strong>Zenodo DOI:</strong> <a href="https://doi.org/10.5281/zenodo.25562296">10.5281/zenodo.25562296</a><br/>
+      <strong>Repository:</strong> <a href="https://github.com/Alphalite07/AquaSonic">https://github.com/Alphalite07/AquaSonic</a><br/>
+      <strong>Live Web App:</strong> <a href="https://alphalite07.github.io/AquaSonic/">https://alphalite07.github.io/AquaSonic/</a>
+    </div>
+  </section>
+
+  <section class="toc">
+    <h2>Table of Contents</h2>
+    <ol>{toc_items}</ol>
+  </section>
+
+  <main>
+    {body_html}
+  </main>
+</body>
+</html>
+"""
 
 
 def build_docx(md_text: str):
@@ -445,9 +530,31 @@ def build_docx(md_text: str):
 
 
 def main():
-    md_text = MD_PATH.read_text(encoding="utf-8")
-    build_pdf(md_text)
-    build_docx(md_text)
+    tutorial_md = MD_PATH.read_text(encoding="utf-8")
+    dossier_md = DOSSIER_MD_PATH.read_text(encoding="utf-8")
+
+    tutorial_html = build_tutorial_html(tutorial_md)
+    dossier_html = build_dossier_html(dossier_md)
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        render_pdf(
+            browser,
+            tutorial_html,
+            PDF_PATH,
+            "AquaSonic v1.0.0 (2027) — Complete Tutorial Guide",
+            "_tmp_tutorial_render.html",
+        )
+        render_pdf(
+            browser,
+            dossier_html,
+            DOSSIER_PDF_PATH,
+            "AquaSonic v1.0.0 (2027) — Gold-Standard Verification Dossier",
+            "_tmp_dossier_render.html",
+        )
+        browser.close()
+
+    build_docx(tutorial_md)
 
 
 if __name__ == "__main__":

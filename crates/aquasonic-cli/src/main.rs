@@ -1,5 +1,8 @@
+use aquasonic_ai::run_live_gold_standard_self_test;
 use aquasonic_cache::PagedAudioEngine;
-use aquasonic_core::{AcousticMedium, CalibrationMode, DiagnosticLog, TransferFunction};
+use aquasonic_core::{
+    load_gold_standard_provenance, AcousticMedium, CalibrationMode, DiagnosticLog, TransferFunction,
+};
 use aquasonic_detect::{
     run_bled, run_ship_detector, run_spice_click_detector, run_vad_segmenter, BledConfig,
     ShipDetectorConfig, SpiceClickConfig, VadConfig,
@@ -16,7 +19,9 @@ use aquasonic_io::{
 };
 use aquasonic_store::{
     export_audacity_labels, export_csv, export_excel_xlsx, export_json, export_pdf_report,
-    export_raven_tsv, AnalysisReportBundle, ProjectDatabase, SelectionRecord,
+    export_raven_tsv, export_references_file, export_verification_certificate_json,
+    export_verification_certificate_pdf, format_references_bibtex, AnalysisReportBundle,
+    ProjectDatabase, SelectionRecord,
 };
 use chrono::{Datelike, Timelike};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -130,6 +135,19 @@ enum Commands {
         #[arg(long)]
         pdf: Option<PathBuf>,
     },
+
+    /// Run the 8-check live Gold-Standard scientific self-test and optionally export PDF/JSON/BibTeX.
+    Verify {
+        /// Export a pure-Rust PDF 1.4 Gold-Standard Verification Certificate.
+        #[arg(long)]
+        pdf: Option<PathBuf>,
+        /// Export the structured Verification Certificate as JSON.
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// Export the complete AquaSonic scientific reference library as BibTeX (`.bib`).
+        #[arg(long)]
+        bib: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -202,6 +220,9 @@ fn main() -> ExitCode {
             pdf.as_deref(),
             &log,
         ),
+        Commands::Verify { pdf, json, bib } => {
+            cmd_verify(pdf.as_deref(), json.as_deref(), bib.as_deref())
+        }
     };
 
     // Always print Diagnostics Console warnings/errors transparently (zero silent failures!)
@@ -797,6 +818,95 @@ fn cmd_detect(
         }
     }
     Ok(())
+}
+
+fn cmd_verify(
+    pdf_out: Option<&Path>,
+    json_out: Option<&Path>,
+    bib_out: Option<&Path>,
+) -> Result<(), String> {
+    let cert = run_live_gold_standard_self_test();
+
+    println!(
+        "=== AquaSonic v{} — Gold-Standard Scientific Verification ===",
+        cert.aquasonic_version
+    );
+    println!(
+        "Author:    {} (ORCID: {})",
+        cert.author, cert.orcid
+    );
+    println!("Zenodo:    https://doi.org/{}", cert.zenodo_doi);
+    println!("Platform:  {}", cert.platform);
+    println!("Timestamp: {}", cert.timestamp_utc);
+    println!();
+    println!(
+        "{:<3} {:<6} {:<22} {:<44} {:<26} {:<24} {:>8}",
+        "#", "STATUS", "CATEGORY", "CHECK", "MEASURED", "THRESHOLD", "TIME"
+    );
+    println!("{}", "-".repeat(139));
+    for c in &cert.checks {
+        let status = if c.passed { "PASS" } else { "FAIL" };
+        println!(
+            "{:<3} {:<6} {:<22} {:<44} {:<26} {:<24} {:>6.2}ms",
+            c.id,
+            status,
+            truncate_col(&c.category, 22),
+            truncate_col(&c.name, 44),
+            truncate_col(&c.measured, 26),
+            truncate_col(&c.threshold, 24),
+            c.elapsed_ms
+        );
+    }
+    println!("{}", "-".repeat(139));
+    println!(
+        "RESULT: {} ({}/{} checks passed in {:.2} ms)",
+        if cert.all_passed {
+            "VERIFIED PASS"
+        } else {
+            "VERIFICATION FAILED"
+        },
+        cert.passed_count,
+        cert.total_count,
+        cert.total_elapsed_ms
+    );
+
+    if let Some(p) = pdf_out {
+        export_verification_certificate_pdf(&cert, p).map_err(|e| e.to_string())?;
+        println!("Saved Verification Certificate PDF -> {}", p.display());
+    }
+    if let Some(p) = json_out {
+        export_verification_certificate_json(&cert, p).map_err(|e| e.to_string())?;
+        println!("Saved Verification Certificate JSON -> {}", p.display());
+    }
+    if let Some(p) = bib_out {
+        let prov = load_gold_standard_provenance();
+        let bib = format_references_bibtex(&prov.references);
+        export_references_file(&bib, p).map_err(|e| e.to_string())?;
+        println!(
+            "Saved Scientific References BibTeX ({} entries) -> {}",
+            prov.references.len(),
+            p.display()
+        );
+    }
+
+    if cert.all_passed {
+        Ok(())
+    } else {
+        Err(format!(
+            "Gold-Standard verification failed ({}/{} checks passed)",
+            cert.passed_count, cert.total_count
+        ))
+    }
+}
+
+fn truncate_col(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max_chars.saturating_sub(2)).collect();
+        out.push_str("..");
+        out
+    }
 }
 
 fn collect_audio_files(input: &Path) -> Result<Vec<PathBuf>, String> {

@@ -15,11 +15,12 @@ New-Item -ItemType Directory -Force -Path "$OutDir\docs", "$OutDir\assets\demo",
 Copy-Item "target\release\aquasonic-gui.exe" "$OutDir\"
 Copy-Item "target\release\aquasonic.exe" "$OutDir\"
 
-# Complete documentation + Illustrated Colleague Tutorial (PDF & DOCX) + Citation metadata
+# Complete documentation + Illustrated Colleague Tutorial (PDF & DOCX) + Verification Dossier + Bibliography + Citation metadata
 Copy-Item "README.md", "LICENSE", "CITATION.cff" "$OutDir\"
 Copy-Item "docs\*.md" "$OutDir\docs\" -ErrorAction SilentlyContinue
 Copy-Item "docs\*.pdf" "$OutDir\docs\" -ErrorAction SilentlyContinue
 Copy-Item "docs\*.docx" "$OutDir\docs\" -ErrorAction SilentlyContinue
+Copy-Item "docs\*.bib" "$OutDir\docs\" -ErrorAction SilentlyContinue
 
 # Logo & lightweight real bioacoustic demo clips
 if (Test-Path "assets\logo.svg") { Copy-Item "assets\logo.svg" "$OutDir\assets\" }

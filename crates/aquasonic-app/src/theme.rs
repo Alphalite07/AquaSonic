@@ -124,10 +124,10 @@ pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
     let (mut v, panel_bg, card_bg, hover_bg, border) = match theme {
         StudioTheme::ObsidianStudio => (
             Visuals::dark(),
-            Color32::from_rgb(13, 17, 25),
-            Color32::from_rgb(21, 28, 41),
-            Color32::from_rgb(31, 42, 61),
-            Color32::from_rgb(44, 58, 82),
+            Color32::from_rgb(13, 17, 23),  // #0D1117 calm dark slate
+            Color32::from_rgb(19, 25, 36),  // #131924 elevated surface
+            Color32::from_rgb(27, 36, 51),  // #1B2433 subtle hover
+            Color32::from_rgb(38, 50, 69),  // #263245 1px hairline border
         ),
         StudioTheme::TritonDeepOcean => (
             Visuals::dark(),
@@ -157,13 +157,21 @@ pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
     v.extreme_bg_color = match theme {
         StudioTheme::RavenDaylight => Color32::from_rgb(230, 236, 244),
         StudioTheme::ShipBridgeNightWatch => Color32::from_rgb(6, 2, 2),
-        _ => Color32::from_rgb(8, 11, 17),
+        _ => Color32::from_rgb(9, 13, 19),
     };
     v.faint_bg_color = card_bg;
-    v.selection.bg_fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 55);
-    v.selection.stroke = Stroke::new(1.5_f32, accent);
+    v.selection.bg_fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 42);
+    v.selection.stroke = Stroke::new(1.0_f32, accent);
     v.window_stroke = Stroke::new(1.0_f32, border);
     v.window_corner_radius = CornerRadius::same(6);
+
+    // WCAG AA+ text contrast on dark slate surfaces (#F1F5F9 primary, #94A3B8 secondary)
+    if matches!(theme, StudioTheme::ObsidianStudio | StudioTheme::TritonDeepOcean) {
+        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(241, 245, 249));
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240));
+        v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(248, 250, 252));
+        v.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(248, 250, 252));
+    }
 
     v.widgets.noninteractive.bg_fill = card_bg;
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, border);
@@ -171,10 +179,10 @@ pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
     v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, border);
     v.widgets.inactive.corner_radius = CornerRadius::same(5);
     v.widgets.hovered.bg_fill = hover_bg;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, accent);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, accent);
     v.widgets.hovered.corner_radius = CornerRadius::same(5);
-    v.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 90);
-    v.widgets.active.bg_stroke = Stroke::new(1.5_f32, accent);
+    v.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 72);
+    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, accent);
     v.widgets.active.corner_radius = CornerRadius::same(5);
 
     if theme == StudioTheme::ShipBridgeNightWatch {

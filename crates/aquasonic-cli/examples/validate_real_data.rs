@@ -530,7 +530,11 @@ fn main() {
                 "cw_clusters": clusters_bn,
                 "runtime_ms": pg_click_ms,
             },
-            "whistle_moan_dclde2011": { "contours": whistles_bn.len(), "runtime_ms": wm_ms },
+            "whistle_moan_dclde2011": {
+                "contours": whistles_bn.len(),
+                "excerpt_type": "click-bout excerpt",
+                "runtime_ms": wm_ms,
+            },
             "tdoa_dclde2027": {
                 "channels": src_ccb.meta.num_channels,
                 "bearing_deg": bearing_ccb.as_ref().map(|b| b.bearing_deg),
@@ -544,6 +548,7 @@ fn main() {
                 "total_detections": flow_res.detections.len(),
                 "clicks": flow_res.classified_clicks.len(),
                 "whistles": flow_res.detections.iter().filter(|d| d.detector.contains("Whistle")).count(),
+                "excerpt_type": "click-bout excerpt",
                 "runtime_ms": flow_ms,
             },
         }),

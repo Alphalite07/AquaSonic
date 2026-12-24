@@ -74,7 +74,7 @@
 
 ## Real-World Quantitative Validation Summary
 
-All metrics below were produced by running AquaSonic v1.0.0 on **12 real open-access audio recordings** (plus real Scripps HARP `.tf` calibration files and NOAA SanctSound references, across **20 quantitative benchmarks**, **66 passing workspace tests**, and **56 categorized BibTeX references**) via [`scripts/fetch_validation_data.py`](scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](scripts/validate_physics_and_detectors.py). See full tables in **[docs/VALIDATION_AND_REFERENCES.md](docs/VALIDATION_AND_REFERENCES.md)**.
+All metrics below were produced by running AquaSonic v1.0.0 on **12 real open-access audio recordings** (plus real Scripps HARP `.tf` calibration files and NOAA SanctSound references, across **20 quantitative benchmarks**, **69 passing workspace tests**, and **56 categorized BibTeX references**) via [`scripts/fetch_validation_data.py`](scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](scripts/validate_physics_and_detectors.py). See full tables in **[docs/VALIDATION_AND_REFERENCES.md](docs/VALIDATION_AND_REFERENCES.md)**.
 
 | Benchmark Domain | Independent Reference | Measured Agreement / Result |
 | :--- | :--- | :--- |
@@ -86,7 +86,7 @@ All metrics below were produced by running AquaSonic v1.0.0 on **12 real open-ac
 | **Ecoacoustic Indices (`ADI`, `AEI`, `NDSI`)** | `scikit-maad` on real forest soundscapes | `ADI: 1.858 vs 1.858`, `AEI: 0.504 vs 0.504`, `NDSI: 0.999 vs 0.998` |
 | **6-Class AI Studio & `.onnx` Parity (Agile MLP & 2D CNN)** | Python `onnxruntime` (CPUExecutionProvider) | MLP **`87.5%`** (`F1 0.875`, `AUC 0.967`, ONNX **`1.565e-07`**); CNN **`93.1%`** (`F1 0.931`, `AUC 1.000`, ONNX **`5.960e-08`**); Held-Out Sim **`100.0%`** (`cos = 0.9897`) |
 | **Native Rust vs. Python/SciPy Speed & Peak RAM** | Isolated subprocess median of 5 runs (`psutil`) | **`5.7×–25.5×` faster** (`5.69×–25.51×`) & **`3.7×–4.9×` less Peak RAM** (`3.72×–4.87×`) |
-| **Real-Data Detectors & Flowchart** | DCLDE 2011 (192 kHz), 2013 (900 s), 2027 (5 ch FLAC) | BLED: `28` events (`124.73 ms`), SPICE: `330` clicks (`12.77 ms`), Flowchart: `8` nodes (`26.95 ms`) |
+| **Real-Data Detectors & Flowchart** | DCLDE 2011 (192 kHz), 2013 (900 s), 2027 (5 ch FLAC) | BLED: `28` events (`124.73 ms`), SPICE: `330` clicks (`10` trains, `1` CW cluster, `13.80 ms`), Flowchart: `8` nodes (`137` clicks, `0` whistles [click-bout excerpt], `26.60 ms`) |
 | **All 9 Export Format Groups** | `sqlite3`, `ElementTree`, `zipfile`, `PIL`, round-trip | **9/9 PASS** (SQLite, Raven TSV, Tethys XML, XLSX, PDF 1.4, PNG, LTSA v4/64, XWAV, `.aqflow.json`) |
 
 ---

@@ -224,6 +224,12 @@ pub fn identify_click_trains(
 }
 
 /// Scripps Triton `ClusterTool` Chinese Whispers graph clustering over normalized click spectra (`MSP`).
+///
+/// Applies DC-bin exclusion (bin 0 is dominated by `detrend_mean` cancellation noise) and two passes
+/// of a 3-bin triangular smoothing kernel (`[0.25, 0.5, 0.25]`, equivalent to a 5-bin binomial
+/// spectral envelope filter) prior to Z-score + L2 normalization. This suppresses the ~5.57 dB
+/// single-periodogram bin-to-bin Rayleigh variance while preserving narrowband and broadband click
+/// spectral shapes (`MSP`) so acoustically similar clicks merge and distinct species stay separate.
 pub fn chinese_whispers_cluster_clicks(
     clicks: &mut [ClassifiedClick],
     cosine_threshold: f32,
@@ -233,17 +239,36 @@ pub fn chinese_whispers_cluster_clicks(
     if n == 0 {
         return 0;
     }
-    // Z-score + L2 normalize click spectra
+    // Spectral envelope smoothing (skip DC bin 0 when len > 4, 2x [0.25, 0.5, 0.25]) + Z-score + L2
     let norms: Vec<Vec<f32>> = clicks
         .iter()
         .map(|c| {
-            let m = c.spectrum_db.iter().sum::<f32>() / c.spectrum_db.len().max(1) as f32;
-            let mut v: Vec<f32> = c.spectrum_db.iter().map(|&x| x - m).collect();
-            let norm = v.iter().map(|&x| x * x).sum::<f32>().sqrt().max(1e-9);
-            for x in &mut v {
+            let src = if c.spectrum_db.len() > 4 {
+                &c.spectrum_db[1..]
+            } else {
+                &c.spectrum_db[..]
+            };
+            let mut cur: Vec<f32> = src.to_vec();
+            if cur.len() >= 3 {
+                let mut tmp = cur.clone();
+                for _ in 0..2 {
+                    tmp[0] = cur[0];
+                    tmp[cur.len() - 1] = cur[cur.len() - 1];
+                    for k in 1..(cur.len() - 1) {
+                        tmp[k] = 0.25 * cur[k - 1] + 0.5 * cur[k] + 0.25 * cur[k + 1];
+                    }
+                    std::mem::swap(&mut cur, &mut tmp);
+                }
+            }
+            let m = cur.iter().sum::<f32>() / cur.len().max(1) as f32;
+            for x in &mut cur {
+                *x -= m;
+            }
+            let norm = cur.iter().map(|&x| x * x).sum::<f32>().sqrt().max(1e-9);
+            for x in &mut cur {
                 *x /= norm;
             }
-            v
+            cur
         })
         .collect();
 
@@ -259,7 +284,7 @@ pub fn chinese_whispers_cluster_clicks(
         }
     }
 
-    // Chinese Whispers iterative majority weighted label propagation
+    // Chinese Whispers iterative majority weighted label propagation (deterministic tie-breaking)
     let mut labels: Vec<usize> = (0..n).collect();
     for _ in 0..max_iters.max(1) {
         let mut changed = false;
@@ -271,7 +296,10 @@ pub fn chinese_whispers_cluster_clicks(
             for &(nbr, w) in &adj[i] {
                 *weights.entry(labels[nbr]).or_insert(0.0) += w;
             }
-            if let Some((&best_lbl, _)) = weights.iter().max_by(|a, b| a.1.total_cmp(b.1)) {
+            if let Some((&best_lbl, _)) = weights
+                .iter()
+                .max_by(|a, b| a.1.total_cmp(b.1).then_with(|| b.0.cmp(a.0)))
+            {
                 if labels[i] != best_lbl {
                     labels[i] = best_lbl;
                     changed = true;
@@ -942,5 +970,73 @@ mod pamguard_and_triton_remora_tests {
         assert_eq!(trains, 1);
         let n_clusters = chinese_whispers_cluster_clicks(&mut classified, 0.7, 10);
         assert_eq!(n_clusters, 1);
+    }
+
+    #[test]
+    fn chinese_whispers_separates_two_distinct_species_with_realistic_spectral_jitter() {
+        // Synthesize 10 clicks @ 30 kHz + 10 clicks @ 65 kHz (192 kHz sample rate)
+        // embedded in broadband background noise so each single-frame FFT has realistic
+        // bin-to-bin Rayleigh/exponential spectral jitter (~5 dB).
+        let fs = 192_000.0;
+        let total_samples = (fs * 0.5) as usize; // 0.5 s -> 96,000 samples
+        let mut sig = vec![0.0f64; total_samples];
+        let mut rng: u64 = 0x000D_C1DE_2027_u64;
+        for s in &mut sig {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let u = ((rng >> 33) as f64 / (u32::MAX as f64)) - 0.5;
+            *s = u * 8.0;
+        }
+
+        for k in 0..20usize {
+            let center = 4_000 + k * 4_400; // ~22.9 ms spacing
+            let f0 = if k < 10 { 30_000.0 } else { 65_000.0 };
+            // Slight realistic per-click center-frequency jitter (+/- 1.5 kHz)
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let jitter_hz = (((rng >> 33) as f64 / (u32::MAX as f64)) - 0.5) * 3_000.0;
+            let fc = f0 + jitter_hz;
+            for d in -50i32..=50 {
+                let t = d as f64 / fs;
+                let env = (-0.5 * (t / 0.00009).powi(2)).exp();
+                sig[(center as i32 + d) as usize] += 1200.0 * env * (2.0 * PI * fc * t).cos();
+            }
+        }
+
+        let clicks = run_spice_click_detector(
+            &sig,
+            fs,
+            &SpiceClickConfig {
+                low_freq_hz: 15_000.0,
+                high_freq_hz: 85_000.0,
+                tkeo_mad_multiplier: 10.0,
+                min_ici_ms: 10.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(clicks.len(), 20, "Expected 20 detected clicks, got {}", clicks.len());
+
+        let mut classified =
+            classify_clicks_pamguard(&sig, fs, &clicks, PamGuardClickPreset::Delphinid);
+        assert_eq!(classified.len(), 20);
+
+        let n_clusters = chinese_whispers_cluster_clicks(&mut classified, 0.75, 12);
+        assert_eq!(
+            n_clusters, 2,
+            "Expected 10 clicks @ 30 kHz and 10 clicks @ 65 kHz to form exactly 2 clusters, got {}",
+            n_clusters
+        );
+
+        let c0 = classified[0].cluster_id.unwrap();
+        let c1 = classified[10].cluster_id.unwrap();
+        assert_ne!(c0, c1, "30 kHz and 65 kHz species must receive distinct cluster IDs");
+        for (idx, item) in classified.iter().enumerate() {
+            let expected = if idx < 10 { c0 } else { c1 };
+            assert_eq!(
+                item.cluster_id,
+                Some(expected),
+                "Click {} assigned to wrong cluster",
+                idx
+            );
+        }
     }
 }

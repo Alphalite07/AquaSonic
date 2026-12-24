@@ -453,13 +453,14 @@ impl UserGuideState {
             }
         });
 
+        // Status banner with calm muted emerald / soft red
         if let Some((msg, ok)) = self.status_banner.clone() {
             ui.add_space(4.0);
             let (bg, border, fg) = if ok {
                 (
-                    Color32::from_rgba_unmultiplied(22, 101, 52, 60),
-                    Color32::from_rgb(34, 197, 94),
-                    Color32::from_rgb(134, 239, 172),
+                    Color32::from_rgba_unmultiplied(16, 85, 55, 55),
+                    Color32::from_rgb(16, 185, 129),
+                    Color32::from_rgb(167, 243, 208),
                 )
             } else {
                 (
@@ -472,7 +473,7 @@ impl UserGuideState {
                 .fill(bg)
                 .stroke(Stroke::new(1.0_f32, border))
                 .corner_radius(CornerRadius::same(5))
-                .inner_margin(6.0)
+                .inner_margin(egui::Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(msg).small().color(fg));
@@ -639,9 +640,9 @@ impl UserGuideState {
                             ui.add_space(8.0);
                         }
 
-                        // Chapter Prev / Next Navigation Footer
+                        // Chapter Prev / Next Navigation Footer (guaranteed symbols only)
                         ui.horizontal(|ui| {
-                            if self.selected_chapter > 0 && ui.button("◀ Previous Chapter").clicked() {
+                            if self.selected_chapter > 0 && ui.button("Previous Chapter").clicked() {
                                 self.selected_chapter -= 1;
                             }
                             if self.selected_chapter + 1 < CHAPTERS.len()

@@ -257,7 +257,7 @@ def main():
     print(f"FIR filtfilt RMS rel diff:           {fir_rms_rel_diff:.3e}")
     print(f"Butterworth sosfiltfilt RMS rel diff:{sos_rms_rel_diff:.3e}")
     print(f"ONNXRuntime parity (Agile MLP / CNN):{agile_ort_diff:.3e} / {cnn_ort_diff:.3e}")
-    print(f"AI Studio (5 real classes): Agile Acc={ai['agile_mlp']['val_accuracy']*100:.1f}% (F1={ai['agile_mlp']['macro_f1']:.3f}) | CNN Acc={ai['spec_cnn']['val_accuracy']*100:.1f}% (F1={ai['spec_cnn']['macro_f1']:.3f})")
+    print(f"AI Studio ({n_cls} real classes): Agile Acc={ai['agile_mlp']['val_accuracy']*100:.1f}% (F1={ai['agile_mlp']['macro_f1']:.3f}) | CNN Acc={ai['spec_cnn']['val_accuracy']*100:.1f}% (F1={ai['spec_cnn']['macro_f1']:.3f})")
     print(f"Exports verified: SQLite={sqlite_count} rows, XLSX={xlsx_ok}, PDF={pdf_ok}, PNG={png_size}, Tethys={tethys_root.tag}")
 
     # Generate docs/VALIDATION_AND_REFERENCES.md
@@ -347,10 +347,10 @@ Evaluated on real NOAA NEFSC Stellwagen Bank recording `NOPP6_EST_20090328_00000
 | **2D ZNCC XCorr (Blue B-Call & Fish)** | DCLDE 2013 Stellwagen Bank | `{det['xcorr_dclde2013']['bcall_hits']}` B-call / `{det['xcorr_dclde2013']['fish_hits']}` Fish hits | `{det['xcorr_dclde2013']['runtime_ms']:.2f} ms` |
 | **Triton SPICE Click Detector** | DCLDE 2011 Bottlenose Dolphin (`Qx-Tt-SC03`, 192 kHz) | `{det['spice_dclde2011']['clicks']}` echolocation clicks | `{det['spice_dclde2011']['runtime_ms']:.2f} ms` |
 | **PAMGuard Click Classifiers + CTI + CW** | DCLDE 2011 Bottlenose Dolphin (192 kHz) | NBHF: `{det['pamguard_clicks_dclde2011']['nbhf_classified']}`, Beaked: `{det['pamguard_clicks_dclde2011']['beaked_classified']}`, Trains: `{det['pamguard_clicks_dclde2011']['cti_trains']}`, Clusters: `{det['pamguard_clicks_dclde2011']['cw_clusters']}` | `{det['pamguard_clicks_dclde2011']['runtime_ms']:.2f} ms` |
-| **PAMGuard Whistle & Moan** | DCLDE 2011 Bottlenose Dolphin (192 kHz) | `{det['whistle_moan_dclde2011']['contours']}` whistle contours | `{det['whistle_moan_dclde2011']['runtime_ms']:.2f} ms` |
+| **PAMGuard Whistle & Moan** | DCLDE 2011 Bottlenose Dolphin (192 kHz, click-bout excerpt) | `{det['whistle_moan_dclde2011']['contours']}` whistle contours ({det['whistle_moan_dclde2011'].get('excerpt_type', 'click-bout excerpt')}) | `{det['whistle_moan_dclde2011']['runtime_ms']:.2f} ms` |
 | **PAMGuard Stereo TDOA Bearing** | DCLDE 2027 Cape Cod Bay Multi-Ch FLAC (`{det['tdoa_dclde2027']['channels']}` ch) | Bearing `{det['tdoa_dclde2027']['bearing_deg']}`° (peak corr `{det['tdoa_dclde2027']['corr_peak']}`) | `{det['tdoa_dclde2027']['runtime_ms']:.2f} ms` |
 | **VAD Energy Segmenter** | Cornell BirdNET `soundscape.wav` (30 s, 48 kHz) | `{det['vad_birdnet']['segments']}` vocal activity segments | `{det['vad_birdnet']['runtime_ms']:.2f} ms` |
-| **Visual Flowchart DAG (`Odontocete Preset`)** | DCLDE 2011 Bottlenose Dolphin | `{det['flowchart_odontocete']['nodes_run']}` nodes executed → `{det['flowchart_odontocete']['clicks']}` clicks, `{det['flowchart_odontocete']['whistles']}` whistles | `{det['flowchart_odontocete']['runtime_ms']:.2f} ms` |
+| **Visual Flowchart DAG (`Odontocete Preset`)** | DCLDE 2011 Bottlenose Dolphin (click-bout excerpt) | `{det['flowchart_odontocete']['nodes_run']}` nodes executed → `{det['flowchart_odontocete']['clicks']}` clicks, `{det['flowchart_odontocete']['whistles']}` whistles ({det['flowchart_odontocete'].get('excerpt_type', 'click-bout excerpt')}) | `{det['flowchart_odontocete']['runtime_ms']:.2f} ms` |
 
 ---
 

@@ -232,19 +232,27 @@ def compute_expected_metrics(
         if "spice_dclde2011" in det and "pamguard_clicks_dclde2011" in det:
             sp = det["spice_dclde2011"]
             pg = det["pamguard_clicks_dclde2011"]
+            cw_n = pg["cw_clusters"]
+            cw_word = "CW cluster" if cw_n == 1 else "CW clusters"
             expected["val-det-spice"] = {
                 "measured_value": (
                     f"{sp['clicks']} clicks, {pg['cti_trains']} trains, "
-                    f"{pg['cw_clusters']} CW clusters"
+                    f"{cw_n} {cw_word}"
                 ),
                 "runtime_ms": f"{sp['runtime_ms']:.2f} ms + {pg['runtime_ms']:.2f} ms",
             }
         if "flowchart_odontocete" in det:
             fc = det["flowchart_odontocete"]
+            excerpt_note = fc.get("excerpt_type")
+            whistle_str = (
+                f"{fc['whistles']} whistles ({excerpt_note})"
+                if fc["whistles"] == 0 and excerpt_note
+                else f"{fc['whistles']} whistles"
+            )
             expected["val-det-flowchart"] = {
                 "measured_value": (
                     f"{fc['nodes_run']} nodes executed -> "
-                    f"{fc['clicks']} clicks, {fc['whistles']} whistles"
+                    f"{fc['clicks']} clicks, {whistle_str}"
                 ),
                 "runtime_ms": f"{fc['runtime_ms']:.2f} ms",
             }

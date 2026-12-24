@@ -10,7 +10,7 @@
 
 ## 1. Executive Scorecard
 
-Every quantitative metric in this dossier was produced by executing **AquaSonic v1.0.0** (**10-crate** Rust workspace, **66** passing automated workspace tests, **13** workspace interfaces, **4** studio themes, **20** real-data validation benchmarks, and **56** categorized BibTeX references) natively on **real open-access marine and terrestrial bioacoustic recordings** (NOAA NCEI DCLDE 2011/2013/2015/2018/2027, NOAA SanctSound/MANTA, Cornell BirdNET-Analyzer, and `scikit-maad`) fetched via `scripts/fetch_validation_data.py` and independently cross-verified via `scripts/validate_physics_and_detectors.py` against **SciPy**, **exact Scripps Triton MATLAB equations**, **`scikit-maad`**, **Python `onnxruntime`**, and standard file-format parsers.
+Every quantitative metric in this dossier was produced by executing **AquaSonic v1.0.0** (**10-crate** Rust workspace, **69** passing automated workspace tests, **13** workspace interfaces, **4** studio themes, **20** real-data validation benchmarks, and **56** categorized BibTeX references) natively on **real open-access marine and terrestrial bioacoustic recordings** (NOAA NCEI DCLDE 2011/2013/2015/2018/2027, NOAA SanctSound/MANTA, Cornell BirdNET-Analyzer, and `scikit-maad`) fetched via `scripts/fetch_validation_data.py` and independently cross-verified via `scripts/validate_physics_and_detectors.py` against **SciPy**, **exact Scripps Triton MATLAB equations**, **`scikit-maad`**, **Python `onnxruntime`**, and standard file-format parsers.
 
 | Audit Domain | Independent Gold-Standard Reference | Key Measured Result | Acceptance Criterion | Audit Verdict |
 | :--- | :--- | :--- | :--- | :--- |
@@ -168,8 +168,8 @@ Evaluated on `NOPP6_EST_20090328_000000_CH10.wav` (`NFFT = 1024`, `50%` overlap,
 | **Triton Ship-Detector** | DCLDE 2013 Stellwagen Bank LTSA | `0` vessel passages | `0.24 ms` |
 | **Triton Airgun-Detector** | DCLDE 2013 Stellwagen Bank | `19` impulsive airgun sequences | `38.34 ms` |
 | **2D ZNCC XCorr (Blue B-Call & Fish)** | DCLDE 2013 Stellwagen Bank | `0` B-call / `0` Fish hits | `1.86 ms` |
-| **Triton SPICE Click Detector** | DCLDE 2011 Bottlenose Dolphin (`Qx-Tt-SC03`, 192 kHz) | `330` echolocation clicks | `13.06 ms` |
-| **PAMGuard Click Classifiers + CTI + CW** | DCLDE 2011 Bottlenose Dolphin (192 kHz) | NBHF: `330`, Beaked: `330`, Trains: `10`, Clusters: `330` | `12.97 ms` |
+| **Triton SPICE Click Detector** | DCLDE 2011 Bottlenose Dolphin (`Qx-Tt-SC03`, 192 kHz) | `330` echolocation clicks | `13.80 ms` |
+| **PAMGuard Click Classifiers + CTI + CW** | DCLDE 2011 Bottlenose Dolphin (192 kHz) | NBHF: `330`, Beaked: `330`, Trains: `10`, Clusters: `1` | `19.68 ms` |
 | **PAMGuard Whistle & Moan** | DCLDE 2011 Bottlenose Dolphin (192 kHz) | `0` whistle contours | `1.29 ms` |
 | **PAMGuard Stereo TDOA Bearing** | DCLDE 2027 Cape Cod Bay Multi-Ch FLAC (`5` ch) | Bearing `180.0`° (peak corr `0.0`) | `0.90 ms` |
 | **VAD Energy Segmenter** | Cornell BirdNET `soundscape.wav` (30 s, 48 kHz) | `9` vocal activity segments | `4.40 ms` |

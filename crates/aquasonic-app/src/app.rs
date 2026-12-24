@@ -85,6 +85,21 @@ fn now_ms() -> f64 {
     }
 }
 
+fn ui_is_dark(theme: StudioTheme) -> bool {
+    theme != StudioTheme::RavenDaylight
+}
+
+fn format_hms_ms(sec: f64) -> String {
+    let s = sec.max(0.0);
+    let total_ms = (s * 1000.0).round() as u64;
+    let ms = total_ms % 1000;
+    let total_s = total_ms / 1000;
+    let secs = total_s % 60;
+    let mins = (total_s / 60) % 60;
+    let hrs = total_s / 3600;
+    format!("{:02}:{:02}:{:02}.{:03}", hrs, mins, secs, ms)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BottomDockTab {
     Console,
@@ -1265,171 +1280,363 @@ impl eframe::App for AquaSonicApp {
         let playhead = self.player.is_playing().then(|| self.player.playhead_sec());
 
         // =========================================================================
-        // TOP STUDIO TOOLBAR (Workspace Selector, Theme, RAM Control, Multi-Window, Transport)
+        // TOP STUDIO TOOLBAR — Minimalist Single-Row Bar (< 880 px total width!)
         // =========================================================================
+        let cache_used_mb = self
+            .pager
+            .as_ref()
+            .map(|pg| {
+                let (a, s) = pg.stats();
+                ((a.bytes_used + s.bytes_used) as f64 / 1_048_576.0).round() as usize
+            })
+            .unwrap_or(0);
+        let is_dark = ui_is_dark(self.theme);
+        let primary_txt = if is_dark {
+            Color32::from_rgb(241, 245, 249)
+        } else {
+            Color32::from_rgb(15, 23, 42)
+        };
+        let secondary_txt = if is_dark {
+            Color32::from_rgb(148, 163, 184)
+        } else {
+            Color32::from_rgb(71, 85, 105)
+        };
+        let pill_bg = if is_dark {
+            Color32::from_rgb(19, 25, 36)
+        } else {
+            Color32::from_rgb(248, 250, 252)
+        };
+        let pill_border = if is_dark {
+            Color32::from_rgb(38, 50, 69)
+        } else {
+            Color32::from_rgb(203, 213, 225)
+        };
+
+        let (log_errs, log_warns) = self.log.counts();
+        let last_dsp_ms = self.last_dsp_ms;
+        let total_budget_mb = self.mem_cfg.total_budget_mb;
+        let tc_sec = playhead.unwrap_or(self.view_start_sec);
+        let tc_str = self
+            .pager
+            .as_ref()
+            .map(|p| p.source.timeline.format_time(tc_sec))
+            .unwrap_or_else(|| format_hms_ms(tc_sec));
+        let mut pb = self.playback_settings;
+        let mut tb_play = false;
+        let mut tb_stop = false;
+        let mut tb_toggle_console = false;
+        let mut tb_toggle_settings = false;
+
         egui::TopBottomPanel::top("studio_top_bar").show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                crate::icon::draw_toolbar_logo(ui, accent);
-                ui.label(RichText::new("AquaSonic v1.0").strong().size(15.0).color(accent));
-                ui.separator();
-
-                if ui.button(if self.show_sidebar { "◀ Sidebar" } else { "▶ Sidebar" }).clicked() { self.show_sidebar = !self.show_sidebar; }
-                if ui.button("Open").clicked() {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if let Some(p) = rfd::FileDialog::new().set_title("Open Any Audio / LTSA / .tf").pick_file() {
-                        self.open_path(p);
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    crate::web_bridge::trigger_browser_file_picker(self.web_tx.clone(), ctx.clone());
-                }
-                ui.menu_button("Load Demo", |ui| {
-                    if ui.button("Bottlenose Dolphin (DCLDE 2011, 192 kHz WAV)").clicked() {
-                        self.load_demo_clip(1, ctx);
-                        ui.close_menu();
-                    }
-                    if ui.button("Cape Cod Bay Stereo Whale (DCLDE 2027, FLAC)").clicked() {
-                        self.load_demo_clip(2, ctx);
-                        ui.close_menu();
-                    }
-                    if ui.button("Forest Bird Chorus (scikit-maad / BirdNET, OGG)").clicked() {
-                        self.load_demo_clip(3, ctx);
-                        ui.close_menu();
-                    }
-                });
-                #[cfg(not(target_arch = "wasm32"))]
-                if ui.button("Raven TSV").clicked() {
-                    if let Some(p) = rfd::FileDialog::new().set_title("Import Raven Selection Table").pick_file() {
-                        let src = self.pager.as_ref().map(|pg| pg.source.meta.path.display().to_string()).unwrap_or_else(|| "imported".into());
-                        if let Ok(rows) = import_raven_tsv(&p, "RAVEN", &src) {
-                            self.selections.extend(rows);
-                        }
-                    }
-                }
-                ui.separator();
-
-                // User-Selectable Interface Mode Picker!
-                egui::ComboBox::from_id_salt("workspace_mode_pick")
-                    .selected_text(format!("Interface: {}", self.workspace.name()))
-                    .show_ui(ui, |ui| {
-                        for m in WorkspaceInterface::ALL {
-                            ui.selectable_value(&mut self.workspace, m, m.name());
-                        }
-                    });
-
-                // User-Selectable Multi-Window Pop-Out Menu!
-                ui.menu_button("Pop Out Windows", |ui| {
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        ui.label(RichText::new("WebAssembly runs in a single browser tab.").small());
-                        ui.label(RichText::new("Download Desktop (Win/macOS/Linux) for native multi-monitor OS pop-out windows!").small().color(accent));
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                    ui.checkbox(&mut self.detached.spectrogram, "Detached Spectrogram Window");
-                    ui.checkbox(&mut self.detached.ltsa, "Detached LTSA Overview Window");
-                    ui.checkbox(&mut self.detached.surface_3d, "Detached 3D Surface Window");
-                    ui.checkbox(&mut self.detached.flowchart, "Detached Model Flowchart Window");
-                    ui.checkbox(&mut self.detached.labelvis, "Detached LabelVis Click QA Window");
-                    ui.checkbox(&mut self.detached.bearing, "Detached PAMGuard Bearing-Time Window");
-                    ui.checkbox(&mut self.detached.ai_studio, "Detached AI Studio Window");
-                    ui.checkbox(&mut self.detached.console, "Detached Error Console Window");
-                    ui.separator();
-                    ui.checkbox(&mut self.detached.gold_standard, "Detached Gold-Standard Hub Window");
-                    ui.checkbox(&mut self.detached.user_guide, "Detached User Guide Window");
-                    }
-                });
-
-                // Proof & Help Quick Menu
-                ui.menu_button("Proof & Help", |ui| {
-                    if ui.button("Gold-Standard Proof & Self-Test").clicked() {
-                        self.workspace = WorkspaceInterface::GoldStandardHub;
-                        self.provenance_hub.active_tab = ProvenanceTab::OverviewSelfTest;
-                        ui.close_menu();
-                    }
-                    if ui.button("References & Citations (APA/BibTeX)").clicked() {
-                        self.workspace = WorkspaceInterface::GoldStandardHub;
-                        self.provenance_hub.open_references_tab();
-                        ui.close_menu();
-                    }
-                    if ui.button("Interactive User Guide & Help").clicked() {
-                        self.workspace = WorkspaceInterface::UserGuide;
-                        ui.close_menu();
-                    }
-                    ui.separator();
-                    if ui.button("Open Illustrated Tutorial PDF").clicked() {
-                        let _ = open_doc_pdf(TUTORIAL_PDF_NAME, &self.log);
-                        ui.close_menu();
-                    }
-                    if ui.button("Open Verification Dossier PDF").clicked() {
-                        let _ = open_doc_pdf(DOSSIER_PDF_NAME, &self.log);
-                        ui.close_menu();
-                    }
-                    if ui.button("Open Engineering Chronicle PDF").clicked() {
-                        let _ = open_doc_pdf(CHRONICLE_PDF_NAME, &self.log);
-                        ui.close_menu();
-                    }
-                });
-
-                ui.separator();
-                // CENTER ZONE: LED Transport (Play / Stop / Speed / Het / Timecode)
-                if ui.button("▶ Play").clicked() { self.play_range(self.view_start_sec, self.view_span_sec); }
-                if ui.button("■ Stop").clicked() { self.player.stop(); }
-                ui.add(egui::DragValue::new(&mut self.playback_settings.speed_factor).range(0.05..=20.0).speed(0.05).suffix("x"));
-                ui.checkbox(&mut self.playback_settings.heterodyne_enabled, "Het");
-
-                let tc_sec = playhead.unwrap_or(self.view_start_sec);
-                let tc_str = self.pager.as_ref().map(|p| p.source.timeline.format_time(tc_sec)).unwrap_or_else(|| format!("{:.3}s", tc_sec));
-                egui::Frame::new()
-                    .fill(ui.visuals().extreme_bg_color)
-                    .stroke(egui::Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .inner_margin(egui::Margin::symmetric(6, 2))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(tc_str).monospace().strong().color(accent));
-                    });
-
-                // RIGHT ZONE: Shortcuts ? + Console Badge + Live Rust Speedometer Pill
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button(RichText::new("?").strong().color(accent))
-                        .on_hover_text("Keyboard Shortcuts Cheat-Sheet (? or F1)")
-                        .clicked()
-                    {
-                        self.show_shortcuts_modal = !self.show_shortcuts_modal;
-                    }
-
-                    let (errs, warns) = self.log.counts();
-                    let col = if errs > 0 { Color32::from_rgb(245, 85, 85) } else if warns > 0 { Color32::from_rgb(245, 195, 65) } else { Color32::from_rgb(74, 222, 128) };
-                    if ui.button(RichText::new(format!("Console: {}E | {}W", errs, warns)).color(col)).clicked() {
-                        self.dock_open = !self.dock_open;
-                        self.dock_tab = BottomDockTab::Console;
-                    }
-
-                    // Live Rust Speedometer Pill (clickable -> opens RAM / Theme settings)
-                    let pill_txt = format!(
-                        "{} {:.1} ms | RAM {} MB",
-                        self.last_dsp_label, self.last_dsp_ms, self.mem_cfg.total_budget_mb
+            ui.spacing_mut().item_spacing.x = 6.0;
+            egui::Sides::new().show(
+                ui,
+                |left| {
+                    // Brand mark + title
+                    crate::icon::draw_toolbar_logo(left, accent);
+                    left.label(
+                        RichText::new("AquaSonic")
+                            .strong()
+                            .size(14.0)
+                            .color(primary_txt),
                     );
-                    let pill_btn = egui::Button::new(
-                        RichText::new(pill_txt)
+                    left.separator();
+
+                    // File ▾ menu
+                    left.menu_button("File", |ui| {
+                        if ui.button("Open Audio / LTSA / .tf...").clicked() {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some(p) = rfd::FileDialog::new()
+                                .set_title("Open Any Audio / LTSA / .tf")
+                                .pick_file()
+                            {
+                                self.open_path(p);
+                            }
+                            #[cfg(target_arch = "wasm32")]
+                            crate::web_bridge::trigger_browser_file_picker(
+                                self.web_tx.clone(),
+                                ctx.clone(),
+                            );
+                            ui.close_menu();
+                        }
+                        ui.menu_button("Load Demo ▶", |ui| {
+                            if ui
+                                .button("Bottlenose Dolphin (DCLDE 2011, 192 kHz WAV)")
+                                .clicked()
+                            {
+                                self.load_demo_clip(1, ctx);
+                                ui.close_menu();
+                            }
+                            if ui
+                                .button("Cape Cod Bay Stereo Whale (DCLDE 2027, FLAC)")
+                                .clicked()
+                            {
+                                self.load_demo_clip(2, ctx);
+                                ui.close_menu();
+                            }
+                            if ui
+                                .button("Forest Bird Chorus (scikit-maad / BirdNET, OGG)")
+                                .clicked()
+                            {
+                                self.load_demo_clip(3, ctx);
+                                ui.close_menu();
+                            }
+                        });
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if ui.button("Import Raven TSV...").clicked() {
+                            if let Some(p) = rfd::FileDialog::new()
+                                .set_title("Import Raven Selection Table")
+                                .pick_file()
+                            {
+                                let src = self
+                                    .pager
+                                    .as_ref()
+                                    .map(|pg| pg.source.meta.path.display().to_string())
+                                    .unwrap_or_else(|| "imported".into());
+                                if let Ok(rows) = import_raven_tsv(&p, "RAVEN", &src) {
+                                    self.selections.extend(rows);
+                                }
+                            }
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button("Export Reproducibility Pack (.zip)").clicked() {
+                            self.export_reproducibility_pack();
+                            ui.close_menu();
+                        }
+                    });
+
+                    // Compact Active Interface Selector
+                    egui::ComboBox::from_id_salt("workspace_mode_pick")
+                        .width(142.0)
+                        .selected_text(self.workspace.name())
+                        .show_ui(left, |ui| {
+                            for m in WorkspaceInterface::ALL {
+                                ui.selectable_value(&mut self.workspace, m, m.name());
+                            }
+                        });
+
+                    // View ▾ menu
+                    left.menu_button("View", |ui| {
+                        let sb_label = if self.show_sidebar {
+                            "Hide Left Sidebar"
+                        } else {
+                            "Show Left Sidebar"
+                        };
+                        if ui.button(sb_label).clicked() {
+                            self.show_sidebar = !self.show_sidebar;
+                            ui.close_menu();
+                        }
+                        ui.menu_button("Pop Out Windows ▶", |ui| {
+                            #[cfg(target_arch = "wasm32")]
+                            {
+                                ui.label(
+                                    RichText::new("WebAssembly runs in a single browser tab.")
+                                        .small(),
+                                );
+                                ui.label(
+                                    RichText::new(
+                                        "Use Desktop (Win/macOS/Linux) for native multi-monitor pop-out windows.",
+                                    )
+                                    .small()
+                                    .color(accent),
+                                );
+                            }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                ui.checkbox(&mut self.detached.spectrogram, "Spectrogram Window");
+                                ui.checkbox(&mut self.detached.ltsa, "LTSA Overview Window");
+                                ui.checkbox(&mut self.detached.surface_3d, "3D Surface Window");
+                                ui.checkbox(&mut self.detached.flowchart, "Model Flowchart Window");
+                                ui.checkbox(&mut self.detached.labelvis, "LabelVis Click QA Window");
+                                ui.checkbox(&mut self.detached.bearing, "Bearing-Time Window");
+                                ui.checkbox(&mut self.detached.ai_studio, "AI Studio Window");
+                                ui.checkbox(&mut self.detached.console, "Error Console Window");
+                                ui.separator();
+                                ui.checkbox(
+                                    &mut self.detached.gold_standard,
+                                    "Gold-Standard Hub Window",
+                                );
+                                ui.checkbox(&mut self.detached.user_guide, "User Guide Window");
+                            }
+                        });
+                        ui.separator();
+                        if ui.button("Theme & RAM Settings...").clicked() {
+                            self.show_settings_window = true;
+                            ui.close_menu();
+                        }
+                    });
+
+                    // Help ▾ menu
+                    left.menu_button("Help", |ui| {
+                        if ui.button("Gold-Standard Proof & Self-Test").clicked() {
+                            self.workspace = WorkspaceInterface::GoldStandardHub;
+                            self.provenance_hub.active_tab = ProvenanceTab::OverviewSelfTest;
+                            ui.close_menu();
+                        }
+                        if ui.button("References & Citations").clicked() {
+                            self.workspace = WorkspaceInterface::GoldStandardHub;
+                            self.provenance_hub.open_references_tab();
+                            ui.close_menu();
+                        }
+                        if ui.button("In-App User Guide").clicked() {
+                            self.workspace = WorkspaceInterface::UserGuide;
+                            ui.close_menu();
+                        }
+                        ui.menu_button("Documents ▶", |ui| {
+                            if ui.button("Complete Tutorial PDF").clicked() {
+                                let _ = open_doc_pdf(TUTORIAL_PDF_NAME, &self.log);
+                                ui.close_menu();
+                            }
+                            if ui.button("Verification Dossier PDF").clicked() {
+                                let _ = open_doc_pdf(DOSSIER_PDF_NAME, &self.log);
+                                ui.close_menu();
+                            }
+                            if ui.button("Engineering Chronicle PDF").clicked() {
+                                let _ = open_doc_pdf(CHRONICLE_PDF_NAME, &self.log);
+                                ui.close_menu();
+                            }
+                        });
+                        ui.separator();
+                        if ui.button("Keyboard Shortcuts (?)").clicked() {
+                            self.show_shortcuts_modal = true;
+                            ui.close_menu();
+                        }
+                    });
+                },
+                |right| {
+                    // Right-to-left inside `right`: Console pill -> Telemetry pill -> Transport
+                    let console_col = if log_errs > 0 {
+                        Color32::from_rgb(248, 113, 113)
+                    } else if log_warns > 0 {
+                        Color32::from_rgb(251, 191, 36)
+                    } else {
+                        secondary_txt
+                    };
+                    let console_btn = egui::Button::new(
+                        RichText::new(format!("Console {}E", log_errs))
                             .monospace()
                             .small()
-                            .strong()
-                            .color(Color32::from_rgb(125, 245, 210)),
+                            .color(console_col),
                     )
-                    .fill(Color32::from_rgba_unmultiplied(15, 34, 48, 210))
-                    .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(45, 212, 191)))
-                    .corner_radius(egui::CornerRadius::same(10));
-                    if ui
-                        .add(pill_btn)
-                        .on_hover_text("Live Rust DSP Speedometer & RAM Cache Budget (click to configure RAM / Theme)")
+                    .fill(pill_bg)
+                    .stroke(egui::Stroke::new(1.0_f32, pill_border))
+                    .corner_radius(egui::CornerRadius::same(5));
+                    if right
+                        .add(console_btn)
+                        .on_hover_text(format!(
+                            "Toggle Diagnostics Console ({} errors, {} warnings)",
+                            log_errs, log_warns
+                        ))
                         .clicked()
                     {
-                        self.show_settings_window = !self.show_settings_window;
+                        tb_toggle_console = true;
                     }
-                });
-            });
+
+                    // Honest Telemetry Pill: actual cache MB used vs budget
+                    let telemetry_txt = format!(
+                        "{:.1} ms · Cache {} / {} MB",
+                        last_dsp_ms, cache_used_mb, total_budget_mb
+                    );
+                    let telemetry_btn = egui::Button::new(
+                        RichText::new(telemetry_txt)
+                            .monospace()
+                            .small()
+                            .color(secondary_txt),
+                    )
+                    .fill(pill_bg)
+                    .stroke(egui::Stroke::new(1.0_f32, pill_border))
+                    .corner_radius(egui::CornerRadius::same(5));
+                    if right
+                        .add(telemetry_btn)
+                        .on_hover_text("Last DSP latency & live cache usage (click for Theme & RAM Settings)")
+                        .clicked()
+                    {
+                        tb_toggle_settings = true;
+                    }
+
+                    right.separator();
+
+                    // Compact Timecode Readout
+                    egui::Frame::new()
+                        .fill(right.visuals().extreme_bg_color)
+                        .stroke(egui::Stroke::new(1.0_f32, pill_border))
+                        .corner_radius(egui::CornerRadius::same(4))
+                        .inner_margin(egui::Margin::symmetric(6, 2))
+                        .show(right, |ui| {
+                            ui.label(
+                                RichText::new(&tc_str)
+                                    .monospace()
+                                    .small()
+                                    .color(primary_txt),
+                            );
+                        });
+
+                    // Audio ▾ Popover (Heterodyne + Carrier Hz + Volume)
+                    let audio_label = if pb.heterodyne_enabled {
+                        RichText::new("Audio").small().color(accent)
+                    } else {
+                        RichText::new("Audio").small()
+                    };
+                    right.menu_button(audio_label, |ui| {
+                        ui.label(RichText::new("Playback & Ultrasonic Mixer").strong().small());
+                        ui.separator();
+                        ui.checkbox(&mut pb.heterodyne_enabled, "Heterodyne Mixer (Het)");
+                        ui.add_enabled(
+                            pb.heterodyne_enabled,
+                            egui::DragValue::new(&mut pb.heterodyne_carrier_hz)
+                                .range(1_000.0..=150_000.0)
+                                .speed(250.0)
+                                .prefix("Carrier: ")
+                                .suffix(" Hz"),
+                        );
+                        ui.add(egui::Slider::new(&mut pb.volume, 0.0..=1.0).text("Volume"));
+                    });
+
+                    // Speed factor (1.00x)
+                    right
+                        .add(
+                            egui::DragValue::new(&mut pb.speed_factor)
+                                .range(0.05..=20.0)
+                                .speed(0.05)
+                                .fixed_decimals(2)
+                                .suffix("x"),
+                        )
+                        .on_hover_text("Playback speed / time-expansion factor");
+
+                    // Stop & Play transport buttons
+                    if right
+                        .button("■")
+                        .on_hover_text("Stop playback")
+                        .clicked()
+                    {
+                        tb_stop = true;
+                    }
+                    if right
+                        .button(RichText::new("▶").color(accent))
+                        .on_hover_text("Play active window (Space)")
+                        .clicked()
+                    {
+                        tb_play = true;
+                    }
+                },
+            );
         });
+
+        self.playback_settings = pb;
+        if tb_stop {
+            self.player.stop();
+        }
+        if tb_play {
+            self.play_range(self.view_start_sec, self.view_span_sec);
+        }
+        if tb_toggle_console {
+            self.dock_open = !self.dock_open;
+            self.dock_tab = BottomDockTab::Console;
+        }
+        if tb_toggle_settings {
+            self.show_settings_window = !self.show_settings_window;
+        }
 
         // =========================================================================
         // KEYBOARD SHORTCUTS CHEAT-SHEET MODAL (? or F1)
@@ -1560,8 +1767,10 @@ impl eframe::App for AquaSonicApp {
         // =========================================================================
         // LEFT SCIENTIFIC CONTROL SIDEBAR (All Triton Remoras + PAMGuard + Calibration + Exports)
         // =========================================================================
-        if self.show_sidebar { egui::SidePanel::left("studio_sidebar").default_width(305.0).resizable(true).show(ctx, |ui| {
+        if self.show_sidebar { egui::SidePanel::left("studio_sidebar").default_width(296.0).resizable(true).show(ctx, |ui| {
+            ui.spacing_mut().slider_width = 160.0;
             egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.spacing_mut().slider_width = 160.0;
                 if let Some(ref pg) = self.pager {
                     if pg.source.meta.is_lossy {
                         egui::Frame::new().fill(Color32::from_rgb(95, 28, 22)).corner_radius(egui::CornerRadius::same(4)).inner_margin(6.0).show(ui, |ui| {
@@ -1575,21 +1784,24 @@ impl eframe::App for AquaSonicApp {
                     RichText::new("DISPLAY & SPECTROGRAM")
                         .small()
                         .strong()
-                        .color(Color32::from_rgb(138, 156, 178)),
+                        .color(secondary_txt),
                 );
                 egui::CollapsingHeader::new("Display, Colormap & Spectrogram")
                     .default_open(true)
                     .show(ui, |ui| {
+                    ui.spacing_mut().slider_width = 160.0;
                     if let Some(ref pg) = self.pager {
                         let dur = pg.source.meta.duration_sec.max(0.1);
                         ui.horizontal(|ui| {
-                            if ui.button("◀ Prev").clicked() { self.view_start_sec = (self.view_start_sec - self.view_span_sec * 0.8).max(0.0); self.dirty_dsp = true; }
+                            if ui.button("Prev").clicked() { self.view_start_sec = (self.view_start_sec - self.view_span_sec * 0.8).max(0.0); self.dirty_dsp = true; }
                             if ui.button("Next ▶").clicked() { self.view_start_sec = (self.view_start_sec + self.view_span_sec * 0.8).min((dur - self.view_span_sec).max(0.0)); self.dirty_dsp = true; }
                         });
-                        if ui.add(egui::Slider::new(&mut self.view_span_sec, 0.05..=dur.min(300.0)).text("Window (s)")).changed() { self.dirty_dsp = true; }
+                        ui.label(RichText::new("Window (s)").small().color(secondary_txt));
+                        if ui.add(egui::Slider::new(&mut self.view_span_sec, 0.05..=dur.min(300.0))).changed() { self.dirty_dsp = true; }
                         if pg.source.meta.num_channels > 1 {
                             let max_ch = (pg.source.meta.num_channels - 1) as usize;
-                            if ui.add(egui::Slider::new(&mut self.active_channel, 0..=max_ch).text("Channel")).changed() {
+                            ui.label(RichText::new("Channel").small().color(secondary_txt));
+                            if ui.add(egui::Slider::new(&mut self.active_channel, 0..=max_ch)).changed() {
                                 self.mipmap = WaveformMipmap::build_streaming(&pg.source, self.active_channel).ok();
                                 self.dirty_dsp = true;
                             }
@@ -1602,16 +1814,21 @@ impl eframe::App for AquaSonicApp {
                     });
                     if ui.checkbox(&mut self.log_freq, "Log Frequency Axis").changed() { self.dirty_textures = true; }
                     ui.checkbox(&mut self.show_harmonics, "Harmonics (1x-5x)");
-                    if ui.add(egui::Slider::new(&mut self.min_db, -150.0..=150.0).text("Min dB")).changed() { self.dirty_textures = true; }
-                    if ui.add(egui::Slider::new(&mut self.max_db, -120.0..=200.0).text("Max dB")).changed() { self.dirty_textures = true; }
-                    if ui.add(egui::Slider::new(&mut self.brightness_db, -50.0..=50.0).text("Brightness")).changed() { self.dirty_textures = true; }
-                    if ui.add(egui::Slider::new(&mut self.contrast_pct, 25.0..=300.0).text("Contrast %")).changed() { self.dirty_textures = true; }
+                    ui.label(RichText::new("Min dB").small().color(secondary_txt));
+                    if ui.add(egui::Slider::new(&mut self.min_db, -150.0..=150.0)).changed() { self.dirty_textures = true; }
+                    ui.label(RichText::new("Max dB").small().color(secondary_txt));
+                    if ui.add(egui::Slider::new(&mut self.max_db, -120.0..=200.0)).changed() { self.dirty_textures = true; }
+                    ui.label(RichText::new("Brightness (dB)").small().color(secondary_txt));
+                    if ui.add(egui::Slider::new(&mut self.brightness_db, -50.0..=50.0)).changed() { self.dirty_textures = true; }
+                    ui.label(RichText::new("Contrast (%)").small().color(secondary_txt));
+                    if ui.add(egui::Slider::new(&mut self.contrast_pct, 25.0..=300.0)).changed() { self.dirty_textures = true; }
                     egui::ComboBox::from_label("NFFT").selected_text(format!("{}", self.spec_cfg.nfft)).show_ui(ui, |ui| {
                         for n in [256usize, 512, 1024, 2048, 4096, 8192] {
                             if ui.selectable_value(&mut self.spec_cfg.nfft, n, format!("{}", n)).changed() { self.dirty_dsp = true; }
                         }
                     });
-                    if ui.add(egui::Slider::new(&mut self.spec_cfg.overlap_pct, 0.0..=95.0).text("Overlap %")).changed() { self.dirty_dsp = true; }
+                    ui.label(RichText::new("Overlap (%)").small().color(secondary_txt));
+                    if ui.add(egui::Slider::new(&mut self.spec_cfg.overlap_pct, 0.0..=95.0)).changed() { self.dirty_dsp = true; }
                     egui::ComboBox::from_label("Window").selected_text(format!("{:?}", self.spec_cfg.window)).show_ui(ui, |ui| {
                         for w in [WindowKind::TritonHanning, WindowKind::HannSymmetric, WindowKind::Hamming, WindowKind::BlackmanHarris, WindowKind::Rectangular] {
                             if ui.selectable_value(&mut self.spec_cfg.window, w, format!("{:?}", w)).changed() { self.dirty_dsp = true; }
@@ -1626,18 +1843,19 @@ impl eframe::App for AquaSonicApp {
                         RichText::new("SIGNAL CONDITIONING")
                             .small()
                             .strong()
-                            .color(Color32::from_rgb(138, 156, 178)),
+                            .color(secondary_txt),
                     );
                     if self.filter_kind != UiFilterKind::Off {
                         ui.label(
                             RichText::new("• ACTIVE")
                                 .small()
                                 .strong()
-                                .color(Color32::from_rgb(45, 212, 191)),
+                                .color(accent),
                         );
                     }
                 });
                 ui.collapsing("Real-Time Zero-Phase Filter", |ui| {
+                    ui.spacing_mut().slider_width = 160.0;
                     let prev = self.filter_kind;
                     egui::ComboBox::from_label("Mode").selected_text(format!("{:?}", self.filter_kind)).show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.filter_kind, UiFilterKind::Off, "Off");
@@ -1651,7 +1869,8 @@ impl eframe::App for AquaSonicApp {
                     if self.filter_kind != UiFilterKind::Off {
                         if ui.add(egui::DragValue::new(&mut self.filter_low_hz).range(1.0..=nyq).prefix("Low Hz: ")).changed() { self.dirty_dsp = true; }
                         if ui.add(egui::DragValue::new(&mut self.filter_high_hz).range(2.0..=nyq).prefix("High Hz: ")).changed() { self.dirty_dsp = true; }
-                        if ui.add(egui::Slider::new(&mut self.filter_order, 16..=256).text("Order")).changed() { self.dirty_dsp = true; }
+                        ui.label(RichText::new("Filter Order").small().color(secondary_txt));
+                        if ui.add(egui::Slider::new(&mut self.filter_order, 16..=256)).changed() { self.dirty_dsp = true; }
                     }
                 });
 
@@ -1755,13 +1974,16 @@ impl eframe::App for AquaSonicApp {
                     RichText::new("ARCHIVAL EXPORTS & REPRODUCIBILITY")
                         .small()
                         .strong()
-                        .color(Color32::from_rgb(138, 156, 178)),
+                        .color(secondary_txt),
                 );
                 if ui
-                    .button(
-                        RichText::new("Export Reproducibility Pack (.zip)")
-                            .strong()
-                            .color(Color32::from_rgb(125, 245, 210)),
+                    .add_sized(
+                        [ui.available_width(), 28.0],
+                        egui::Button::new(
+                            RichText::new("Export Reproducibility Pack (.zip)")
+                                .strong()
+                                .color(primary_txt),
+                        ),
                     )
                     .on_hover_text("Bundles 7 journal-ready artifacts (session settings, Raven TSV, CSV, JSON, Verification Certificate PDF/JSON, BibTeX)")
                     .clicked()
@@ -1909,7 +2131,7 @@ impl eframe::App for AquaSonicApp {
         }
 
         if self.dock_open {
-            egui::TopBottomPanel::bottom("studio_bottom_dock").resizable(true).default_height(195.0).min_height(110.0).show(ctx, |ui| {
+            egui::TopBottomPanel::bottom("studio_bottom_dock").resizable(true).default_height(125.0).min_height(90.0).show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.dock_tab, BottomDockTab::Console, "Diagnostics & Error Console");
                     ui.selectable_value(&mut self.dock_tab, BottomDockTab::SelectionTable, format!("Selection Table ({})", self.selections.len()));
@@ -2106,133 +2328,161 @@ impl AquaSonicApp {
         let mut demo_clicked = false;
         let mut selftest_clicked = false;
 
+        let is_dark = ui.visuals().dark_mode;
+        let primary_txt = if is_dark {
+            Color32::from_rgb(241, 245, 249) // #F1F5F9
+        } else {
+            Color32::from_rgb(15, 23, 42)
+        };
+        let secondary_txt = if is_dark {
+            Color32::from_rgb(148, 163, 184) // #94A3B8
+        } else {
+            Color32::from_rgb(71, 85, 105)
+        };
+        let card_fill = if is_dark {
+            Color32::from_rgb(19, 25, 36) // #131924
+        } else {
+            Color32::from_rgb(255, 255, 255)
+        };
+        let card_border = if is_dark {
+            Color32::from_rgb(38, 50, 69) // #263245
+        } else {
+            Color32::from_rgb(203, 213, 225)
+        };
+
         egui::ScrollArea::vertical().show(ui, |ui| {
             let avail_h = ui.available_height();
-            ui.add_space(((avail_h - 460.0) * 0.25).clamp(16.0, 72.0));
+            ui.add_space(((avail_h - 430.0) * 0.25).clamp(16.0, 64.0));
 
             ui.vertical_centered(|ui| {
-                // Centered AquaSonic Emblem + Drag-and-Drop Ring
-                let (ring_rect, _) = ui.allocate_exact_size(egui::vec2(124.0, 124.0), egui::Sense::hover());
-                let p = ui.painter_at(ring_rect);
-                let c = ring_rect.center();
-                let r = 56.0_f32;
+                // Minimalist AquaSonic resonant-crest wave hero emblem matching assets/logo.svg
+                crate::icon::draw_hero_logo(ui, 88.0, accent);
 
-                // Crisp concentric sonar & drag-and-drop ring
-                p.circle_filled(c, r, Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 18));
-                p.circle_stroke(c, r, egui::Stroke::new(2.0_f32, accent));
-                p.circle_stroke(
-                    c,
-                    r - 11.0,
-                    egui::Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 120)),
-                );
-                // Acoustic waveform bars inside emblem
-                let bars = [0.28_f32, 0.52, 0.85, 0.62, 0.96, 0.58, 0.78, 0.42, 0.25];
-                let bar_w = 5.0;
-                let gap = 3.5;
-                let total_w = bars.len() as f32 * bar_w + (bars.len() - 1) as f32 * gap;
-                let x0 = c.x - total_w * 0.5;
-                for (i, &h_frac) in bars.iter().enumerate() {
-                    let bh = h_frac * 44.0;
-                    let bx = x0 + i as f32 * (bar_w + gap);
-                    let brect = egui::Rect::from_center_size(
-                        egui::pos2(bx + bar_w * 0.5, c.y),
-                        egui::vec2(bar_w, bh),
-                    );
-                    p.rect_filled(brect, egui::CornerRadius::same(2), accent);
-                }
-
-                ui.add_space(10.0);
+                ui.add_space(12.0);
                 ui.label(
                     RichText::new("AquaSonic v1.0.0 (2027)")
                         .strong()
-                        .size(24.0)
-                        .color(accent),
+                        .size(23.0)
+                        .color(primary_txt),
                 );
+                ui.add_space(3.0);
                 ui.label(
                     RichText::new(
                         "MATLAB-Independent Rust Bioacoustics & Marine PAM Workstation • ISO 18405 Verified",
                     )
                     .size(13.0)
-                    .weak(),
+                    .color(secondary_txt),
                 );
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "Drag & Drop any .wav, .x.wav, .flac, .mp3, .ogg, .ltsa, .ltsa64, or .tf calibration file anywhere onto this window",
+                        "Drag & drop any .wav, .x.wav, .flac, .mp3, .ogg, .ltsa, .ltsa64, or .tf file anywhere onto this window",
                     )
                     .small()
-                    .color(Color32::from_rgb(148, 163, 184)),
+                    .color(secondary_txt),
                 );
             });
 
-            ui.add_space(18.0);
+            ui.add_space(20.0);
 
-            // 3 Quick-Start Cards
+            // 3 Unified Monochrome Dark Slate Action Cards — Exact Equal Height (172 px), Bottom-Aligned Buttons
             let max_w = ui.available_width().min(860.0);
             let side_pad = ((ui.available_width() - max_w) * 0.5).max(8.0);
+            let cards: [(&str, &str, &str); 3] = [
+                (
+                    "Open Audio / LTSA / .tf",
+                    "Inspect WAV, RF64, Scripps .x.wav, FLAC, OGG, MP3, Triton .ltsa, .ltsa64, or .tf hydrophone transfer functions.",
+                    "Browse Local File...",
+                ),
+                (
+                    "Load Real Demo Clip",
+                    "Explore DCLDE 2011 Bottlenose Dolphin (192 kHz WAV), Cape Cod Stereo Whale (FLAC), or Forest Bird Chorus (OGG).",
+                    "▶ Load Dolphin 192 kHz",
+                ),
+                (
+                    "Gold-Standard Self-Test",
+                    "Verify 8 live physics, ISO 18405 calibration, zero-phase filter, detector & ONNX parity checks directly on this machine.",
+                    "▶ Run Self-Verification",
+                ),
+            ];
+
             ui.horizontal(|ui| {
                 ui.add_space(side_pad);
-                ui.allocate_ui(egui::vec2(max_w, 168.0), |ui| {
+                ui.allocate_ui(egui::vec2(max_w, 176.0), |ui| {
                     ui.columns(3, |cols| {
-                        // Card 1: Open Any Audio / LTSA / .tf
-                        egui::Frame::new()
-                            .fill(cols[0].visuals().faint_bg_color)
-                            .stroke(egui::Stroke::new(1.1_f32, accent))
-                            .corner_radius(egui::CornerRadius::same(8))
-                            .inner_margin(12.0)
-                            .show(&mut cols[0], |ui| {
-                                ui.label(RichText::new("1. Open Any Audio / LTSA / .tf").strong().size(14.0).color(accent));
-                                ui.add_space(4.0);
-                                ui.label(
-                                    RichText::new("Inspect WAV, RF64, Scripps .x.wav, FLAC, OGG, MP3, Triton .ltsa, .ltsa64, or .tf hydrophone transfer functions.")
-                                        .small()
-                                        .weak(),
-                                );
-                                ui.add_space(10.0);
-                                if ui.button(RichText::new("▶ Browse Local File...").strong()).clicked() {
-                                    open_clicked = true;
-                                }
-                            });
+                        for (idx, (title, body, btn_label)) in cards.iter().enumerate() {
+                            let col_ui = &mut cols[idx];
+                            let card_size = egui::vec2(col_ui.available_width(), 172.0);
+                            let (card_rect, card_resp) =
+                                col_ui.allocate_exact_size(card_size, egui::Sense::hover());
+                            let hovered =
+                                card_resp.hovered() || col_ui.rect_contains_pointer(card_rect);
+                            let stroke_col = if hovered { accent } else { card_border };
 
-                        // Card 2: Load Real Demo Recording
-                        egui::Frame::new()
-                            .fill(cols[1].visuals().faint_bg_color)
-                            .stroke(egui::Stroke::new(1.1_f32, Color32::from_rgb(45, 212, 191)))
-                            .corner_radius(egui::CornerRadius::same(8))
-                            .inner_margin(12.0)
-                            .show(&mut cols[1], |ui| {
-                                ui.label(RichText::new("2. Load Real Demo Recording").strong().size(14.0).color(Color32::from_rgb(45, 212, 191)));
-                                ui.add_space(4.0);
-                                ui.label(
-                                    RichText::new("Explore DCLDE 2011 Bottlenose Dolphin (192 kHz WAV), Cape Cod Stereo Whale (FLAC), or Forest Bird Chorus (OGG).")
-                                        .small()
-                                        .weak(),
-                                );
-                                ui.add_space(10.0);
-                                if ui.button(RichText::new("▶ Load Dolphin 192 kHz Demo").strong()).clicked() {
-                                    demo_clicked = true;
-                                }
-                            });
+                            let painter = col_ui.painter_at(card_rect);
+                            painter.rect_filled(
+                                card_rect,
+                                egui::CornerRadius::same(8),
+                                card_fill,
+                            );
+                            painter.rect_stroke(
+                                card_rect,
+                                egui::CornerRadius::same(8),
+                                egui::Stroke::new(1.0_f32, stroke_col),
+                                egui::StrokeKind::Inside,
+                            );
 
-                        // Card 3: Run Live Gold-Standard Self-Test
-                        egui::Frame::new()
-                            .fill(cols[2].visuals().faint_bg_color)
-                            .stroke(egui::Stroke::new(1.1_f32, Color32::from_rgb(74, 222, 128)))
-                            .corner_radius(egui::CornerRadius::same(8))
-                            .inner_margin(12.0)
-                            .show(&mut cols[2], |ui| {
-                                ui.label(RichText::new("3. Run Live Gold-Standard Self-Test").strong().size(14.0).color(Color32::from_rgb(74, 222, 128)));
-                                ui.add_space(4.0);
-                                ui.label(
-                                    RichText::new("Verify 8 live physics, ISO 18405 calibration, zero-phase filter, detector & ONNX parity checks directly on this machine.")
-                                        .small()
-                                        .weak(),
-                                );
-                                ui.add_space(10.0);
-                                if ui.button(RichText::new("▶ Verify & Generate Certificate").strong()).clicked() {
-                                    selftest_clicked = true;
+                            let inner_rect = card_rect.shrink(14.0);
+                            let mut clicked = false;
+                            col_ui.allocate_new_ui(
+                                egui::UiBuilder::new().max_rect(inner_rect),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(*title)
+                                            .strong()
+                                            .size(14.5)
+                                            .color(primary_txt),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(*body)
+                                                .size(12.0)
+                                                .color(secondary_txt),
+                                        )
+                                        .wrap(),
+                                    );
+
+                                    // Bottom-aligned centered full-width action button on exact same baseline
+                                    ui.with_layout(
+                                        egui::Layout::bottom_up(egui::Align::Center),
+                                        |ui| {
+                                            let btn = egui::Button::new(
+                                                RichText::new(*btn_label)
+                                                    .strong()
+                                                    .size(12.5)
+                                                    .color(if hovered { accent } else { primary_txt }),
+                                            )
+                                            .corner_radius(egui::CornerRadius::same(5));
+                                            if ui
+                                                .add_sized([ui.available_width(), 30.0], btn)
+                                                .clicked()
+                                            {
+                                                clicked = true;
+                                            }
+                                        },
+                                    );
+                                },
+                            );
+
+                            if clicked {
+                                match idx {
+                                    0 => open_clicked = true,
+                                    1 => demo_clicked = true,
+                                    _ => selftest_clicked = true,
                                 }
-                            });
+                            }
+                        }
                     });
                 });
             });
@@ -2245,7 +2495,7 @@ impl AquaSonicApp {
                     )
                     .monospace()
                     .small()
-                    .weak(),
+                    .color(secondary_txt),
                 );
             });
         });
@@ -2571,6 +2821,9 @@ impl AquaSonicApp {
         match self.provenance_hub.render(ui, ctx, &self.log, accent, is_detached) {
             ProvenanceHubAction::PopOutHub => {
                 self.detached.gold_standard = true;
+            }
+            ProvenanceHubAction::OpenTutorialPdf => {
+                let _ = open_doc_pdf(TUTORIAL_PDF_NAME, &self.log);
             }
             ProvenanceHubAction::OpenDossierPdf => {
                 let _ = open_doc_pdf(DOSSIER_PDF_NAME, &self.log);

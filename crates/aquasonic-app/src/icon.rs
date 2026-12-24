@@ -115,3 +115,120 @@ pub fn draw_toolbar_logo(ui: &mut Ui, accent: Color32) {
     let _ = Rect::NOTHING;
     p.circle_filled(crest, 1.8, Color32::from_rgb(224, 242, 254));
 }
+
+/// Evaluate a cubic Bezier curve at parameter `t` in `[0, 1]`.
+fn cubic_bezier(p0: Pos2, p1: Pos2, p2: Pos2, p3: Pos2, t: f32) -> Pos2 {
+    let u = 1.0 - t;
+    let uu = u * u;
+    let tt = t * t;
+    let uuu = uu * u;
+    let ttt = tt * t;
+    Pos2::new(
+        uuu * p0.x + 3.0 * uu * t * p1.x + 3.0 * u * tt * p2.x + ttt * p3.x,
+        uuu * p0.y + 3.0 * uu * t * p1.y + 3.0 * u * tt * p2.y + ttt * p3.y,
+    )
+}
+
+type CubicSeg = ((f32, f32), (f32, f32), (f32, f32));
+
+/// Sample a multi-segment cubic Bezier path specified in 256×256 SVG coordinates onto `rect`.
+fn sample_svg_cubic_path(rect: Rect, start: (f32, f32), segments: &[CubicSeg], steps_per_seg: usize) -> Vec<Pos2> {
+    let map = |(x, y): (f32, f32)| {
+        Pos2::new(
+            rect.left() + (x / 256.0) * rect.width(),
+            rect.top() + (y / 256.0) * rect.height(),
+        )
+    };
+    let mut pts = Vec::with_capacity(segments.len() * steps_per_seg + 1);
+    let mut cur = map(start);
+    pts.push(cur);
+    for &(c1, c2, end) in segments {
+        let p1 = map(c1);
+        let p2 = map(c2);
+        let p3 = map(end);
+        for s in 1..=steps_per_seg {
+            let t = s as f32 / steps_per_seg as f32;
+            pts.push(cubic_bezier(cur, p1, p2, p3, t));
+        }
+        cur = p3;
+    }
+    pts
+}
+
+/// Draw the minimalist AquaSonic resonant-crest wave hero emblem matching `assets/logo.svg`.
+pub fn draw_hero_logo(ui: &mut Ui, size: f32, accent: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+
+    // Outer dark slate squircle badge matching assets/logo.svg
+    let badge = rect.shrink(size * 0.045);
+    let radius = (size * 0.21).round().clamp(8.0, 28.0) as u8;
+    p.rect_filled(badge, egui::CornerRadius::same(radius), Color32::from_rgb(11, 19, 34));
+    p.rect_stroke(
+        badge,
+        egui::CornerRadius::same(radius),
+        Stroke::new((size * 0.018).clamp(1.2, 2.2), Color32::from_rgb(30, 58, 95)),
+        egui::StrokeKind::Inside,
+    );
+
+    // Subtle concentric sonar ring
+    p.circle_stroke(
+        rect.center(),
+        size * 0.296,
+        Stroke::new(
+            (size * 0.012).clamp(1.0, 1.8),
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 42),
+        ),
+    );
+
+    // Soft harmonic echo wave (SVG path 1)
+    let soft_pts = sample_svg_cubic_path(
+        rect,
+        (44.0, 138.0),
+        &[
+            ((72.0, 138.0), (86.0, 92.0), (114.0, 92.0)),
+            ((142.0, 92.0), (146.0, 168.0), (174.0, 168.0)),
+            ((194.0, 168.0), (202.0, 142.0), (214.0, 138.0)),
+        ],
+        18,
+    );
+    p.add(egui::Shape::line(
+        soft_pts,
+        Stroke::new(
+            (size * 0.036).clamp(1.8, 4.2),
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 72),
+        ),
+    ));
+
+    // Primary resonant acoustic crest wave (SVG path 2)
+    let main_pts = sample_svg_cubic_path(
+        rect,
+        (42.0, 134.0),
+        &[
+            ((74.0, 134.0), (86.0, 64.0), (120.0, 64.0)),
+            ((154.0, 64.0), (152.0, 184.0), (184.0, 184.0)),
+            ((200.0, 184.0), (206.0, 154.0), (216.0, 144.0)),
+        ],
+        20,
+    );
+    p.add(egui::Shape::line(
+        main_pts,
+        Stroke::new((size * 0.052).clamp(2.4, 5.5), accent),
+    ));
+
+    // Crisp sonar pulse dot at the acoustic crest (120, 64)
+    let crest = Pos2::new(
+        rect.left() + (120.0 / 256.0) * rect.width(),
+        rect.top() + (64.0 / 256.0) * rect.height(),
+    );
+    p.circle_filled(
+        crest,
+        (size * 0.052).clamp(3.0, 6.0),
+        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 55),
+    );
+    p.circle_filled(
+        crest,
+        (size * 0.034).clamp(2.2, 4.0),
+        Color32::from_rgb(224, 242, 254),
+    );
+}

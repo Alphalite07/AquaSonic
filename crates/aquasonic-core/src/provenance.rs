@@ -64,6 +64,12 @@ pub struct ValidationMetric {
     pub tolerance: String,
     pub runtime_ms: String,
     pub status: String,
+    #[serde(default)]
+    pub why_chosen: String,
+    #[serde(default)]
+    pub reference_authority: String,
+    #[serde(default)]
+    pub researcher_guarantee: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +142,23 @@ mod tests {
         assert!(!prov.datasets.is_empty());
         assert!(!prov.methodology.is_empty());
         assert!(!prov.validation_results.is_empty());
+        for vm in &prov.validation_results {
+            assert!(
+                !vm.why_chosen.trim().is_empty(),
+                "ValidationMetric '{}' missing why_chosen",
+                vm.id
+            );
+            assert!(
+                !vm.reference_authority.trim().is_empty(),
+                "ValidationMetric '{}' missing reference_authority",
+                vm.id
+            );
+            assert!(
+                !vm.researcher_guarantee.trim().is_empty(),
+                "ValidationMetric '{}' missing researcher_guarantee",
+                vm.id
+            );
+        }
         assert!(prov.references.len() >= 45);
 
         let mut ref_ids = HashSet::new();

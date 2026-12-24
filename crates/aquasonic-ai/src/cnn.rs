@@ -8,6 +8,10 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+fn default_batch_size() -> usize {
+    16
+}
+
 /// Full Multi-Band 2D Spectrogram CNN Trainer config (supports 10 Hz blue whales to 250 kHz dolphins/bats!).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpecCnnConfig {
@@ -16,6 +20,8 @@ pub struct SpecCnnConfig {
     pub c1: usize,        // conv1 output channels (e.g. 8 or 16)
     pub c2: usize,        // conv2 output channels (e.g. 16 or 32)
     pub epochs: usize,
+    #[serde(default = "default_batch_size")]
+    pub batch_size: usize,
     pub learning_rate: f32,
     pub weight_decay: f32,
     pub spec_augment: bool,
@@ -31,6 +37,7 @@ impl Default for SpecCnnConfig {
             c1: 8,
             c2: 16,
             epochs: 25,
+            batch_size: default_batch_size(),
             learning_rate: 0.006,
             weight_decay: 1e-4,
             spec_augment: true,
@@ -300,7 +307,7 @@ fn augment_patch(
     out
 }
 
-fn sample_grads(model: &SpecCnnModel, patch: &[f32], target: usize) -> Grads {
+fn sample_grads(model: &SpecCnnModel, patch: &[f32], target: usize, sample_weight: f32) -> Grads {
     let h = model.in_height;
     let w = model.in_width;
     let ph = h / 2;
@@ -308,7 +315,7 @@ fn sample_grads(model: &SpecCnnModel, patch: &[f32], target: usize) -> Grads {
     let nc = model.labels.len();
     let cache = model.forward_with_cache(patch);
 
-    let loss = -cache.probs[target].max(1e-12).ln();
+    let loss = -cache.probs[target].max(1e-12).ln() * sample_weight;
     let pred = cache
         .probs
         .iter()
@@ -317,9 +324,9 @@ fn sample_grads(model: &SpecCnnModel, patch: &[f32], target: usize) -> Grads {
         .map(|(k, _)| k)
         .unwrap_or(0);
 
-    // 1. d_logits & FC backward
-    let mut d_logits = cache.probs.clone();
-    d_logits[target] -= 1.0;
+    // 1. d_logits & FC backward (class-weighted cross-entropy)
+    let mut d_logits: Vec<f32> = cache.probs.iter().map(|&p| p * sample_weight).collect();
+    d_logits[target] -= sample_weight;
 
     let mut g_fc_w = vec![0.0f32; model.fc_w.len()];
     let mut g_fc_b = vec![0.0f32; nc];
@@ -531,72 +538,107 @@ pub fn train_spec_cnn(
     let eval_y = if val_y.is_empty() { train_y } else { val_y };
     let mut history = Vec::with_capacity(cfg.epochs);
 
+    // Inverse-frequency class weights for imbalanced bioacoustic species
+    let mut counts = vec![0usize; nc];
+    for &y in train_y {
+        if y < nc {
+            counts[y] += 1;
+        }
+    }
+    let n_train = train_patches.len();
+    let n_f = n_train as f32;
+    let class_weights: Vec<f32> = (0..nc)
+        .map(|c| {
+            if counts[c] > 0 {
+                (n_f / (nc as f32 * counts[c] as f32)).clamp(0.25, 4.0)
+            } else {
+                1.0
+            }
+        })
+        .collect();
+    let batch_size = cfg.batch_size.clamp(1, n_train);
+
     for epoch in 0..cfg.epochs {
         let prog = epoch as f32 / cfg.epochs.max(1) as f32;
         let lr =
             cfg.learning_rate * (0.15 + 0.85 * 0.5 * (1.0 + (std::f32::consts::PI * prog).cos()));
 
-        // Parallel forward + exact backprop across training samples using Rayon (sequential on wasm32)
-        #[cfg(not(target_arch = "wasm32"))]
-        let sample_iter = (0..train_patches.len()).into_par_iter();
-        #[cfg(target_arch = "wasm32")]
-        let sample_iter = 0..train_patches.len();
-        let per_sample: Vec<Grads> = sample_iter
-            .map(|idx| {
-                let sample_seed = cfg.seed.wrapping_add((epoch as u64) * 9973 + idx as u64);
-                let patch = augment_patch(
-                    &train_patches[idx],
-                    h,
-                    w,
-                    sample_seed,
-                    cfg.spec_augment,
-                    cfg.noise_std,
-                );
-                let target = train_y[idx];
-                sample_grads(&model, &patch, target)
-            })
-            .collect();
+        // Deterministic per-epoch Fisher-Yates shuffle
+        let mut indices: Vec<usize> = (0..n_train).collect();
+        let mut shuf_state = cfg.seed ^ (epoch as u64);
+        for i in (1..n_train).rev() {
+            shuf_state = shuf_state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let j = ((shuf_state >> 33) as usize) % (i + 1);
+            indices.swap(i, j);
+        }
 
-        // Average gradients & update via AdamW
-        let n_f = train_patches.len() as f32;
-        let mut c1w = vec![0.0f32; model.conv1_w.len()];
-        let mut c1b = vec![0.0f32; model.conv1_b.len()];
-        let mut c2w = vec![0.0f32; model.conv2_w.len()];
-        let mut c2b = vec![0.0f32; model.conv2_b.len()];
-        let mut fcw = vec![0.0f32; model.fc_w.len()];
-        let mut fcb = vec![0.0f32; model.fc_b.len()];
         let mut t_loss = 0.0f32;
         let mut t_ok = 0usize;
 
-        for g in per_sample {
-            t_loss += g.loss / n_f;
-            t_ok += g.correct;
-            for (a, b) in c1w.iter_mut().zip(g.conv1_w) {
-                *a += b / n_f;
-            }
-            for (a, b) in c1b.iter_mut().zip(g.conv1_b) {
-                *a += b / n_f;
-            }
-            for (a, b) in c2w.iter_mut().zip(g.conv2_w) {
-                *a += b / n_f;
-            }
-            for (a, b) in c2b.iter_mut().zip(g.conv2_b) {
-                *a += b / n_f;
-            }
-            for (a, b) in fcw.iter_mut().zip(g.fc_w) {
-                *a += b / n_f;
-            }
-            for (a, b) in fcb.iter_mut().zip(g.fc_b) {
-                *a += b / n_f;
-            }
-        }
+        for batch in indices.chunks(batch_size) {
+            // Parallel forward + exact backprop across mini-batch samples using Rayon (sequential on wasm32)
+            #[cfg(not(target_arch = "wasm32"))]
+            let batch_iter = batch.par_iter().copied();
+            #[cfg(target_arch = "wasm32")]
+            let batch_iter = batch.iter().copied();
 
-        opt_c1w.step(&mut model.conv1_w, &c1w, lr, cfg.weight_decay);
-        opt_c1b.step(&mut model.conv1_b, &c1b, lr, 0.0);
-        opt_c2w.step(&mut model.conv2_w, &c2w, lr, cfg.weight_decay);
-        opt_c2b.step(&mut model.conv2_b, &c2b, lr, 0.0);
-        opt_fcw.step(&mut model.fc_w, &fcw, lr, cfg.weight_decay);
-        opt_fcb.step(&mut model.fc_b, &fcb, lr, 0.0);
+            let per_sample: Vec<Grads> = batch_iter
+                .map(|idx| {
+                    let sample_seed = cfg.seed.wrapping_add((epoch as u64) * 9973 + idx as u64);
+                    let patch = augment_patch(
+                        &train_patches[idx],
+                        h,
+                        w,
+                        sample_seed,
+                        cfg.spec_augment,
+                        cfg.noise_std,
+                    );
+                    let target = train_y[idx];
+                    sample_grads(&model, &patch, target, class_weights[target])
+                })
+                .collect();
+
+            // Average gradients over mini-batch & update via AdamW
+            let b_f = batch.len() as f32;
+            let mut c1w = vec![0.0f32; model.conv1_w.len()];
+            let mut c1b = vec![0.0f32; model.conv1_b.len()];
+            let mut c2w = vec![0.0f32; model.conv2_w.len()];
+            let mut c2b = vec![0.0f32; model.conv2_b.len()];
+            let mut fcw = vec![0.0f32; model.fc_w.len()];
+            let mut fcb = vec![0.0f32; model.fc_b.len()];
+
+            for g in per_sample {
+                t_loss += g.loss / n_f;
+                t_ok += g.correct;
+                for (a, b) in c1w.iter_mut().zip(g.conv1_w) {
+                    *a += b / b_f;
+                }
+                for (a, b) in c1b.iter_mut().zip(g.conv1_b) {
+                    *a += b / b_f;
+                }
+                for (a, b) in c2w.iter_mut().zip(g.conv2_w) {
+                    *a += b / b_f;
+                }
+                for (a, b) in c2b.iter_mut().zip(g.conv2_b) {
+                    *a += b / b_f;
+                }
+                for (a, b) in fcw.iter_mut().zip(g.fc_w) {
+                    *a += b / b_f;
+                }
+                for (a, b) in fcb.iter_mut().zip(g.fc_b) {
+                    *a += b / b_f;
+                }
+            }
+
+            opt_c1w.step(&mut model.conv1_w, &c1w, lr, cfg.weight_decay);
+            opt_c1b.step(&mut model.conv1_b, &c1b, lr, 0.0);
+            opt_c2w.step(&mut model.conv2_w, &c2w, lr, cfg.weight_decay);
+            opt_c2b.step(&mut model.conv2_b, &c2b, lr, 0.0);
+            opt_fcw.step(&mut model.fc_w, &fcw, lr, cfg.weight_decay);
+            opt_fcb.step(&mut model.fc_b, &fcb, lr, 0.0);
+        }
 
         // Validation evaluation
         let mut v_loss = 0.0f32;
@@ -668,7 +710,7 @@ mod grad_tests {
         let patch = &patches[1];
         let target = 1usize;
         let loss = |m: &SpecCnnModel| -m.predict_probs(patch)[target].max(1e-12).ln();
-        let grads = sample_grads(&model, patch, target);
+        let grads = sample_grads(&model, patch, target, 1.0);
         let eps = 1e-3f32;
         // conv1_w[0], conv2_w[5], fc_w[0]
         for (name, analytic, getset) in [

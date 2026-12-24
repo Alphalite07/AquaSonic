@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-AquaSonic v1.0.0 (2027) — Reproducible Publication-Grade Documentation Builder (PDF + DOCX)
+AquaSonic v1.0.0 (2027) — Reproducible Publication-Grade Documentation Builder (3 PDFs + DOCX)
 Builds in one command:
   1. `docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf` (from `docs/TUTORIAL_AND_COMPLETE_GUIDE.md`)
   2. `docs/AquaSonic_v1.0.0_Complete_Tutorial.docx` (from `docs/TUTORIAL_AND_COMPLETE_GUIDE.md`)
   3. `docs/AquaSonic_v1.0.0_Verification_Dossier.pdf` (from `docs/GOLD_STANDARD_VERIFICATION_DOSSIER.md`)
+  4. `docs/AquaSonic_v1.0.0_Engineering_Chronicle.pdf` (from `docs/COMPLETE_ENGINEERING_CHRONICLE.md`)
 """
 
 import base64
@@ -27,6 +28,9 @@ DOCX_PATH = DOCS / "AquaSonic_v1.0.0_Complete_Tutorial.docx"
 
 DOSSIER_MD_PATH = DOCS / "GOLD_STANDARD_VERIFICATION_DOSSIER.md"
 DOSSIER_PDF_PATH = DOCS / "AquaSonic_v1.0.0_Verification_Dossier.pdf"
+
+CHRONICLE_MD_PATH = DOCS / "COMPLETE_ENGINEERING_CHRONICLE.md"
+CHRONICLE_PDF_PATH = DOCS / "AquaSonic_v1.0.0_Engineering_Chronicle.pdf"
 
 
 def img_to_data_uri(img_path: Path) -> str:
@@ -220,6 +224,16 @@ BASE_CSS = """
     background: linear-gradient(155deg, #050b18 0%, #0a192f 52%, #0f294a 100%);
     border: 1.5px solid rgba(56, 189, 248, 0.35);
   }
+  .cover.chronicle {
+    background: linear-gradient(155deg, #090d16 0%, #111827 50%, #1e293b 100%);
+    border: 1.5px solid rgba(52, 211, 153, 0.38);
+  }
+  .cover.chronicle h1 { font-size: 24pt; color: #f8fafc; }
+  .cover.chronicle .kicker { color: #34d399; }
+  .cover.chronicle .pill {
+    background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.45);
+    color: #6ee7b7;
+  }
   .cover .kicker {
     font-size: 8.5pt;
     letter-spacing: 2.2px;
@@ -396,11 +410,63 @@ def build_dossier_html(md_text: str) -> str:
       <div class="kpi"><div class="val">7.105e-15 dB</div><div class="lbl">Welch PSD vs SciPy/Triton</div></div>
       <div class="kpi"><div class="val">1.421e-14 dB</div><div class="lbl">Real HARP .tf Parity</div></div>
       <div class="kpi"><div class="val">5.059e-12 dB</div><div class="lbl">ISO 18405 SPL / SEL</div></div>
-      <div class="kpi"><div class="val">8.941e-08</div><div class="lbl">ONNX Runtime Parity</div></div>
+      <div class="kpi"><div class="val">5.960e-08</div><div class="lbl">ONNX Runtime Parity</div></div>
     </div>
     <div class="meta-box">
       <strong>Author:</strong> Anbu Saravanan (ORCID: 0009-0009-1770-7700)<br/>
       <strong>Version:</strong> v1.0.0 (2027) &nbsp;|&nbsp; <strong>License:</strong> MIT &nbsp;|&nbsp; <strong>Audit Status:</strong> ALL CHECKS PASS<br/>
+      <strong>Zenodo DOI:</strong> <a href="https://doi.org/10.5281/zenodo.25562296">10.5281/zenodo.25562296</a><br/>
+      <strong>Repository:</strong> <a href="https://github.com/Alphalite07/AquaSonic">https://github.com/Alphalite07/AquaSonic</a><br/>
+      <strong>Live Web App:</strong> <a href="https://alphalite07.github.io/AquaSonic/">https://alphalite07.github.io/AquaSonic/</a>
+    </div>
+  </section>
+
+  <section class="toc">
+    <h2>Table of Contents</h2>
+    <ol>{toc_items}</ol>
+  </section>
+
+  <main>
+    {body_html}
+  </main>
+</body>
+</html>
+"""
+
+
+def build_chronicle_html(md_text: str) -> str:
+    body_html, toc = markdown_to_html_body(md_text)
+    logo_uri = img_to_data_uri(ASSETS / "logo.svg")
+    toc_items = "\n".join(
+        f'<li><a href="#{slug}">{html.escape(title)}</a></li>' for title, slug in toc
+    )
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<style>{BASE_CSS}</style>
+</head>
+<body>
+  <section class="cover chronicle">
+    <img src="{logo_uri}" alt="AquaSonic Logo"/>
+    <div class="kicker">Complete Engineering Chronicle &amp; Architectural Defense</div>
+    <h1>AquaSonic v1.0.0 (2027)<br/>Engineering Chronicle</h1>
+    <div class="sub">Origin, 15 Architectural Decisions, Chronological Audit History, 6 Visual Verification Benchmarks, Honest Limitations Registry &amp; Showcase Viva Q&amp;A</div>
+    <div>
+      <span class="pill">10-Crate Native Rust</span>
+      <span class="pill">66 Passing Tests</span>
+      <span class="pill">56 BibTeX References</span>
+      <span class="pill">15 ADR Defenses</span>
+    </div>
+    <div class="kpi-strip">
+      <div class="kpi"><div class="val">5.7x–25.5x</div><div class="lbl">Faster vs Python/SciPy</div></div>
+      <div class="kpi"><div class="val">3.7x–4.9x</div><div class="lbl">Less Peak RAM</div></div>
+      <div class="kpi"><div class="val">93.1% / 1.00</div><div class="lbl">2D CNN Acc / ROC-AUC</div></div>
+      <div class="kpi"><div class="val">7.105e-15 dB</div><div class="lbl">Triton / SciPy Parity</div></div>
+    </div>
+    <div class="meta-box">
+      <strong>Author:</strong> Anbu Saravanan (ORCID: 0009-0009-1770-7700)<br/>
+      <strong>Version:</strong> v1.0.0 (2027) &nbsp;|&nbsp; <strong>License:</strong> MIT &nbsp;|&nbsp; <strong>Verification:</strong> 20 Real-Data Benchmarks<br/>
       <strong>Zenodo DOI:</strong> <a href="https://doi.org/10.5281/zenodo.25562296">10.5281/zenodo.25562296</a><br/>
       <strong>Repository:</strong> <a href="https://github.com/Alphalite07/AquaSonic">https://github.com/Alphalite07/AquaSonic</a><br/>
       <strong>Live Web App:</strong> <a href="https://alphalite07.github.io/AquaSonic/">https://alphalite07.github.io/AquaSonic/</a>
@@ -532,9 +598,11 @@ def build_docx(md_text: str):
 def main():
     tutorial_md = MD_PATH.read_text(encoding="utf-8")
     dossier_md = DOSSIER_MD_PATH.read_text(encoding="utf-8")
+    chronicle_md = CHRONICLE_MD_PATH.read_text(encoding="utf-8")
 
     tutorial_html = build_tutorial_html(tutorial_md)
     dossier_html = build_dossier_html(dossier_md)
+    chronicle_html = build_chronicle_html(chronicle_md)
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -551,6 +619,13 @@ def main():
             DOSSIER_PDF_PATH,
             "AquaSonic v1.0.0 (2027) — Gold-Standard Verification Dossier",
             "_tmp_dossier_render.html",
+        )
+        render_pdf(
+            browser,
+            chronicle_html,
+            CHRONICLE_PDF_PATH,
+            "AquaSonic v1.0.0 (2027) — Complete Engineering Chronicle",
+            "_tmp_chronicle_render.html",
         )
         browser.close()
 

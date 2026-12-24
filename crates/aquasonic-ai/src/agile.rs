@@ -5,12 +5,18 @@ use crate::onnx_runtime::softmax;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+fn default_batch_size() -> usize {
+    16
+}
+
 /// Raven-Intelligence-style Few-Shot "Agile Modeling" configuration (trains in < 1 s on CPU!).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgileTrainConfig {
     /// Hidden layer width (`0` = Linear Probe; `64` or `128` = 2-Layer ReLU MLP).
     pub hidden_dim: usize,
     pub epochs: usize,
+    #[serde(default = "default_batch_size")]
+    pub batch_size: usize,
     pub learning_rate: f32,
     pub weight_decay: f32,
     pub label_smoothing: f32,
@@ -27,6 +33,7 @@ impl Default for AgileTrainConfig {
         Self {
             hidden_dim: 64,
             epochs: 80,
+            batch_size: default_batch_size(),
             learning_rate: 0.008,
             weight_decay: 1e-3,
             label_smoothing: 0.05,
@@ -308,162 +315,180 @@ pub fn train_agile_classifier(
     let eval_x = if val_x.is_empty() { train_x } else { val_x };
     let eval_y = if val_y.is_empty() { train_y } else { val_y };
 
+    let n_train = train_x.len();
+    let batch_size = cfg.batch_size.clamp(1, n_train);
+    let inv_n = 1.0 / n_train as f32;
+
     for epoch in 0..cfg.epochs {
         // Cosine annealing LR schedule
         let prog = epoch as f32 / cfg.epochs.max(1) as f32;
         let lr =
             cfg.learning_rate * (0.1 + 0.9 * 0.5 * (1.0 + (std::f32::consts::PI * prog).cos()));
 
-        let mut dw1 = w1.as_ref().map(|w| vec![0.0f32; w.len()]);
-        let mut db1 = b1.as_ref().map(|b| vec![0.0f32; b.len()]);
-        let mut dw_out = vec![0.0f32; w_out.len()];
-        let mut db_out = vec![0.0f32; b_out.len()];
+        // Deterministic per-epoch Fisher-Yates shuffle
+        let mut indices: Vec<usize> = (0..n_train).collect();
+        let mut shuf_rng = Rng(cfg.seed ^ (epoch as u64));
+        for i in (1..n_train).rev() {
+            let j = shuf_rng.next_usize(i + 1);
+            indices.swap(i, j);
+        }
 
         let mut train_loss = 0.0f32;
         let mut train_ok = 0usize;
-        let inv_n = 1.0 / train_x.len() as f32;
 
-        for idx in 0..train_x.len() {
-            // Optional Mixup augmentation
-            let (x_sample, target_probs, sample_w) =
-                if cfg.mixup_alpha > 0.0 && train_x.len() > 2 && rng.next_f32() < 0.5 {
-                    let j = rng.next_usize(train_x.len());
-                    // True Mixup: lambda ~ Beta(alpha, alpha), folded to >= 0.5
-                    let lam = rng.next_beta(cfg.mixup_alpha).max(0.5);
-                    let mut x_mix = vec![0.0f32; in_dim];
-                    for d in 0..in_dim {
-                        x_mix[d] = lam * train_x[idx][d] + (1.0 - lam) * train_x[j][d];
-                    }
-                    let smooth = cfg.label_smoothing;
-                    let mut tgt = vec![smooth / nc as f32; nc];
-                    tgt[train_y[idx]] += lam * (1.0 - smooth);
-                    tgt[train_y[j]] += (1.0 - lam) * (1.0 - smooth);
-                    let w =
-                        lam * class_weights[train_y[idx]] + (1.0 - lam) * class_weights[train_y[j]];
-                    (x_mix, tgt, w)
-                } else {
-                    let smooth = cfg.label_smoothing;
-                    let mut tgt = vec![smooth / nc as f32; nc];
-                    tgt[train_y[idx]] += 1.0 - smooth;
-                    (train_x[idx].clone(), tgt, class_weights[train_y[idx]])
-                };
+        for batch in indices.chunks(batch_size) {
+            let mut dw1 = w1.as_ref().map(|w| vec![0.0f32; w.len()]);
+            let mut db1 = b1.as_ref().map(|b| vec![0.0f32; b.len()]);
+            let mut dw_out = vec![0.0f32; w_out.len()];
+            let mut db_out = vec![0.0f32; b_out.len()];
+            let inv_b = 1.0 / batch.len() as f32;
 
-            // Forward
-            let (hid_pre, hid_act, drop_mask, logits) =
-                if let (Some(ref mw1), Some(ref mb1)) = (&w1, &b1) {
-                    let hid = mb1.len();
-                    let mut pre = mb1.clone();
-                    for (i, &xi) in x_sample.iter().enumerate().take(in_dim) {
-                        let r = i * hid;
-                        for (j, pre_j) in pre.iter_mut().enumerate().take(hid) {
-                            *pre_j += xi * mw1[r + j];
+            for &idx in batch {
+                // Optional Mixup augmentation
+                let (x_sample, target_probs, sample_w) =
+                    if cfg.mixup_alpha > 0.0 && n_train > 2 && rng.next_f32() < 0.5 {
+                        let j = rng.next_usize(n_train);
+                        // True Mixup: lambda ~ Beta(alpha, alpha), folded to >= 0.5
+                        let lam = rng.next_beta(cfg.mixup_alpha).max(0.5);
+                        let mut x_mix = vec![0.0f32; in_dim];
+                        for d in 0..in_dim {
+                            x_mix[d] = lam * train_x[idx][d] + (1.0 - lam) * train_x[j][d];
                         }
-                    }
-                    let mut act: Vec<f32> = pre.iter().map(|&v| v.max(0.0)).collect();
-                    let mut drop_mask = vec![1.0f32; act.len()];
-                    if cfg.dropout > 0.0 {
-                        let keep = 1.0 - cfg.dropout;
-                        for (v, m) in act.iter_mut().zip(drop_mask.iter_mut()) {
-                            if rng.next_f32() < keep {
-                                *v /= keep;
-                                *m = 1.0 / keep;
-                            } else {
-                                *v = 0.0;
-                                *m = 0.0;
+                        let smooth = cfg.label_smoothing;
+                        let mut tgt = vec![smooth / nc as f32; nc];
+                        tgt[train_y[idx]] += lam * (1.0 - smooth);
+                        tgt[train_y[j]] += (1.0 - lam) * (1.0 - smooth);
+                        let w = lam * class_weights[train_y[idx]]
+                            + (1.0 - lam) * class_weights[train_y[j]];
+                        (x_mix, tgt, w)
+                    } else {
+                        let smooth = cfg.label_smoothing;
+                        let mut tgt = vec![smooth / nc as f32; nc];
+                        tgt[train_y[idx]] += 1.0 - smooth;
+                        (train_x[idx].clone(), tgt, class_weights[train_y[idx]])
+                    };
+
+                // Forward
+                let (hid_pre, hid_act, drop_mask, logits) =
+                    if let (Some(ref mw1), Some(ref mb1)) = (&w1, &b1) {
+                        let hid = mb1.len();
+                        let mut pre = mb1.clone();
+                        for (i, &xi) in x_sample.iter().enumerate().take(in_dim) {
+                            let r = i * hid;
+                            for (j, pre_j) in pre.iter_mut().enumerate().take(hid) {
+                                *pre_j += xi * mw1[r + j];
                             }
                         }
-                    }
-                    let mut out = b_out.clone();
-                    for (j, &aj) in act.iter().enumerate().take(hid) {
+                        let mut act: Vec<f32> = pre.iter().map(|&v| v.max(0.0)).collect();
+                        let mut drop_mask = vec![1.0f32; act.len()];
+                        if cfg.dropout > 0.0 {
+                            let keep = 1.0 - cfg.dropout;
+                            for (v, m) in act.iter_mut().zip(drop_mask.iter_mut()) {
+                                if rng.next_f32() < keep {
+                                    *v /= keep;
+                                    *m = 1.0 / keep;
+                                } else {
+                                    *v = 0.0;
+                                    *m = 0.0;
+                                }
+                            }
+                        }
+                        let mut out = b_out.clone();
+                        for (j, &aj) in act.iter().enumerate().take(hid) {
+                            let r = j * nc;
+                            for (c, out_c) in out.iter_mut().enumerate().take(nc) {
+                                *out_c += aj * w_out[r + c];
+                            }
+                        }
+                        (Some(pre), Some(act), Some(drop_mask), out)
+                    } else {
+                        let mut out = b_out.clone();
+                        for (i, &xi) in x_sample.iter().enumerate().take(in_dim) {
+                            let r = i * nc;
+                            for (c, out_c) in out.iter_mut().enumerate().take(nc) {
+                                *out_c += xi * w_out[r + c];
+                            }
+                        }
+                        (None, None, None, out)
+                    };
+
+                let probs = softmax(&logits);
+                let mut loss = 0.0f32;
+                for c in 0..nc {
+                    loss -= target_probs[c] * probs[c].max(1e-12).ln();
+                }
+                train_loss += loss * sample_w * inv_n;
+
+                let pred_cls = probs
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.total_cmp(b.1))
+                    .map(|(k, _)| k)
+                    .unwrap_or(0);
+                if pred_cls == train_y[idx] {
+                    train_ok += 1;
+                }
+
+                // Backward: d_logits = sample_w * (probs - target_probs) / B
+                let d_logits: Vec<f32> = (0..nc)
+                    .map(|c| (probs[c] - target_probs[c]) * sample_w * inv_b)
+                    .collect();
+
+                if let (Some(ref pre), Some(ref act), Some(ref mut g_w1), Some(ref mut g_b1)) =
+                    (&hid_pre, &hid_act, &mut dw1, &mut db1)
+                {
+                    let hid = pre.len();
+                    let mut d_act = vec![0.0f32; hid];
+                    for j in 0..hid {
+                        let aj = act[j];
                         let r = j * nc;
-                        for (c, out_c) in out.iter_mut().enumerate().take(nc) {
-                            *out_c += aj * w_out[r + c];
+                        let mut back = 0.0;
+                        for c in 0..nc {
+                            dw_out[r + c] += aj * d_logits[c];
+                            back += w_out[r + c] * d_logits[c];
+                        }
+                        let mask = drop_mask.as_ref().map(|m| m[j]).unwrap_or(1.0);
+                        d_act[j] = if pre[j] > 0.0 { back * mask } else { 0.0 };
+                    }
+                    for c in 0..nc {
+                        db_out[c] += d_logits[c];
+                    }
+                    for j in 0..hid {
+                        g_b1[j] += d_act[j];
+                    }
+                    for (i, &xi) in x_sample.iter().enumerate().take(in_dim) {
+                        let r = i * hid;
+                        for (j, &da) in d_act.iter().enumerate().take(hid) {
+                            g_w1[r + j] += xi * da;
                         }
                     }
-                    (Some(pre), Some(act), Some(drop_mask), out)
                 } else {
-                    let mut out = b_out.clone();
+                    for c in 0..nc {
+                        db_out[c] += d_logits[c];
+                    }
                     for (i, &xi) in x_sample.iter().enumerate().take(in_dim) {
                         let r = i * nc;
-                        for (c, out_c) in out.iter_mut().enumerate().take(nc) {
-                            *out_c += xi * w_out[r + c];
+                        for (c, &dl) in d_logits.iter().enumerate().take(nc) {
+                            dw_out[r + c] += xi * dl;
                         }
                     }
-                    (None, None, None, out)
-                };
-
-            let probs = softmax(&logits);
-            let mut loss = 0.0f32;
-            for c in 0..nc {
-                loss -= target_probs[c] * probs[c].max(1e-12).ln();
-            }
-            train_loss += loss * sample_w * inv_n;
-
-            let pred_cls = probs
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1.total_cmp(b.1))
-                .map(|(k, _)| k)
-                .unwrap_or(0);
-            if pred_cls == train_y[idx] {
-                train_ok += 1;
+                }
             }
 
-            // Backward: d_logits = sample_w * (probs - target_probs) / N
-            let d_logits: Vec<f32> = (0..nc)
-                .map(|c| (probs[c] - target_probs[c]) * sample_w * inv_n)
-                .collect();
-
-            if let (Some(ref pre), Some(ref act), Some(ref mut g_w1), Some(ref mut g_b1)) =
-                (&hid_pre, &hid_act, &mut dw1, &mut db1)
+            // AdamW parameter update per mini-batch
+            if let (Some(ref mut mw1), Some(ref g), Some(ref mut opt)) =
+                (&mut w1, &dw1, &mut opt_w1)
             {
-                let hid = pre.len();
-                let mut d_act = vec![0.0f32; hid];
-                for j in 0..hid {
-                    let aj = act[j];
-                    let r = j * nc;
-                    let mut back = 0.0;
-                    for c in 0..nc {
-                        dw_out[r + c] += aj * d_logits[c];
-                        back += w_out[r + c] * d_logits[c];
-                    }
-                    let mask = drop_mask.as_ref().map(|m| m[j]).unwrap_or(1.0);
-                    d_act[j] = if pre[j] > 0.0 { back * mask } else { 0.0 };
-                }
-                for c in 0..nc {
-                    db_out[c] += d_logits[c];
-                }
-                for j in 0..hid {
-                    g_b1[j] += d_act[j];
-                }
-                for (i, &xi) in x_sample.iter().enumerate().take(in_dim) {
-                    let r = i * hid;
-                    for (j, &da) in d_act.iter().enumerate().take(hid) {
-                        g_w1[r + j] += xi * da;
-                    }
-                }
-            } else {
-                for c in 0..nc {
-                    db_out[c] += d_logits[c];
-                }
-                for (i, &xi) in x_sample.iter().enumerate().take(in_dim) {
-                    let r = i * nc;
-                    for (c, &dl) in d_logits.iter().enumerate().take(nc) {
-                        dw_out[r + c] += xi * dl;
-                    }
-                }
+                opt.step(mw1, g, lr, cfg.weight_decay);
             }
+            if let (Some(ref mut mb1), Some(ref g), Some(ref mut opt)) =
+                (&mut b1, &db1, &mut opt_b1)
+            {
+                opt.step(mb1, g, lr, 0.0);
+            }
+            opt_w_out.step(&mut w_out, &dw_out, lr, cfg.weight_decay);
+            opt_b_out.step(&mut b_out, &db_out, lr, 0.0);
         }
-
-        // AdamW parameter update
-        if let (Some(ref mut mw1), Some(ref g), Some(ref mut opt)) = (&mut w1, &dw1, &mut opt_w1) {
-            opt.step(mw1, g, lr, cfg.weight_decay);
-        }
-        if let (Some(ref mut mb1), Some(ref g), Some(ref mut opt)) = (&mut b1, &db1, &mut opt_b1) {
-            opt.step(mb1, g, lr, 0.0);
-        }
-        opt_w_out.step(&mut w_out, &dw_out, lr, cfg.weight_decay);
-        opt_b_out.step(&mut b_out, &db_out, lr, 0.0);
 
         // Quick validation check
         let snapshot = AgileModel {

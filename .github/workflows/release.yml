@@ -32,7 +32,10 @@ jobs:
           Copy-Item docs\GOLD_STANDARD_VERIFICATION_DOSSIER.md "$stage\docs\" -ErrorAction SilentlyContinue
           Copy-Item docs\AquaSonic_v1.0.0_Complete_Tutorial.pdf "$stage\docs\"
           Copy-Item docs\AquaSonic_v1.0.0_Verification_Dossier.pdf "$stage\docs\"
+          Copy-Item docs\AquaSonic_v1.0.0_Engineering_Chronicle.pdf "$stage\docs\" -ErrorAction SilentlyContinue
           Copy-Item docs\REFERENCES.bib "$stage\docs\"
+          Copy-Item assets\logo.ico "$stage\assets\"
+          Copy-Item assets\logo.png "$stage\assets\"
           Copy-Item assets\logo.svg "$stage\assets\"
           Copy-Item assets\demo\* "$stage\assets\demo\" -Recurse
           Copy-Item README.md, LICENSE, CITATION.cff "$stage\" -ErrorAction SilentlyContinue
@@ -59,10 +62,23 @@ jobs:
         run: |
           STAGE="AquaSonic-macos-universal"
           APP="$STAGE/AquaSonic.app"
-          mkdir -p "$APP/Contents/MacOS" "$STAGE/docs" "$STAGE/assets/demo" "$STAGE/models"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$STAGE/docs" "$STAGE/assets/demo" "$STAGE/models"
           lipo -create target/aarch64-apple-darwin/release/aquasonic-gui target/x86_64-apple-darwin/release/aquasonic-gui -output "$APP/Contents/MacOS/aquasonic-gui"
           lipo -create target/aarch64-apple-darwin/release/aquasonic target/x86_64-apple-darwin/release/aquasonic -output "$STAGE/aquasonic"
           chmod +x "$APP/Contents/MacOS/aquasonic-gui" "$STAGE/aquasonic"
+          ICONSET="AppIcon.iconset"
+          mkdir -p "$ICONSET"
+          sips -z 16 16     assets/logo.png --out "$ICONSET/icon_16x16.png"
+          sips -z 32 32     assets/logo.png --out "$ICONSET/icon_16x16@2x.png"
+          sips -z 32 32     assets/logo.png --out "$ICONSET/icon_32x32.png"
+          sips -z 64 64     assets/logo.png --out "$ICONSET/icon_32x32@2x.png"
+          sips -z 128 128   assets/logo.png --out "$ICONSET/icon_128x128.png"
+          sips -z 256 256   assets/logo.png --out "$ICONSET/icon_128x128@2x.png"
+          sips -z 256 256   assets/logo.png --out "$ICONSET/icon_256x256.png"
+          sips -z 512 512   assets/logo.png --out "$ICONSET/icon_256x256@2x.png"
+          cp assets/logo.png "$ICONSET/icon_512x512.png"
+          iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+          rm -rf "$ICONSET"
           cat > "$APP/Contents/Info.plist" << 'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -73,14 +89,16 @@ jobs:
             <key>CFBundleVersion</key><string>1.0.0</string>
             <key>CFBundleShortVersionString</key><string>1.0.0</string>
             <key>CFBundleExecutable</key><string>aquasonic-gui</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           EOF
           cp docs/ARCHITECTURE_AND_DECISIONS.md docs/COLLEAGUE_QUICK_START.md "$STAGE/docs/" 2>/dev/null || true
           cp docs/VALIDATION_AND_REFERENCES.md docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf docs/AquaSonic_v1.0.0_Verification_Dossier.pdf docs/REFERENCES.bib "$STAGE/docs/"
+          cp docs/AquaSonic_v1.0.0_Engineering_Chronicle.pdf "$STAGE/docs/" 2>/dev/null || true
           cp docs/GOLD_STANDARD_VERIFICATION_DOSSIER.md "$STAGE/docs/" 2>/dev/null || true
-          cp assets/logo.svg "$STAGE/assets/"
+          cp assets/logo.png assets/logo.svg "$STAGE/assets/"
           cp -r assets/demo/. "$STAGE/assets/demo/"
           cp README.md "$STAGE/"
           cp LICENSE CITATION.cff "$STAGE/" 2>/dev/null || true
@@ -110,8 +128,20 @@ jobs:
           cp target/release/aquasonic-gui target/release/aquasonic "$STAGE/"
           cp docs/ARCHITECTURE_AND_DECISIONS.md docs/COLLEAGUE_QUICK_START.md "$STAGE/docs/" 2>/dev/null || true
           cp docs/VALIDATION_AND_REFERENCES.md docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf docs/AquaSonic_v1.0.0_Verification_Dossier.pdf docs/REFERENCES.bib "$STAGE/docs/"
+          cp docs/AquaSonic_v1.0.0_Engineering_Chronicle.pdf "$STAGE/docs/" 2>/dev/null || true
           cp docs/GOLD_STANDARD_VERIFICATION_DOSSIER.md "$STAGE/docs/" 2>/dev/null || true
-          cp assets/logo.svg "$STAGE/assets/"
+          cp assets/logo.png assets/logo.svg "$STAGE/assets/"
+          cat > "$STAGE/aquasonic.desktop" << 'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=AquaSonic
+          GenericName=Bioacoustics & Marine PAM Workstation
+          Comment=Calibrated underwater & terrestrial bioacoustics workstation
+          Exec=./aquasonic-gui
+          Icon=./assets/logo.png
+          Terminal=false
+          Categories=Science;AudioVideo;Audio;
+          EOF
           cp -r assets/demo/. "$STAGE/assets/demo/"
           cp README.md "$STAGE/"
           cp LICENSE CITATION.cff "$STAGE/" 2>/dev/null || true

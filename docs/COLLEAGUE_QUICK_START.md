@@ -18,5 +18,8 @@ Click **📂 Open** or **drag and drop** any file onto the window: `.x.wav`, `.x
 * **Pop Out to Second Monitor:** Top bar → **⧉ Pop Out Windows** → detach Spectrogram, LTSA, 3D Surface, Flowchart, or Console into its own OS window!
 * **Adjust RAM & 4 Studio Themes:** Top bar → **⚙ RAM / Theme** → pick your RAM budget (up to 16–32 GB on Desktop) and switch between **Obsidian Studio**, **Triton Deep Ocean**, **Raven Daylight**, and **Ship Bridge Night-Watch**.
 
-## 4. Zero Silent Errors
-If anything ever fails, click the top-right **`Console: XE | YW`** badge → **Copy Full Error Report** and send it to your lab lead. Crash logs are also saved automatically in `aquasonic_logs/`.
+## 4. Pro Studio Ergonomics, Reproducibility & Zero Silent Errors
+* **Pro Studio Ergonomics:** Toggle the **Harmonic Cursor (`1x–5x`)** to trace fundamental/overtone stacks, **Right-Click** any spectrogram for instant zoom/measure/export context menus, press **`?` / `F1`** for the Keyboard Shortcuts overlay, and watch the **Live Rust Speedometer** in the top bar.
+* **1-Click Journal Reproducibility Pack (`.zip`):** Bundle your active session parameters, detection tables, live 8/8 verification certificate, and **56** BibTeX references into one archival `.zip` for Zenodo or Dryad.
+* **Zero Silent Errors:** If anything ever fails, click the top-right **`Console: XE | YW`** badge → **Copy Full Error Report** and send it to your lab lead. Crash logs are also saved automatically in `aquasonic_logs/`.
+* **Deep-Dive Documentation (66 Verified Workspace Tests):** Read the [Complete Tutorial PDF](AquaSonic_v1.0.0_Complete_Tutorial.pdf), [Verification Dossier PDF](AquaSonic_v1.0.0_Verification_Dossier.pdf), or [Complete Engineering Chronicle PDF](AquaSonic_v1.0.0_Engineering_Chronicle.pdf).

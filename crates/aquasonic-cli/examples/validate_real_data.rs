@@ -5,13 +5,14 @@
 
 use aquasonic_ai::{
     export_agile_mlp_to_onnx, export_pytorch_training_bundle, export_spec_cnn_to_onnx,
-    extract_builtin_acoustic_embedding, extract_mel_patch_2d, train_agile_classifier,
-    train_spec_cnn, AgileTrainConfig, EmbeddingItem, FlowGraph, OnnxSession, SimilarityIndex,
-    SpecCnnConfig,
+    extract_builtin_acoustic_embedding, extract_mel_patch_2d, run_live_gold_standard_self_test,
+    train_agile_classifier, train_spec_cnn, AgileTrainConfig, EmbeddingItem, FlowGraph,
+    OnnxSession, SimilarityIndex, SpecCnnConfig,
 };
 use aquasonic_cache::PagedAudioEngine;
 use aquasonic_core::{
-    AcousticMedium, CalibrationMode, DiagnosticLog, DiagnosticSeverity, TransferFunction,
+    load_gold_standard_provenance, AcousticMedium, CalibrationMode, DiagnosticLog,
+    DiagnosticSeverity, TransferFunction,
 };
 use aquasonic_detect::{
     chinese_whispers_cluster_clicks, classify_clicks_pamguard, estimate_tdoa_bearing,
@@ -35,8 +36,9 @@ use aquasonic_io::{
 };
 use aquasonic_store::{
     export_audacity_labels, export_csv, export_excel_xlsx, export_json, export_pdf_report,
-    export_raven_tsv, export_spectrogram_png, export_tethys_xml, import_raven_tsv,
-    AnalysisReportBundle, ImageSetColormap, ProjectDatabase, SelectionRecord,
+    export_raven_tsv, export_reproducibility_pack_zip, export_spectrogram_png, export_tethys_xml,
+    import_raven_tsv, AnalysisReportBundle, ImageSetColormap, ProjectDatabase, ReproPackInput,
+    SelectionRecord,
 };
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -549,16 +551,18 @@ fn main() {
 
     // =========================================================================
     // 5. AI STUDIO END-TO-END REAL-DATA BENCHMARK (Agile MLP + 2D Spec CNN + ONNX + PCA)
-    //    5 Real Bioacoustic Classes with Strict Contiguous Temporal-Block Splits!
+    //    6 Real Open-Access Bioacoustic Classes with Strict Contiguous 70/30 Temporal Splits
+    //    and Strictly Held-Out Similarity Search (Index = train_embs ONLY, Query = unseen val_embs)
     // =========================================================================
     let class_sources = [
-        ("Bottlenose_Dolphin", "dclde2011/bottlenose_palmyra_192k.wav"),
-        ("MelonHeaded_Whale", "dclde2011/melonheaded_palmyra_192k.wav"),
-        ("Spinner_Dolphin", "dclde2011/spinner_palmyra_192k.wav"),
-        ("RightWhale_SBNMS", "dclde2013/NOPP6_EST_20090328_000000_CH10.wav"),
-        ("Avian_Forest", "terrestrial/birdnet_soundscape.wav"),
+        ("Bottlenose_Dolphin", "dclde2011/bottlenose_palmyra_192k.wav", 2_400_000usize, 1024usize),
+        ("MelonHeaded_Whale", "dclde2011/melonheaded_palmyra_192k.wav", 2_400_000usize, 1024usize),
+        ("Spinner_Dolphin", "dclde2011/spinner_palmyra_192k.wav", 2_400_000usize, 1024usize),
+        ("RightWhale_SBNMS", "dclde2013/NOPP6_EST_20090328_000000_CH10.wav", 480_000usize, 256usize),
+        ("BirdNET_Soundscape", "terrestrial/birdnet_soundscape.wav", 2_880_000usize, 1024usize),
+        ("ColdForest_Daylight", "terrestrial/cold_forest_daylight.wav", 2_646_000usize, 1024usize),
     ];
-    let labels: Vec<String> = class_sources.iter().map(|(l, _)| (*l).to_string()).collect();
+    let labels: Vec<String> = class_sources.iter().map(|(l, _, _, _)| (*l).to_string()).collect();
 
     let mut train_embs = Vec::new();
     let mut train_y = Vec::new();
@@ -568,50 +572,66 @@ fn main() {
     let mut val_patches = Vec::new();
     let mut sim_index = SimilarityIndex::new();
 
-    let n_windows_per_class = 24usize;
-    for (cls_idx, (label, rel)) in class_sources.iter().enumerate() {
+    // Exact 70% train / 30% val contiguous temporal-block split per class (zero overlap / zero leakage)
+    let n_train_per_class = 28usize;
+    let n_val_per_class = 12usize;
+    for (cls_idx, (label, rel, max_samps, mel_nfft)) in class_sources.iter().enumerate() {
         let p = root.join(rel);
-        let (src, samps, _) = read_channel_samples(&p, 0, Some(2_400_000));
+        let (src, samps, _) = read_channel_samples(&p, 0, Some(*max_samps));
         let sr = src.meta.sample_rate as f64;
-        let win_len = ((0.4 * sr) as usize).clamp(512, samps.len() / n_windows_per_class.max(1));
-        let stride = (samps.len().saturating_sub(win_len)) / n_windows_per_class.max(1);
-        for w in 0..n_windows_per_class {
-            let start = w * stride;
-            let end = (start + win_len).min(samps.len());
-            let slice = &samps[start..end];
+        let split_idx = (samps.len() * 7) / 10;
+        let train_region = &samps[..split_idx];
+        let val_region = &samps[split_idx..];
+
+        // Choose a consistent non-overlapping window length that fits cleanly in both splits
+        let max_train_win = train_region.len() / n_train_per_class.max(1);
+        let max_val_win = val_region.len() / n_val_per_class.max(1);
+        let target_win = ((1.0 * sr) as usize).min(max_train_win).min(max_val_win);
+        let win_len = target_win.max((*mel_nfft) * 2).min(max_val_win.max(512));
+
+        let f_min_hz = (sr / (*mel_nfft as f64)).max(20.0);
+        let f_max_hz = sr * 0.45;
+
+        // First 70%: Training windows (strictly indexed into sim_index)
+        let train_stride = (train_region.len().saturating_sub(win_len))
+            / n_train_per_class.saturating_sub(1).max(1);
+        for w in 0..n_train_per_class {
+            let start = w * train_stride;
+            let end = (start + win_len).min(train_region.len());
+            let slice = &train_region[start..end];
             let emb = extract_builtin_acoustic_embedding(slice, sr);
-            let patch = extract_mel_patch_2d(
-                slice,
-                sr,
-                512,
-                32,
-                20.0,
-                (sr * 0.45).min(24_000.0),
-                32,
-            );
+            let patch = extract_mel_patch_2d(slice, sr, *mel_nfft, 32, f_min_hz, f_max_hz, 32);
             sim_index.add(EmbeddingItem {
                 id: 0,
                 label: (*label).to_string(),
                 source_file: (*rel).to_string(),
                 start_sec: start as f64 / sr,
                 end_sec: end as f64 / sr,
-                low_freq_hz: 20.0,
-                high_freq_hz: (sr * 0.45).min(24_000.0),
+                low_freq_hz: f_min_hz,
+                high_freq_hz: f_max_hz,
                 vector: emb.clone(),
             });
-            if w < 16 {
-                train_embs.push(emb);
-                train_y.push(cls_idx);
-                train_patches.push(patch);
-            } else {
-                val_embs.push(emb);
-                val_y.push(cls_idx);
-                val_patches.push(patch);
-            }
+            train_embs.push(emb);
+            train_y.push(cls_idx);
+            train_patches.push(patch);
+        }
+
+        // Last 30%: Strictly unseen Validation windows (NEVER added to sim_index!)
+        let val_stride = (val_region.len().saturating_sub(win_len))
+            / n_val_per_class.saturating_sub(1).max(1);
+        for w in 0..n_val_per_class {
+            let start = w * val_stride;
+            let end = (start + win_len).min(val_region.len());
+            let slice = &val_region[start..end];
+            let emb = extract_builtin_acoustic_embedding(slice, sr);
+            let patch = extract_mel_patch_2d(slice, sr, *mel_nfft, 32, f_min_hz, f_max_hz, 32);
+            val_embs.push(emb);
+            val_y.push(cls_idx);
+            val_patches.push(patch);
         }
     }
 
-    // Train Agile Few-Shot MLP
+    // Train Agile Few-Shot MLP (Deterministic Shuffled Mini-Batch AdamW, batch_size = 16)
     let t0 = Instant::now();
     let agile_out = train_agile_classifier(
         &train_embs,
@@ -621,12 +641,13 @@ fn main() {
         labels.clone(),
         &AgileTrainConfig {
             hidden_dim: 64,
-            epochs: 120,
-            learning_rate: 0.01,
-            weight_decay: 1e-3,
-            label_smoothing: 0.05,
-            mixup_alpha: 0.15,
-            dropout: 0.1,
+            epochs: 160,
+            batch_size: 16,
+            learning_rate: 0.015,
+            weight_decay: 1e-4,
+            label_smoothing: 0.02,
+            mixup_alpha: 0.05,
+            dropout: 0.05,
             class_weighted: true,
             seed: 42,
         },
@@ -634,11 +655,12 @@ fn main() {
     .unwrap();
     let agile_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
-    let agile_onnx_path = exports_dir.join("agile_5species.onnx");
+    let agile_onnx_path = exports_dir.join("agile_6species.onnx");
     export_agile_mlp_to_onnx(&agile_out.model, &agile_onnx_path).unwrap();
     let agile_sess = OnnxSession::load(&agile_onnx_path, Some(&[1, val_embs[0].len()])).unwrap();
     let mut agile_max_diff = 0.0f32;
     let mut agile_rust_logits_sample = Vec::new();
+    let mut agile_val_probs = Vec::with_capacity(val_embs.len());
     for (idx, emb) in val_embs.iter().enumerate() {
         let native = agile_out.model.predict_probs(emb);
         let tract = agile_sess.run_f32(&[1, emb.len()], emb).unwrap();
@@ -646,11 +668,12 @@ fn main() {
             agile_max_diff = agile_max_diff.max((a - b).abs());
         }
         if idx == 0 {
-            agile_rust_logits_sample = native;
+            agile_rust_logits_sample = native.clone();
         }
+        agile_val_probs.push(native);
     }
 
-    // Train 2D Spectrogram CNN
+    // Train 2D Spectrogram CNN (Deterministic Shuffled Mini-Batch AdamW, batch_size = 16, Class-Weighted)
     let t0 = Instant::now();
     let cnn_out = train_spec_cnn(
         &train_patches,
@@ -663,7 +686,8 @@ fn main() {
             in_width: 32,
             c1: 8,
             c2: 16,
-            epochs: 30,
+            epochs: 35,
+            batch_size: 16,
             learning_rate: 0.008,
             weight_decay: 1e-4,
             spec_augment: true,
@@ -674,11 +698,12 @@ fn main() {
     .unwrap();
     let cnn_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
-    let cnn_onnx_path = exports_dir.join("spec_cnn_5species.onnx");
+    let cnn_onnx_path = exports_dir.join("spec_cnn_6species.onnx");
     export_spec_cnn_to_onnx(&cnn_out.model, &cnn_onnx_path).unwrap();
     let cnn_sess = OnnxSession::load(&cnn_onnx_path, Some(&[1, 1, 32, 32])).unwrap();
     let mut cnn_max_diff = 0.0f32;
     let mut cnn_rust_logits_sample = Vec::new();
+    let mut cnn_val_probs = Vec::with_capacity(val_patches.len());
     for (idx, patch) in val_patches.iter().enumerate() {
         let native_probs = cnn_out.model.predict_probs(patch);
         let tract_probs = cnn_sess.run_f32(&[1, 1, 32, 32], patch).unwrap();
@@ -686,13 +711,41 @@ fn main() {
             cnn_max_diff = cnn_max_diff.max((a - b).abs());
         }
         if idx == 0 {
-            cnn_rust_logits_sample = native_probs;
+            cnn_rust_logits_sample = native_probs.clone();
         }
+        cnn_val_probs.push(native_probs);
     }
 
-    // Similarity Search + 2D PCA Clustering
-    let sim_hits = sim_index.search_top_k(&val_embs[0], 5);
-    let pca_pts = sim_index.project_2d_and_cluster(5);
+    // Strictly Held-Out Similarity Search (Index = train_embs ONLY, Query = every unseen val_embs[i])
+    let mut heldout_top1_hits = 0usize;
+    let mut heldout_top5_hits = 0usize;
+    let mut heldout_top1_cos_sum = 0.0f64;
+    let mut first_val_hits = Vec::new();
+    for (i, q_emb) in val_embs.iter().enumerate() {
+        let hits = sim_index.search_top_k(q_emb, 5);
+        let true_label = &labels[val_y[i]];
+        if let Some(top1) = hits.first() {
+            if top1.item.label == *true_label {
+                heldout_top1_hits += 1;
+            }
+            heldout_top1_cos_sum += top1.cosine_similarity as f64;
+        }
+        if hits.iter().any(|h| h.item.label == *true_label) {
+            heldout_top5_hits += 1;
+        }
+        if i == 0 {
+            first_val_hits = hits;
+        }
+    }
+    let heldout_top1_acc = heldout_top1_hits as f64 / val_embs.len().max(1) as f64;
+    let heldout_top5_acc = heldout_top5_hits as f64 / val_embs.len().max(1) as f64;
+    let heldout_mean_top1_cos = heldout_top1_cos_sum / val_embs.len().max(1) as f64;
+    assert!(
+        heldout_mean_top1_cos < 0.9999,
+        "Held-out similarity mean top-1 cosine must be strictly < 1.0 (got {})",
+        heldout_mean_top1_cos
+    );
+    let pca_pts = sim_index.project_2d_and_cluster(labels.len());
 
     // =========================================================================
     // 6. ALL EXPORTS & FORMAT ROUND-TRIP INTEGRITY
@@ -728,28 +781,36 @@ fn main() {
             "labels": labels,
             "train_count": train_embs.len(),
             "val_count": val_embs.len(),
+            "val_y": val_y,
             "agile_mlp": {
                 "train_ms": agile_ms,
                 "val_accuracy": agile_out.val_report.accuracy,
                 "macro_f1": agile_out.val_report.macro_f1,
                 "roc_auc": agile_macro_auc,
+                "per_class": agile_out.val_report.per_class,
                 "confusion_matrix": agile_out.val_report.confusion_matrix,
                 "tract_onnx_max_diff": agile_max_diff,
                 "sample_input": val_embs[0],
                 "sample_logits": agile_rust_logits_sample,
+                "val_probs": agile_val_probs,
             },
             "spec_cnn": {
                 "train_ms": cnn_ms,
                 "val_accuracy": cnn_out.val_report.accuracy,
                 "macro_f1": cnn_out.val_report.macro_f1,
                 "roc_auc": cnn_macro_auc,
+                "per_class": cnn_out.val_report.per_class,
                 "confusion_matrix": cnn_out.val_report.confusion_matrix,
                 "tract_onnx_max_diff": cnn_max_diff,
                 "sample_input": val_patches[0],
                 "sample_logits": cnn_rust_logits_sample,
+                "val_probs": cnn_val_probs,
             },
-            "similarity_top1_label": sim_hits.first().map(|h| h.item.label.clone()),
-            "similarity_top1_cos": sim_hits.first().map(|h| h.cosine_similarity),
+            "heldout_top1_acc": heldout_top1_acc,
+            "heldout_top5_acc": heldout_top5_acc,
+            "heldout_mean_top1_cos": heldout_mean_top1_cos,
+            "similarity_top1_label": first_val_hits.first().map(|h| h.item.label.clone()),
+            "similarity_top1_cos": first_val_hits.first().map(|h| h.cosine_similarity),
             "pca_points": pca_pts.len(),
         }),
     );
@@ -903,6 +964,28 @@ fn main() {
     let xwav_rt = UniversalAudioSource::open(&xwav_path, &xwav_log).unwrap();
     assert!(xwav_rt.meta.harp.is_some());
 
+    // Journal Reproducibility Pack (.zip) export
+    let prov = load_gold_standard_provenance();
+    let live_cert = run_live_gold_standard_self_test();
+    let repro_zip_path = exports_dir.join("dclde2013_reproducibility_pack.zip");
+    export_reproducibility_pack_zip(
+        &ReproPackInput {
+            session_settings_json: json!({
+                "nfft": 1024,
+                "overlap_pct": 50.0,
+                "window": "TritonHanning",
+                "calibration": "646_110729_A_HARP.tf",
+                "sample_rate_hz": sr13,
+            })
+            .to_string(),
+            selections: records.clone(),
+            certificate: live_cert,
+            references: prov.references,
+        },
+        &repro_zip_path,
+    )
+    .unwrap();
+
     report.insert(
         "exports".into(),
         json!({
@@ -916,6 +999,7 @@ fn main() {
             "xlsx_bytes": std::fs::metadata(&xlsx_path).unwrap().len(),
             "pdf_bytes": std::fs::metadata(&pdf_path).unwrap().len(),
             "png_bytes": std::fs::metadata(&png_path).unwrap().len(),
+            "repro_pack_zip_bytes": std::fs::metadata(&repro_zip_path).unwrap().len(),
             "ltsa_v4_roundtrip_ok": true,
             "ltsa64_roundtrip_ok": true,
             "xwav_harp_roundtrip_ok": true,

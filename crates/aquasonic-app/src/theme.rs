@@ -1,5 +1,32 @@
-use egui::{Color32, CornerRadius, Stroke, Style, Visuals};
+use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Style, Visuals};
 use serde::{Deserialize, Serialize};
+
+/// Embed static single-weight Inter (UI) and JetBrains Mono (telemetry/metrics) fonts
+/// while preserving `epaint_default_fonts` as fallback so symbols never render as missing glyphs.
+pub fn install_studio_fonts(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert(
+        "inter_regular".to_owned(),
+        FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.ttf")).into(),
+    );
+    fonts.font_data.insert(
+        "jetbrains_mono".to_owned(),
+        FontData::from_static(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf")).into(),
+    );
+
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, "inter_regular".to_owned());
+    fonts
+        .families
+        .entry(FontFamily::Monospace)
+        .or_default()
+        .insert(0, "jetbrains_mono".to_owned());
+
+    ctx.set_fonts(fonts);
+}
 
 /// 4 User-Selectable Studio Themes (including dark-adapted Ship Bridge Night-Watch!).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

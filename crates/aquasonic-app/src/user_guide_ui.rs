@@ -4,6 +4,7 @@ use egui::{Color32, CornerRadius, Frame, RichText, Stroke};
 
 pub const TUTORIAL_PDF_NAME: &str = "AquaSonic_v1.0.0_Complete_Tutorial.pdf";
 pub const DOSSIER_PDF_NAME: &str = "AquaSonic_v1.0.0_Verification_Dossier.pdf";
+pub const CHRONICLE_PDF_NAME: &str = "AquaSonic_v1.0.0_Engineering_Chronicle.pdf";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserGuideAction {
@@ -409,6 +410,12 @@ impl UserGuideState {
                     Err(err) => self.status_banner = Some((err, false)),
                 }
             }
+            if ui.button("Open Engineering Chronicle PDF").clicked() {
+                match open_doc_pdf(CHRONICLE_PDF_NAME, log) {
+                    Ok(msg) => self.status_banner = Some((msg, true)),
+                    Err(err) => self.status_banner = Some((err, false)),
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
             ui.menu_button("Save PDF Copy...", |ui| {
                 if ui.button("Save Illustrated Tutorial PDF...").clicked() {
@@ -420,6 +427,13 @@ impl UserGuideState {
                 }
                 if ui.button("Save Verification Dossier PDF...").clicked() {
                     match save_doc_pdf_copy(DOSSIER_PDF_NAME, log) {
+                        Ok(msg) => self.status_banner = Some((msg, true)),
+                        Err(err) => self.status_banner = Some((err, false)),
+                    }
+                    ui.close_menu();
+                }
+                if ui.button("Save Engineering Chronicle PDF...").clicked() {
+                    match save_doc_pdf_copy(CHRONICLE_PDF_NAME, log) {
                         Ok(msg) => self.status_banner = Some((msg, true)),
                         Err(err) => self.status_banner = Some((err, false)),
                     }

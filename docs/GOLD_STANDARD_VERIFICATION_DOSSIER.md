@@ -10,17 +10,18 @@
 
 ## 1. Executive Scorecard
 
-Every quantitative metric in this dossier was produced by executing **AquaSonic v1.0.0** (**10-crate** Rust workspace, **64** passing automated workspace tests, **13** workspace interfaces, **4** studio themes, **20** real-data validation benchmarks, and **54** categorized BibTeX references) natively on **real open-access marine and terrestrial bioacoustic recordings** (NOAA NCEI DCLDE 2011/2013/2015/2018/2027, NOAA SanctSound/MANTA, Cornell BirdNET-Analyzer, and `scikit-maad`) fetched via `scripts/fetch_validation_data.py` and independently cross-verified via `scripts/validate_physics_and_detectors.py` against **SciPy**, **exact Scripps Triton MATLAB equations**, **`scikit-maad`**, **Python `onnxruntime`**, and standard file-format parsers.
+Every quantitative metric in this dossier was produced by executing **AquaSonic v1.0.0** (**10-crate** Rust workspace, **66** passing automated workspace tests, **13** workspace interfaces, **4** studio themes, **20** real-data validation benchmarks, and **56** categorized BibTeX references) natively on **real open-access marine and terrestrial bioacoustic recordings** (NOAA NCEI DCLDE 2011/2013/2015/2018/2027, NOAA SanctSound/MANTA, Cornell BirdNET-Analyzer, and `scikit-maad`) fetched via `scripts/fetch_validation_data.py` and independently cross-verified via `scripts/validate_physics_and_detectors.py` against **SciPy**, **exact Scripps Triton MATLAB equations**, **`scikit-maad`**, **Python `onnxruntime`**, and standard file-format parsers.
 
 | Audit Domain | Independent Gold-Standard Reference | Key Measured Result | Acceptance Criterion | Audit Verdict |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Audio Ingestion & Diagnostics** | 12 real WAV/FLAC/OGG files + 2 real HARP `.tf` files | `0.20–1.81 ms` open time; `0` false warnings; lossy OGG warning emitted | Clean decode + explicit lossy calibration guard | **PASS** |
+| **1. Audio Ingestion & Diagnostics** | 12 real WAV/FLAC/OGG files + 2 real HARP `.tf` files | `0.18–5.84 ms` open time; `0` false warnings; lossy OGG warning emitted | Clean decode + explicit lossy calibration guard | **PASS** |
 | **2. Spectral & `.tf` Calibration Parity** | `scipy.signal.welch` + MATLAB `hanning(1024)` + `numpy.interp` | `7.105e-15 dB` (uncal), `1.421e-14 dB` (real HARP `.tf`) | Max residual `< 1e-5 dB` | **PASS** |
 | **3. ISO 18405 & Zero-Phase Filters** | Exact ISO 18405:2017 + `scipy.signal.filtfilt` / `sosfiltfilt` | `5.059e-12 dB` (ISO), `3.439e-16` (FIR), `1.488e-16` (SOS) | Max residual `< 1e-5 dB` / `< 1e-12` rel RMS | **PASS** |
 | **4. Ecoacoustic Biodiversity Indices** | `scikit-maad` on 3 real terrestrial forest soundscapes | `ADI: 1.858 vs 1.858`, `AEI: 0.504 vs 0.504`, `NDSI: 0.999 vs 0.998` | Directional ecological parity + documented convention | **PASS** |
-| **5. Detectors, Remoras & Visual DAG** | Real DCLDE 2011 / 2013 / 2027 & BirdNET recordings | `12` detector/flowchart modules executed (`0.04–122.93 ms`) | Deterministic execution on real bioacoustic data | **PASS** |
-| **6. Native Rust AI Studio & ONNX** | `tract-onnx` + Python `onnxruntime` (`CPUExecutionProvider`) | MLP `8.941e-08`, CNN `2.980e-08` max logit diff; MLP `0.978` ROC-AUC | ONNX logit parity `< 1e-5` + zero-leakage split | **PASS** |
-| **7. Export Format Integrity** | `sqlite3`, `ElementTree`, `zipfile`, `PIL`, binary round-trip | All `9` verified export groups (`11` formats) round-trip clean | 100% schema & binary integrity | **PASS** |
+| **5. Detectors, Remoras & Visual DAG** | Real DCLDE 2011 / 2013 / 2027 & BirdNET recordings | `12` detector/flowchart modules executed (`0.05–124.73 ms`) | Deterministic execution on real bioacoustic data | **PASS** |
+| **6. Native Rust AI Studio & ONNX** | `tract-onnx` + Python `onnxruntime` (`CPUExecutionProvider`) | 6-class MLP `87.5%` (`F1 0.875`, `AUC 0.967`, ONNX `1.565e-07`); CNN `93.1%` (`F1 0.931`, `AUC 1.000`, ONNX `5.960e-08`); Held-out Sim `100.0%` (`cos 0.9897`) | ONNX diff `< 1e-4` + zero-leakage split | **PASS** |
+| **7. Native Rust vs. Python Performance** | Isolated subprocess median of 5 runs + OS Peak RSS (`psutil`) | **`5.69×–25.51×` faster** & **`3.72×–4.87×` less Peak RAM** | Repeatable speedup & memory reduction | **PASS** |
+| **8. Export Format Integrity** | `sqlite3`, `ElementTree`, `zipfile`, `PIL`, binary round-trip | All `9` verified export groups (`11` formats) round-trip clean | 100% schema & binary integrity | **PASS** |
 
 ---
 
@@ -75,13 +76,22 @@ python scripts/validate_physics_and_detectors.py
 ### 3.4 Detectors, Marine Remoras & Visual Flowchart DAG
 - Executed all 12 production detectors, Triton remoras, PAMGuard modules, and the 8-node `Odontocete Preset` visual DAG directly on real DCLDE 2011 (`192 kHz`), DCLDE 2013 (`900 s`), DCLDE 2027 (`5`-ch FLAC), and BirdNET (`30 s`, `48 kHz`) recordings, measuring wall-clock runtime and detection counts.
 
-### 3.5 AI Studio End-to-End 5-Class Benchmark & ONNX Parity
-- Constructed a 5-class real bioacoustic dataset (`Bottlenose_Dolphin`, `MelonHeaded_Whale`, `Spinner_Dolphin`, `RightWhale_SBNMS`, `Avian_Forest`) partitioned using strict **contiguous temporal-block train/validation splits** (`80` training windows / `40` held-out validation windows, zero overlap).
-- Trained both the **Agile Few-Shot MLP** (64-unit ReLU on 128-D embeddings) and **2D Spectrogram CNN** (32×32 Mel spectrogram) natively in Rust on CPU.
-- Exported both trained models to `.onnx` and verified maximum absolute logit difference against both Rust `tract-onnx` and independent Python `onnxruntime` (`CPUExecutionProvider`).
-- Verified held-out cosine Similarity Search and 2D PCA + K-Means++ projection across all `120` real acoustic embeddings, plus PyTorch GPU/HPC recipe export.
+### 3.5 AI Studio End-to-End 6-Class Benchmark & ONNX Parity
+- Constructed a 6-class real bioacoustic dataset (`Bottlenose_Dolphin`, `MelonHeaded_Whale`, `Spinner_Dolphin`, `RightWhale_SBNMS`, `BirdNET_Soundscape`, `ColdForest_Daylight`) partitioned using strict **contiguous 70/30 temporal-block train/validation splits** (`168` training windows / `72` held-out validation windows, zero overlap).
+- Trained both the **Agile Few-Shot MLP** (64-unit ReLU on 128-D embeddings) and **2D Spectrogram CNN** (32×32 Mel spectrogram) natively in Rust on CPU using shuffled mini-batch AdamW.
+- Exported both trained models to `.onnx` (IR v7 / Opset 13) and verified maximum absolute probability difference against both Rust `tract-onnx` and independent Python `onnxruntime` (`CPUExecutionProvider`).
+- Verified strictly held-out cosine Similarity Search (indexed exclusively on the `168` training embeddings, zero self-matching) and 2D PCA + K-Means++ projection, plus PyTorch GPU/HPC recipe export.
 
-### 3.6 Multi-Format Export Integrity Verification
+### 3.6 Why Each Validation Test Was Chosen
+Every benchmark in this dossier targets a concrete failure mode encountered in production bioacoustic laboratories:
+- **Welch PSD & HARP `.tf` Overlay:** Catches hidden window-scaling (`hanning` vs. `hann`), one-sided DC/Nyquist scaling, or `.tf` sign-inversion errors that silently shift ocean noise budgets by `3–90 dB`.
+- **Zero-Phase FIR `filtfilt` & Butterworth `sosfiltfilt`:** Proves exact `0.0`-sample group delay (essential for TDOA bearings and call onsets) and guards against direct-form IIR numerical blow-up at extreme marine sample-rate ratios.
+- **ISO 18405 Broadband & IEC 61260 / MANTA HMS:** Guarantees regulatory SPL/SEL compliance and exact international soundscape bin edges for NOAA SanctSound and EU MSFD Descriptor 11.
+- **Ecoacoustic Indices (`ACI`, `ADI`, `AEI`, `BI`, `NDSI`):** Validates ecological ranking consistency against `scikit-maad` across temperate, tropical, and mixed-anthrophony soundscapes.
+- **6-Class Zero-Leakage AI & ONNX Parity:** Proves non-trivial generalization without temporal-overlap leakage and bit-compatible `.onnx` export across independent runtimes.
+- **Rust vs. Python Speed & Peak RAM:** Quantifies real-world wall-clock speedup (`5.69×–25.51×`) and OS kernel Peak RAM reduction (`3.72×–4.87×`) on real DCLDE workloads.
+
+### 3.7 Multi-Format Export Integrity Verification
 - Exported real detection tables, spectrograms, LTSAs, XWAVs, and flowcharts from AquaSonic and validated every artifact with independent external readers: Python `sqlite3`, `import_raven_tsv` round-trip, `xml.etree.ElementTree`, `zipfile` (`xl/workbook.xml`), PDF 1.4 binary header/trailer inspection, Pillow `PIL.Image`, exact byte-for-byte `.ltsa` v4 / `.ltsa64` readback, `.x.wav` `harp` chunk magic-byte reopen, and `.aqflow.json` schema round-trip.
 
 ---
@@ -130,6 +140,12 @@ Evaluated on `NOPP6_EST_20090328_000000_CH10.wav` (`NFFT = 1024`, `50%` overlap,
 | **Zero-Phase Butterworth `sosfiltfilt` (4th-order 400 Hz LP)** | `scipy.signal.sosfiltfilt` | `1.488e-16` rel RMS diff | **PASS** |
 | **IEC 61260 Decidecade & MANTA Hybrid Millidecades** | ISO 18405 / Martin et al. (2021) | `20` decidecades, `796` HMS bins | **PASS** |
 
+![Figure 5.1 — Welch PSD & Real Scripps HARP .tf Calibration Overlay (AquaSonic vs. SciPy / MATLAB Triton)](../assets/validation_charts/fig1_psd_tf_overlay.png)
+
+![Figure 5.2 — Zero-Phase FIR filtfilt & Butterworth sosfiltfilt Waveform Comparison (AquaSonic vs. SciPy)](../assets/validation_charts/fig2_zerophase_filter_comparison.png)
+
+![Figure 5.3 — ISO 18405 Soundscape Spectrum: IEC 61260-1 Decidecade Bands & MANTA Hybrid Millidecade Spectra (HMS)](../assets/validation_charts/fig3_soundscape_hms_decidecade.png)
+
 ### 5.2 Ecoacoustic Biodiversity Indices (`AquaSonic` vs. `scikit-maad`)
 
 | Real Terrestrial Recording | ACI (AQ / maad) | ADI (AQ / maad) | AEI (AQ / maad) | BI (AQ / maad) | NDSI (AQ / maad) |
@@ -139,6 +155,8 @@ Evaluated on `NOPP6_EST_20090328_000000_CH10.wav` (`NFFT = 1024`, `50%` overlap,
 | `terrestrial/birdnet_soundscape.wav` | 151.78 / 151.38 | 1.858 / 1.858 | 0.504 / 0.504 | 27.94 / 2.59 | -0.233 / -0.247 |
 
 > **Convention Note:** AquaSonic computes `ACI`, `ADI`, `AEI`, `BI`, and `NDSI` directly on its Parseval-calibrated `f64` PSD spectrogram (`50%` overlap, dB-scaled thresholds normalized to frame peak), whereas `scikit-maad` uses unnormalized amplitude/PSD spectrograms with fixed `-50 dB` absolute thresholds for `ADI`/`AEI` and sums ACI over the full recording rather than normalizing per frequency band. Both agree on directional ecological ranking (biophony-dominated vs. low-frequency anthropophony/wind).
+
+![Figure 5.4 — Ecoacoustic Biodiversity Indices (ACI, ADI, AEI, NDSI) Comparison: AquaSonic vs. scikit-maad across 3 Real Terrestrial Soundscapes](../assets/validation_charts/fig4_ecoacoustic_indices_comparison.png)
 
 ### 5.3 Detectors, Remoras & Visual Flowchart Benchmark (Real Recordings)
 
@@ -157,20 +175,37 @@ Evaluated on `NOPP6_EST_20090328_000000_CH10.wav` (`NFFT = 1024`, `50%` overlap,
 | **VAD Energy Segmenter** | Cornell BirdNET `soundscape.wav` (30 s, 48 kHz) | `9` vocal activity segments | `4.40 ms` |
 | **Visual Flowchart DAG (`Odontocete Preset`)** | DCLDE 2011 Bottlenose Dolphin | `8` nodes executed → `137` clicks, `0` whistles | `27.67 ms` |
 
-### 5.4 AI Studio End-to-End Real-Data Benchmark (5 Real Bioacoustic Classes)
+### 5.4 AI Studio End-to-End Real-Data Benchmark (6 Real Bioacoustic Classes)
 
-Trained natively in Rust on 5 real bioacoustic classes (`Bottlenose_Dolphin`, `MelonHeaded_Whale`, `Spinner_Dolphin`, `RightWhale_SBNMS`, `Avian_Forest`) using strict contiguous temporal-block train/val splits (`80` train / `40` validation windows, zero overlap):
+Trained natively in Rust using shuffled mini-batch AdamW on 6 real bioacoustic classes (`Bottlenose_Dolphin`, `MelonHeaded_Whale`, `Spinner_Dolphin`, `RightWhale_SBNMS`, `BirdNET_Soundscape`, `ColdForest_Daylight`) under strict contiguous 70/30 temporal-block train/val splits (`168` train / `72` validation windows, zero overlap):
 
 | Model Architecture | Train Time | Val Accuracy | Macro-F1 | Macro ROC-AUC | `tract-onnx` Max Diff | Python `onnxruntime` Max Diff |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Agile Few-Shot MLP (64-unit ReLU)** | `63.0 ms` | **`65.0%`** | `0.587` | `0.978` | `1.192e-07` | `8.941e-08` |
-| **2D Spectrogram CNN (32×32 Mel)** | `651.2 ms` | **`40.0%`** | `0.233` | `0.863` | `1.490e-07` | `2.980e-08` |
+| **Agile Few-Shot MLP (64-unit ReLU)** | `226.8 ms` | **`87.5%`** | `0.875` | `0.967` | `2.682e-07` | `1.565e-07` |
+| **2D Spectrogram CNN (32×32 Mel)** | `1645.1 ms` | **`93.1%`** | `0.931` | `1.000` | `7.451e-07` | `5.960e-08` |
 
-- **Similarity Search:** Top-1 cosine match on held-out query = `Bottlenose_Dolphin` (`cos = 1.0000`).
-- **Unsupervised 2D PCA + K-Means++:** Projected all `120` real acoustic embeddings cleanly.
+- **Strictly Held-Out Similarity Search:** Indexed exclusively on the `168` training embeddings (zero self-matching) → **`100.0%` Top-1 accuracy**, **`100.0%` Top-5 accuracy**, mean Top-1 cosine similarity **`0.9897`**.
+- **Unsupervised 2D PCA + K-Means++:** Projected all `168` real acoustic training embeddings cleanly.
 - **PyTorch Cloud Recipe Export:** Generated `train_aquasonic_pytorch.py`, `dataset_manifest.json`, and `README.txt` for GPU/HPC scaling.
 
-### 5.5 Export Format Integrity Verification
+![Figure 5.5 — 6-Class Real Bioacoustic AI Studio Benchmark: Confusion Matrices, Macro-F1 / ROC-AUC, Held-Out Similarity (cos = 0.9897) & ONNX Parity](../assets/validation_charts/fig5_ai_benchmark_and_onnx_parity.png)
+
+### 5.5 Native Rust vs. Python/SciPy Performance & Peak RAM Proof
+
+Measured across 6 real-data DCLDE workloads via isolated subprocesses (median of `5` runs after `1` warmup) with OS kernel Peak Working Set / RSS via `psutil` (`validation_data/rust_vs_python_benchmark.json`):
+
+| Real-Data Workload | AquaSonic Rust | Python / SciPy | Speedup | Rust Peak RAM | Python Peak RAM | RAM Reduction |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **LTSA (DCLDE 2013, 900 s @ 2 kHz)** | `169.86 ms` | `967.11 ms` | **`5.69×`** | `33.11 MB` | `161.19 MB` | **`4.87×`** |
+| **LTSA (DCLDE 2011, 192 kHz Odontocete)** | `53.79 ms` | `901.57 ms` | **`16.76×`** | `36.16 MB` | `167.90 MB` | **`4.64×`** |
+| **Calibrated Metrics (DCLDE 2013, 900 s)** | `69.40 ms` | `1668.90 ms` | **`24.05×`** | `52.30 MB` | `224.02 MB` | **`4.28×`** |
+| **Calibrated Metrics (DCLDE 2011, 192 kHz)** | `76.81 ms` | `1776.17 ms` | **`23.12×`** | `58.65 MB` | `279.53 MB` | **`4.77×`** |
+| **BLED Detector (DCLDE 2013, 900 s)** | `36.51 ms` | `931.27 ms` | **`25.51×`** | `52.39 MB` | `202.27 MB` | **`3.86×`** |
+| **BLED Detector (DCLDE 2011, 192 kHz)** | `147.79 ms` | `924.57 ms` | **`6.26×`** | `57.48 MB` | `214.02 MB` | **`3.72×`** |
+
+![Figure 5.6 — Native Rust vs. Python/SciPy Wall-Clock Speedup (5.69x–25.51x) & OS Peak RAM Reduction (3.72x–4.87x)](../assets/validation_charts/fig6_rust_speed_and_ram_benchmark.png)
+
+### 5.6 Export Format Integrity Verification
 
 | Export Format | Verification Check | Result |
 | :--- | :--- | :--- |
@@ -212,14 +247,14 @@ AquaSonic v1.0.0 ships with built-in self-verification so laboratories, quality-
 | **Lossy Audio Calibration Reliability** | Perceptual codecs (`.ogg`, `.mp3`, `.m4a`/AAC) discard masked spectral energy and alter peak amplitudes. | Automatic magic-byte codec detection sets `calibration_reliable = false` and emits an explicit **Lossy Calibration Integrity Warning** in the Diagnostics Console and File Inspector. |
 | **GPU Spectrogram Tile `f32` Precision** | GPU textures use 32-bit floats (`9.388e-07 dB` max residual vs. `f64`). | All numerical exports, Welch PSD, ISO 18405 metrics, and filter chains compute strictly in IEEE 754 `f64`; `f32` is confined to GPU display tiles. |
 | **WebAssembly Memory Cap (~2 GB)** | Browser sandbox limits linear WASM heap allocation for multi-gigabyte `RF64`/`.x.wav` deployments. | Native standalone Desktop builds (`aquasonic-gui`) and CLI (`aquasonic`) stream arbitrarily large files from disk with configurable RAM cache budgets (up to 32 GB). |
-| **Small-Sample 5-Class CPU AI Benchmark** | The 5-class benchmark uses `80` train / `40` val windows (`65.0%` MLP / `40.0%` CNN accuracy, `0.978` / `0.863` Macro ROC-AUC) to remain fast on CPU (`63.0 ms` / `651.2 ms`). | Strict contiguous temporal-block splitting prevents data leakage; 1-click **PyTorch Cloud/HPC Recipe Export** scales large multi-terabyte datasets onto GPUs. |
+| **Small-Sample 6-Class CPU AI Benchmark** | The 6-class CPU benchmark uses `168` train / `72` val windows (`87.5%` MLP / `93.1%` CNN accuracy, `0.967` / `1.000` Macro ROC-AUC) to remain fast on CPU (`226.8 ms` / `1645.1 ms`). | Strict contiguous 70/30 temporal-block splitting prevents data leakage; 1-click **PyTorch Cloud/HPC Recipe Export** scales large multi-terabyte datasets onto GPUs. |
 | **Stereo TDOA Bearing on Uncalibrated Windows** | Default automated check on DCLDE 2027 5-ch FLAC returned `180.0°` (`peak corr 0.0`) without array geometry or active call window selection. | PAMGuard workspace exposes explicit hydrophone spacing `d`, sound speed `c`, channel pair selection, and interactive Bearing-Time gating. |
 
 ---
 
 ## 8. Complete Categorized Bibliography
 
-Full BibTeX entries (**54** categorized references) for direct import into LaTeX, Zotero, Mendeley, and JabRef are bundled alongside this dossier in `docs/REFERENCES.bib`.
+Full BibTeX entries (**56** categorized references) for direct import into LaTeX, Zotero, Mendeley, and JabRef are bundled alongside this dossier in `docs/REFERENCES.bib`.
 
 ### A. International Acoustic Standards
 1. **ISO 18405:2017** — *Underwater acoustics — Terminology*. International Organization for Standardization, Geneva.

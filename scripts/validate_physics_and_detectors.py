@@ -187,13 +187,20 @@ def main():
     # 3. PYTHON `onnxruntime` INDEPENDENT VERIFICATION OF EXPORTED ONNX MODELS
     # -------------------------------------------------------------------------
     ai = aq["ai_studio"]
-    agile_ort = ort.InferenceSession(str(EXPORTS / "agile_5species.onnx"), providers=["CPUExecutionProvider"])
+    n_cls = len(ai["labels"])
+    agile_onnx = EXPORTS / f"agile_{n_cls}species.onnx"
+    if not agile_onnx.exists():
+        agile_onnx = EXPORTS / "agile_5species.onnx"
+    agile_ort = ort.InferenceSession(str(agile_onnx), providers=["CPUExecutionProvider"])
     agile_in = np.array([ai["agile_mlp"]["sample_input"]], dtype=np.float32)
     agile_ort_logits = agile_ort.run(None, {agile_ort.get_inputs()[0].name: agile_in})[0][0]
     agile_rust_logits = np.array(ai["agile_mlp"]["sample_logits"], dtype=np.float32)
     agile_ort_diff = float(np.max(np.abs(agile_ort_logits - agile_rust_logits)))
 
-    cnn_ort = ort.InferenceSession(str(EXPORTS / "spec_cnn_5species.onnx"), providers=["CPUExecutionProvider"])
+    cnn_onnx = EXPORTS / f"spec_cnn_{n_cls}species.onnx"
+    if not cnn_onnx.exists():
+        cnn_onnx = EXPORTS / "spec_cnn_5species.onnx"
+    cnn_ort = ort.InferenceSession(str(cnn_onnx), providers=["CPUExecutionProvider"])
     cnn_in = np.array(ai["spec_cnn"]["sample_input"], dtype=np.float32).reshape(1, 1, 32, 32)
     cnn_ort_logits = cnn_ort.run(None, {cnn_ort.get_inputs()[0].name: cnn_in})[0][0]
     cnn_rust_logits = np.array(ai["spec_cnn"]["sample_logits"], dtype=np.float32)

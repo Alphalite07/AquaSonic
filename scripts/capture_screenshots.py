@@ -78,6 +78,7 @@ def main():
             )
 
             shots = [
+                ("welcome_studio.png", "welcome=1&theme=obsidian", 3.5),
                 ("hero_studio_pro.png", "demo=2&workspace=studio&autorun=1&theme=obsidian", 4.5),
                 ("triton_4panel.png", "demo=2&workspace=triton&theme=ocean", 4.5),
                 ("surface_3d.png", "demo=2&workspace=surface3d&theme=obsidian", 4.5),
@@ -124,7 +125,7 @@ def main():
         for e in all_errors:
             print(" ", e)
         raise SystemExit(1)
-    print("\n[PASS] All 8 high-DPI screenshots captured with ZERO browser/WASM errors!")
+    print("\n[PASS] All 11 high-DPI screenshots captured with ZERO browser/WASM errors!")
 
 
 if __name__ == "__main__":

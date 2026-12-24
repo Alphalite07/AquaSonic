@@ -44,12 +44,14 @@ Use the **Interface** dropdown in the top toolbar to switch layouts in 1 click w
 | **3D Surface** | Interactive GPU-accelerated Gouraud-shaded 3D Surface / Wireframe / Waterfall spectrogram |
 | **Live Mic / Hydrophone** | Real-time scrolling spectrogram, VU meter, and direct WAV recording from any OS audio device or USB ADC |
 | **File Inspector** | Magic-byte container sniff report, HARP / GUANO headers, clipping count, duty-cycle gap list, and calibration reliability |
-| **Gold Standard & Proof** | Live 8/8 numerical self-verification, 20-benchmark metrology scorecard, dataset provenance, and 1-click PDF / BibTeX export |
-| **User Guide & Help** | Embedded offline searchable tutorial, keyboard shortcuts, calibration formulas, troubleshooting FAQ, and 54-entry BibTeX bibliography |
+| **Gold Standard & Proof** | Live 8/8 numerical self-verification, 20-benchmark metrology scorecard, dataset provenance, and 1-click PDF / Reproducibility Pack `.zip` / BibTeX export |
+| **User Guide & Help** | Embedded offline searchable tutorial, keyboard shortcuts, calibration formulas, troubleshooting FAQ, and 56-entry BibTeX bibliography |
 
-### 4 Studio Themes & True Multi-Monitor Pop-Outs
-- Click **⚙ RAM / Theme** in the top bar to switch between **Obsidian Studio (Pro Dark)**, **Triton Deep Ocean**, **Raven Daylight (Light / Print)**, and **Ship Bridge Night-Watch (Dark-Adapted Red)**—and adjust your live RAM cache budget (**512 MB → 2 GB → 4 GB → 8 GB → 16 GB → Custom up to 32 GB**).
-- On Desktop, open **Pop Out Windows** to detach the Spectrogram, LTSA, 3D Surface, Model Flowchart, LabelVis Click QA, Bearing-Time, AI Studio, or Diagnostics Console into independent OS windows and drag them onto secondary monitors.
+### Pro Studio Ergonomics, 4 Studio Themes & True Multi-Monitor Pop-Outs
+- **Pro Studio Ergonomics:** Enable the **Harmonic Cursor (`1x–5x`)** to trace fundamental frequencies and harmonic overtone stacks directly on any spectrogram; **Right-Click** anywhere on the spectrogram canvas for instant zoom, selection, measurement, and export context menus; press **`?`** or **`F1`** at any time to open the **Keyboard Shortcuts** overlay; and monitor real-time DSP throughput via the **Live Rust Speedometer** in the top bar.
+- **1-Click Journal Reproducibility Pack (`.zip`):** Package your active session parameters, detection tables (CSV/JSON/Raven TSV), live 8/8 verification certificate, and full `REFERENCES.bib` into one archival `.zip` archive ready for Zenodo, Dryad, or journal supplementary materials.
+- **4 Studio Themes & RAM Manager:** Click **⚙ RAM / Theme** in the top bar to switch between **Obsidian Studio (Pro Dark)**, **Triton Deep Ocean**, **Raven Daylight (Light / Print)**, and **Ship Bridge Night-Watch (Dark-Adapted Red)**—and adjust your live RAM cache budget (**512 MB → 2 GB → 4 GB → 8 GB → 16 GB → Custom up to 32 GB**).
+- **True Multi-Monitor Pop-Outs:** On Desktop, open **Pop Out Windows** to detach the Spectrogram, LTSA, 3D Surface, Model Flowchart, LabelVis Click QA, Bearing-Time, AI Studio, or Diagnostics Console into independent OS windows and drag them onto secondary monitors.
 
 ![Figure 2.1 — AquaSonic's 4 Studio Themes (Obsidian Studio, Triton Deep Ocean, Raven Daylight, Ship Bridge Night-Watch) rendered live on real DCLDE & terrestrial recordings](../assets/screenshots/themes_and_multiwindow.png)
 
@@ -92,10 +94,10 @@ Use the **Interface** dropdown in the top toolbar to switch layouts in 1 click w
 3. **Run BirdNET v2.4 ONNX + Geo-Temporal Filtering:** In **AI Studio → Section 1**, load `BirdNET_GLOBAL_6K_V2.4_Model_FP32.onnx` + `labels.txt` (or any AquaSonic `model.json`), optionally enter Latitude, Longitude, and Week-of-Year for geo-temporal species filtering, and click **Scan Audio**.
 4. **Active Learning (`Y` / `N`):** Click any detection row in the Selection Table and press **`Y`** (Confirm) or **`N`** (Reject) to triage hundreds of calls per minute.
 5. **Train Your Own Custom AI Natively in Rust:**
-   - **Agile Few-Shot MLP:** Trains a 64-unit ReLU classifier on AquaSonic's 128-D acoustic embeddings in **< 100 ms** on CPU with automatic deployment-grouped train/val splitting (zero data leakage!).
-   - **Custom 2D Spectrogram CNN:** Trains a full Conv2D Mel-spectrogram neural network from 10 Hz whales to 250 kHz bats/dolphins with SpecAugment and AdamW.
-   - Click **💾 Export Trained `.onnx` + `model.json`** (Desktop) to save a standards-compliant ONNX model verified to `< 1.2e-7` parity against Python `onnxruntime`, or click **🐍 Export PyTorch Cloud/HPC Recipe** to scale up on a GPU cluster.
-   - Explore **Similarity Search** and **Unsupervised 2D PCA + K-Means++** call clusters directly inside AI Studio.
+   - **Agile Few-Shot MLP:** Trains a 64-unit ReLU classifier on AquaSonic's 128-D acoustic embeddings in **`226.8 ms`** on CPU (`87.5%` val accuracy, `F1 0.875`, `ROC-AUC 0.967` across 6 real bioacoustic classes) with strict contiguous temporal-block splitting (zero data leakage!).
+   - **Custom 2D Spectrogram CNN:** Trains a full Conv2D Mel-spectrogram neural network from 10 Hz whales to 250 kHz bats/dolphins with shuffled mini-batch AdamW (`93.1%` val accuracy, `F1 0.931`, `ROC-AUC 1.000` in `1645.1 ms`).
+   - Click **💾 Export Trained `.onnx` + `model.json`** (Desktop) to save a standards-compliant ONNX IR v7 model verified to **`1.565e-07` (MLP) / `5.960e-08` (CNN)** parity against Python `onnxruntime`, or click **🐍 Export PyTorch Cloud/HPC Recipe** to scale up on a GPU cluster.
+   - Explore **Strictly Held-Out Similarity Search** (`100.0%` Top-1 accuracy, mean `cos = 0.9897`) and **Unsupervised 2D PCA + K-Means++** call clusters directly inside AI Studio.
 
 ![Figure 5.1 — AquaSonic AI Studio showing BirdNET/ONNX inference, native Agile Few-Shot MLP & 2D CNN training, evaluation metrics, and 2D PCA call clustering](../assets/screenshots/ai_studio.png)
 
@@ -155,7 +157,8 @@ All metrics below were measured reproducibly on real open-access NOAA DCLDE, San
 | **ISO 18405 `SPL_rms` / `Peak` / `Pk-Pk` / `SEL`** | Exact ISO 18405:2017 equations | **`5.059e-12 dB`** max error |
 | **Zero-Phase FIR `filtfilt` & Butterworth `sosfiltfilt`** | `scipy.signal.filtfilt` / `sosfiltfilt` | **`3.439e-16`** / **`1.488e-16`** rel RMS diff |
 | **Ecoacoustic Indices (`ADI`, `AEI`, `NDSI`)** | `scikit-maad` on real forest soundscapes | `ADI: 1.858 vs 1.858`, `AEI: 0.504 vs 0.504`, `NDSI: 0.999 vs 0.998` |
-| **Exported `.onnx` Parity (Agile MLP & 2D CNN)** | Python `onnxruntime` (CPUExecutionProvider) | **`8.941e-08`** / **`2.980e-08`** max diff |
+| **6-Class AI Studio & Exported `.onnx` Parity** | Python `onnxruntime` (CPUExecutionProvider) | MLP **`87.5%`** (`F1 0.875`, `AUC 0.967`, ONNX **`1.565e-07`**); CNN **`93.1%`** (`F1 0.931`, `AUC 1.000`, ONNX **`5.960e-08`**); Held-Out Sim **`100.0%`** (`cos = 0.9897`) |
+| **Native Rust vs. Python/SciPy Speed & RAM** | Isolated subprocess median of 5 runs (`psutil`) | **`5.69×–25.51×` faster** & **`3.72×–4.87×` less Peak RAM** |
 | **All 9 Export Format Groups** | `sqlite3`, `ElementTree`, `zipfile`, `PIL`, round-trip | **9/9 PASS** (SQLite, Raven TSV, Tethys XML, XLSX, PDF 1.4, PNG, LTSA v4/64, XWAV, `.aqflow.json`) |
 
 ### Datasets, Standards & Open-Source Credits
@@ -171,9 +174,9 @@ AquaSonic v1.0.0 embeds its entire metrology audit trail, live numerical self-ve
 
 ### 10.1 Gold-Standard Validation Hub (`Gold Standard & Proof`)
 1. Open the **`Gold Standard & Proof`** interface directly from the top toolbar (available on both native Desktop and the live WebAssembly app at [https://alphalite07.github.io/AquaSonic/](https://alphalite07.github.io/AquaSonic/)).
-2. Review the live **Executive Metrology Scorecard** summarizing AquaSonic's **20 real-data validation benchmarks** and **64 passing workspace tests** across its **10-crate** Rust workspace, independently verified against `SciPy`, Scripps Triton MATLAB equations, `scikit-maad`, and Python `onnxruntime` (e.g., `7.105e-15 dB` Welch PSD Triton parity, `1.421e-14 dB` real Scripps HARP `.tf` calibration parity, `5.059e-12 dB` ISO 18405 SPL/SEL parity, and `8.941e-08` / `2.980e-08` ONNX Runtime parity).
+2. Review the live **Executive Metrology Scorecard** summarizing AquaSonic's **20 real-data validation benchmarks** and **66 passing workspace tests** across its **10-crate** Rust workspace, independently verified against `SciPy`, Scripps Triton MATLAB equations, `scikit-maad`, and Python `onnxruntime` (e.g., `7.105e-15 dB` Welch PSD Triton parity, `1.421e-14 dB` real Scripps HARP `.tf` calibration parity, `5.059e-12 dB` ISO 18405 SPL/SEL parity, `1.565e-07` / `5.960e-08` ONNX Runtime parity, and `5.69×–25.51×` Rust speedup with `3.72×–4.87×` less Peak RAM).
 3. Click **▶ Run Live Gold-Standard Self-Verification** to execute **8/8** deterministic DSP, calibration, zero-phase filter, TDOA bearing, click/DAG, and ONNX parity checks directly on your machine's CPU/WASM runtime in real time, displaying green **PASS** badges and exact measured residuals.
-4. Click **Open Verification Dossier PDF** (`docs/AquaSonic_v1.0.0_Verification_Dossier.pdf`) or **Open Complete Tutorial PDF** (`docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf`) to launch the bundled publication-grade PDFs offline in one click.
+4. Click **Open Verification Dossier PDF** (`docs/AquaSonic_v1.0.0_Verification_Dossier.pdf`), **Open Complete Tutorial PDF** (`docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf`), or **Open Engineering Chronicle PDF** (`docs/AquaSonic_v1.0.0_Engineering_Chronicle.pdf` / `docs/COMPLETE_ENGINEERING_CHRONICLE.md`) to launch the bundled publication-grade PDFs offline in one click.
 
 ![Figure 10.1 — AquaSonic In-App Gold-Standard Validation Hub displaying live self-verification residuals, cross-software audit scorecard, and one-click offline PDF access](../assets/screenshots/gold_standard_hub.png)
 
@@ -185,10 +188,10 @@ For laboratory servers, institutional IT validation, and continuous integration 
 aquasonic verify --pdf cert.pdf --json cert.json --bib refs.bib
 ```
 
-`aquasonic verify` prints a structured pass/fail metrology report, exports an optional timestamped PDF 1.4 verification certificate, JSON summary, and 54-entry BibTeX file, and exits with code `0` only when every physics and numerical invariant passes within double-precision tolerance.
+`aquasonic verify` prints a structured pass/fail metrology report, exports an optional timestamped PDF 1.4 verification certificate, JSON summary, and 56-entry BibTeX file, and exits with code `0` only when every physics and numerical invariant passes within double-precision tolerance.
 
 ### 10.3 Embedded In-App User Guide & Complete Categorized Bibliography (`User Guide & Help`)
 - Switch to the **`User Guide & Help`** interface inside AquaSonic to browse searchable chapters, keyboard shortcuts, calibration formulas, and troubleshooting tips offline—ideal for shipboard cruises or remote field stations without internet access.
-- Copy ready-to-paste **BibTeX** citations for AquaSonic (`DOI: 10.5281/zenodo.25562296`), ISO 18405:2017, ISO 1683:2015, IEC 61260-1:2014, Martin et al. (2021), Wiggins & Hildebrand (2007), Gillespie et al. (2008), Helble et al. (2012), Kahl et al. (2021), and all ecoacoustic index references directly from the app or from the bundled `docs/REFERENCES.bib` file (**54** categorized BibTeX entries).
+- Copy ready-to-paste **BibTeX** citations for AquaSonic (`DOI: 10.5281/zenodo.25562296`), ISO 18405:2017, ISO 1683:2015, IEC 61260-1:2014, Martin et al. (2021), Wiggins & Hildebrand (2007), Gillespie et al. (2008), Helble et al. (2012), Kahl et al. (2021), and all ecoacoustic index references directly from the app or from the bundled `docs/REFERENCES.bib` file (**56** categorized BibTeX entries).
 
 ![Figure 10.2 — AquaSonic Embedded In-App User Guide & Complete Categorized Bibliography with one-click BibTeX copy and offline PDF launcher](../assets/screenshots/in_app_user_guide.png)

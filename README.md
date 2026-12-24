@@ -27,6 +27,8 @@
   &nbsp;&nbsp;•&nbsp;&nbsp;
   <a href="docs/AquaSonic_v1.0.0_Verification_Dossier.pdf"><strong>🛡️ Verification Dossier (PDF)</strong></a>
   &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="docs/AquaSonic_v1.0.0_Engineering_Chronicle.pdf"><strong>🏛️ Engineering Chronicle (PDF)</strong></a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
   <a href="docs/REFERENCES.bib"><strong>📚 Full BibTeX (.bib)</strong></a>
 </p>
 
@@ -65,14 +67,14 @@
 1. **Zero Silent Errors:** Built-in **Diagnostics & Error Console**, byte-offset typed errors, **Audio File Health Inspector**, persistent crash logs (`aquasonic_logs/crash-*.log`), global panic modal dialogs, and startup crash-recovery checks.
 2. **Universal Audio Ingestion (Any Format, Any Filename):** Magic-byte container sniffing—never trusts extensions, never crashes on spaces/Unicode/symbols, and emits explicit **Lossy Calibration Integrity Warnings** for `.mp3`/`.ogg`/`.m4a`.
 3. **User-Configurable High-RAM Caching:** Auto-detects physical RAM (`512 MB → 32 GB` on Desktop; safe `512 MB` budget on WebAssembly) so multi-hour recordings stay hot in RAM while 50+ GB archives stream cleanly.
-4. **True Multi-Window OS Pop-Outs & 13 Interfaces:** Switch between `Studio Pro`, `Triton 4-Panel`, `Raven Pro`, `PAMGuard`, `LabelVis Click QA`, `Soundscape / FinWhale`, `Model Flowchart`, `AI Studio`, `3D Surface`, `Live Mic / Hydrophone`, `File Inspector`, **`Gold Standard & Proof`**, and **`User Guide & Help`**—and detach any panel onto secondary monitors on Desktop.
-5. **Built-In Live Gold-Standard Self-Verification & Citations:** Click **`▶ Run Live Gold-Standard Self-Verification`** inside the GUI (Desktop or Browser!) or run **`aquasonic verify --pdf cert.pdf --json cert.json --bib refs.bib`** in any terminal to prove 8/8 physics, calibration, zero-phase filter, TDOA bearing, click/DAG, and ONNX parity checks live on your machine and export a timestamped **PDF 1.4 Verification Certificate**.
+4. **True Multi-Window OS Pop-Outs, Pro Studio Ergonomics & Native Icons:** Switch between 13 interfaces (`Studio Pro`, `Triton 4-Panel`, `Raven Pro`, `PAMGuard`, `LabelVis Click QA`, `Soundscape / FinWhale`, `Model Flowchart`, `AI Studio`, `3D Surface`, `Live Mic / Hydrophone`, `File Inspector`, **`Gold Standard & Proof`**, and **`User Guide & Help`**), detach panels onto secondary monitors on Desktop, use the **Harmonic Cursor (`1x–5x`)**, **Right-Click Context Menus**, **`?`/`F1` Keyboard Shortcuts**, **Live Rust Speedometer**, and native Windows `.ico` / macOS `.icns` application icons with crisp OFL `Inter` + `JetBrains Mono` typography.
+5. **1-Click Journal Reproducibility Pack (`.zip`) & Live Self-Verification:** Click **`▶ Run Live Gold-Standard Self-Verification`** inside the GUI (Desktop or Browser!) or run **`aquasonic verify --pdf cert.pdf --json cert.json --bib refs.bib`** in any terminal to prove 8/8 physics, calibration, zero-phase filter, TDOA bearing, click/DAG, and ONNX parity checks live on your machine—and export a **1-Click Journal Reproducibility Pack (`.zip`)** bundling session parameters, detection tables, PDF 1.4 Verification Certificate, and `REFERENCES.bib`.
 
 ---
 
 ## Real-World Quantitative Validation Summary
 
-All metrics below were produced by running AquaSonic v1.0.0 on **12 real open-access audio recordings** (plus real Scripps HARP `.tf` calibration files and NOAA SanctSound references, across **20 quantitative benchmarks** and **64 passing workspace tests**) via [`scripts/fetch_validation_data.py`](scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](scripts/validate_physics_and_detectors.py). See full tables in **[docs/VALIDATION_AND_REFERENCES.md](docs/VALIDATION_AND_REFERENCES.md)**.
+All metrics below were produced by running AquaSonic v1.0.0 on **12 real open-access audio recordings** (plus real Scripps HARP `.tf` calibration files and NOAA SanctSound references, across **20 quantitative benchmarks**, **66 passing workspace tests**, and **56 categorized BibTeX references**) via [`scripts/fetch_validation_data.py`](scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](scripts/validate_physics_and_detectors.py). See full tables in **[docs/VALIDATION_AND_REFERENCES.md](docs/VALIDATION_AND_REFERENCES.md)**.
 
 | Benchmark Domain | Independent Reference | Measured Agreement / Result |
 | :--- | :--- | :--- |
@@ -82,9 +84,22 @@ All metrics below were produced by running AquaSonic v1.0.0 on **12 real open-ac
 | **ISO 18405 `SPL_rms` / `SPL_peak` / `SPL_pk-pk` / `SEL`** | Exact ISO 18405:2017 definitions | **`5.059e-12 dB`** max error |
 | **Zero-Phase FIR `filtfilt` & Butterworth `sosfiltfilt`** | `scipy.signal.filtfilt` / `sosfiltfilt` | **`3.439e-16`** / **`1.488e-16`** rel RMS diff |
 | **Ecoacoustic Indices (`ADI`, `AEI`, `NDSI`)** | `scikit-maad` on real forest soundscapes | `ADI: 1.858 vs 1.858`, `AEI: 0.504 vs 0.504`, `NDSI: 0.999 vs 0.998` |
-| **Exported `.onnx` Parity (Agile MLP & 2D Spec CNN)** | Python `onnxruntime` (CPUExecutionProvider) | **`8.941e-08`** / **`2.980e-08`** max diff |
-| **Real-Data Detectors & Flowchart** | DCLDE 2011 (192 kHz), 2013 (900 s), 2027 (5 ch FLAC) | BLED: `28` events (`122.93 ms`), SPICE: `330` clicks (`13.06 ms`), Flowchart: `8` nodes (`27.67 ms`) |
+| **6-Class AI Studio & `.onnx` Parity (Agile MLP & 2D CNN)** | Python `onnxruntime` (CPUExecutionProvider) | MLP **`87.5%`** (`F1 0.875`, `AUC 0.967`, ONNX **`1.565e-07`**); CNN **`93.1%`** (`F1 0.931`, `AUC 1.000`, ONNX **`5.960e-08`**); Held-Out Sim **`100.0%`** (`cos = 0.9897`) |
+| **Native Rust vs. Python/SciPy Speed & Peak RAM** | Isolated subprocess median of 5 runs (`psutil`) | **`5.7×–25.5×` faster** (`5.69×–25.51×`) & **`3.7×–4.9×` less Peak RAM** (`3.72×–4.87×`) |
+| **Real-Data Detectors & Flowchart** | DCLDE 2011 (192 kHz), 2013 (900 s), 2027 (5 ch FLAC) | BLED: `28` events (`124.73 ms`), SPICE: `330` clicks (`12.77 ms`), Flowchart: `8` nodes (`26.95 ms`) |
 | **All 9 Export Format Groups** | `sqlite3`, `ElementTree`, `zipfile`, `PIL`, round-trip | **9/9 PASS** (SQLite, Raven TSV, Tethys XML, XLSX, PDF 1.4, PNG, LTSA v4/64, XWAV, `.aqflow.json`) |
+
+---
+
+## Visual Scientific Verification Gallery
+
+| Fig 1. Welch PSD & Real Scripps HARP `.tf` Parity (`≤ 1.42e-14 dB`) | Fig 2. Zero-Phase FIR `filtfilt` & Butterworth `sosfiltfilt` (`~1e-16`) |
+| :---: | :---: |
+| ![Welch PSD & HARP .tf Overlay](assets/validation_charts/fig1_psd_tf_overlay.png) | ![Zero-Phase Filter Comparison](assets/validation_charts/fig2_zerophase_filter_comparison.png) |
+| **Fig 3. ISO 18405 Decidecades (20) & MANTA HMS (796 bins)** | **Fig 4. Ecoacoustic Biodiversity Indices (`AquaSonic` vs. `scikit-maad`)** |
+| ![Soundscape HMS & Decidecades](assets/validation_charts/fig3_soundscape_hms_decidecade.png) | ![Ecoacoustic Indices Comparison](assets/validation_charts/fig4_ecoacoustic_indices_comparison.png) |
+| **Fig 5. 6-Class AI Studio (`87.5%` / `93.1%`), Held-Out Sim & ONNX Parity** | **Fig 6. Native Rust vs. Python Speed (`5.7×–25.5×`) & Peak RAM (`3.7×–4.9×`)** |
+| ![AI Benchmark & ONNX Parity](assets/validation_charts/fig5_ai_benchmark_and_onnx_parity.png) | ![Rust vs Python Speed & RAM](assets/validation_charts/fig6_rust_speed_and_ram_benchmark.png) |
 
 ---
 
@@ -103,7 +118,7 @@ flowchart LR
 ### 10-Crate Modular Rust Workspace
 - `aquasonic-core` — Typed byte-offset errors, `DiagnosticLog`, ISO 18405/1683 & Triton `.tf` physics, `VirtualTimeline`
 - `aquasonic-io` — Magic-byte sniffer, 64-bit paged WAV/RF64/XWAV/XFLAC/LTSA v3/v4/LTSA64 + `Symphonia` universal & in-memory reader
-- `aquasonic-dsp` — `f64` STFT/Welch/LTSA/Mel, zero-phase FIR & SOS `filtfilt`, Soundscape $L_5..L_{95}$, Hybrid Millidecades, Decimator, ACI..NDSI
+- `aquasonic-dsp` — `f64` STFT/Welch/LTSA/Mel, zero-phase FIR & SOS `filtfilt`, Soundscape L₅–L₉₅, Hybrid Millidecades, Decimator, ACI..NDSI
 - `aquasonic-cache` — Dynamic user-configurable RAM manager (`sysinfo` on Desktop, safe `512 MB` on WASM), `ByteBoundedLru`, `WaveformMipmap`, Halo Pager
 - `aquasonic-detect` — BLED, 2D ZNCC XCorr, SPICE, Ship, Airgun, FinWhale 20 Hz, PAMGuard Click/CTI/CW/Whistle/GPL/TDOA, VAD
 - `aquasonic-store` — Bundled SQLite WAL, Raven TSV, Tethys XML (ITIS), ImageSet PNG, Audacity, CSV, JSON, Excel `.xlsx`, Zero-Font PDF 1.4
@@ -117,7 +132,8 @@ flowchart LR
 ## Documentation & Quick Links
 - **[Complete Colleague Tutorial (PDF)](docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf)** • **[Editable Word (.docx)](docs/AquaSonic_v1.0.0_Complete_Tutorial.docx)** • **[Markdown Source](docs/TUTORIAL_AND_COMPLETE_GUIDE.md)**
 - **[Gold-Standard Verification Dossier (PDF)](docs/AquaSonic_v1.0.0_Verification_Dossier.pdf)** • **[Markdown Dossier](docs/GOLD_STANDARD_VERIFICATION_DOSSIER.md)** • **[Real-Data Validation Report](docs/VALIDATION_AND_REFERENCES.md)**
-- **[Complete Bibliography (`REFERENCES.bib` — 54 Entries)](docs/REFERENCES.bib)**
+- **[Complete Engineering Chronicle & Viva Defense (PDF)](docs/AquaSonic_v1.0.0_Engineering_Chronicle.pdf)** • **[Markdown Chronicle](docs/COMPLETE_ENGINEERING_CHRONICLE.md)**
+- **[Complete Bibliography (`REFERENCES.bib` — 56 Entries)](docs/REFERENCES.bib)**
 - **[Architecture & Design Decisions (ADR + WASM Trade-Offs)](docs/ARCHITECTURE_AND_DECISIONS.md)**
 - **[1-Page Colleague Quick Start](docs/COLLEAGUE_QUICK_START.md)**
 

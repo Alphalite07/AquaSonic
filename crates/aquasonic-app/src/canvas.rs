@@ -8,6 +8,17 @@ use egui::{
     TextureHandle, Ui,
 };
 
+/// Right-click context menu actions on the spectrogram canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpectrogramContextAction {
+    PlayWindow,
+    ShowIsoMetrics,
+    XCorrTemplate,
+    ConfirmSelected,
+    RejectSelected,
+    ExportReproPack,
+}
+
 /// Action returned from interactive scientific canvases.
 #[derive(Debug, Clone)]
 pub enum CanvasAction {
@@ -27,6 +38,7 @@ pub enum CanvasAction {
         delta_min: f32,
         delta_max: f32,
     },
+    ContextAction(SpectrogramContextAction),
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -207,6 +219,7 @@ pub fn draw_spectrogram_canvas(
     view_end_sec: f64,
     nyquist_hz: f64,
     log_freq: bool,
+    show_harmonics: bool,
     min_db: f32,
     max_db: f32,
     colormap: Colormap,
@@ -319,6 +332,47 @@ pub fn draw_spectrogram_canvas(
             let r = Rect::from_two_pos(drag.start_pos, drag.current_pos);
             painter.rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(56, 189, 248, 45));
             painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.5_f32, Color32::from_rgb(56, 189, 248)), StrokeKind::Inside);
+
+            // Live floating Δt (ms) | Δf (Hz) callout pill while dragging a selection
+            let t0 = view_start_sec + ((r.left() - plot.left()) / plot.width()) as f64 * span_sec;
+            let t1 = view_start_sec + ((r.right() - plot.left()) / plot.width()) as f64 * span_sec;
+            let f_hi = y_to_freq(r.top(), nyquist_hz, plot, log_freq);
+            let f_lo = y_to_freq(r.bottom(), nyquist_hz, plot, log_freq);
+            let dt_ms = (t1 - t0).abs() * 1000.0;
+            let df_hz = (f_hi - f_lo).abs();
+            let callout = if dt_ms >= 1000.0 {
+                format!("Δt {:.3} s | Δf {:.1} Hz", dt_ms / 1000.0, df_hz)
+            } else {
+                format!("Δt {:.1} ms | Δf {:.1} Hz", dt_ms, df_hz)
+            };
+            let galley = painter.layout_no_wrap(
+                callout,
+                FontId::monospace(10.5),
+                Color32::from_rgb(226, 244, 255),
+            );
+            let pad = vec2(7.0, 3.5);
+            let pill_size = galley.size() + pad * 2.0;
+            let pill_x = r
+                .left()
+                .clamp(plot.left() + 4.0, (plot.right() - pill_size.x - 4.0).max(plot.left() + 4.0));
+            let pill_y = if r.top() - pill_size.y - 5.0 >= plot.top() + 2.0 {
+                r.top() - pill_size.y - 5.0
+            } else {
+                (r.top() + 5.0).min((plot.bottom() - pill_size.y - 4.0).max(plot.top() + 2.0))
+            };
+            let pill_rect = Rect::from_min_size(pos2(pill_x, pill_y), pill_size);
+            painter.rect_filled(
+                pill_rect,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(11, 18, 30, 232),
+            );
+            painter.rect_stroke(
+                pill_rect,
+                CornerRadius::same(4),
+                Stroke::new(1.0_f32, Color32::from_rgb(56, 189, 248)),
+                StrokeKind::Inside,
+            );
+            painter.galley(pill_rect.min + pad, galley, Color32::WHITE);
         }
         if drag.active && resp.drag_stopped() {
             drag.active = false;
@@ -346,6 +400,33 @@ pub fn draw_spectrogram_canvas(
                 let cross = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 110));
                 painter.line_segment([pos2(pos.x, plot.top()), pos2(pos.x, plot.bottom())], cross);
                 painter.line_segment([pos2(plot.left(), pos.y), pos2(plot.right(), pos.y)], cross);
+
+                // Harmonic Overtone Cursor (2f, 3f, 4f, 5f horizontal dashed guides)
+                if show_harmonics && f_hz > 1.0 {
+                    let harm_stroke = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(250, 204, 21, 165));
+                    for k in 2..=5 {
+                        let fh = f_hz * k as f64;
+                        if fh > nyquist_hz {
+                            break;
+                        }
+                        let yh = freq_to_y(fh, nyquist_hz, plot, log_freq);
+                        if yh >= plot.top() + 2.0 && yh <= plot.bottom() - 2.0 {
+                            draw_dashed_hline(&painter, plot.left(), plot.right(), yh, 6.0, 5.0, harm_stroke);
+                            let lbl = if fh >= 1000.0 {
+                                format!("{}f ({:.2} kHz)", k, fh / 1000.0)
+                            } else {
+                                format!("{}f ({:.0} Hz)", k, fh)
+                            };
+                            painter.text(
+                                pos2(plot.right() - 4.0, yh - 2.0),
+                                Align2::RIGHT_BOTTOM,
+                                lbl,
+                                FontId::monospace(9.5),
+                                Color32::from_rgb(253, 224, 71),
+                            );
+                        }
+                    }
+                }
                 let db_str = if let Some(sp) = spec {
                     let col = ((fx * sp.ntime as f64) as usize).min(sp.ntime.saturating_sub(1));
                     let bin = ((f_hz / nyquist_hz.max(1.0) * (sp.nfreq - 1) as f64).round() as usize)
@@ -366,7 +447,56 @@ pub fn draw_spectrogram_canvas(
     }
 
     painter.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_rgb(50, 64, 84)), StrokeKind::Inside);
+
+    // Right-click Pro Acoustics Context Menu
+    resp.context_menu(|ui| {
+        if ui.button("▶ Play Active Window").clicked() {
+            action = CanvasAction::ContextAction(SpectrogramContextAction::PlayWindow);
+            ui.close_menu();
+        }
+        if ui.button("ISO 18405 Metrics").clicked() {
+            action = CanvasAction::ContextAction(SpectrogramContextAction::ShowIsoMetrics);
+            ui.close_menu();
+        }
+        if ui.button("Use as XCorr Template").clicked() {
+            action = CanvasAction::ContextAction(SpectrogramContextAction::XCorrTemplate);
+            ui.close_menu();
+        }
+        ui.separator();
+        if ui.button("Confirm Selected (Y)").clicked() {
+            action = CanvasAction::ContextAction(SpectrogramContextAction::ConfirmSelected);
+            ui.close_menu();
+        }
+        if ui.button("Reject Selected (N)").clicked() {
+            action = CanvasAction::ContextAction(SpectrogramContextAction::RejectSelected);
+            ui.close_menu();
+        }
+        ui.separator();
+        if ui.button("Export Reproducibility Pack (.zip)").clicked() {
+            action = CanvasAction::ContextAction(SpectrogramContextAction::ExportReproPack);
+            ui.close_menu();
+        }
+    });
+
     action
+}
+
+fn draw_dashed_hline(
+    painter: &egui::Painter,
+    x0: f32,
+    x1: f32,
+    y: f32,
+    dash_len: f32,
+    gap_len: f32,
+    stroke: Stroke,
+) {
+    let step = (dash_len + gap_len).max(2.0);
+    let mut x = x0;
+    while x < x1 {
+        let end = (x + dash_len).min(x1);
+        painter.line_segment([pos2(x, y), pos2(end, y)], stroke);
+        x += step;
+    }
 }
 
 /// Time-Series Waveform Mipmap Canvas.

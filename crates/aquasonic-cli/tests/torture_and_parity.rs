@@ -1,6 +1,7 @@
 use aquasonic_ai::{
-    extract_builtin_acoustic_embedding, run_live_gold_standard_self_test, train_agile_classifier,
-    AgileTrainConfig, OnnxSession,
+    export_spec_cnn_to_onnx, extract_builtin_acoustic_embedding, extract_mel_patch_2d,
+    run_live_gold_standard_self_test, train_agile_classifier, train_spec_cnn, AgileTrainConfig,
+    EmbeddingItem, OnnxSession, SimilarityIndex, SpecCnnConfig,
 };
 use aquasonic_cache::{ActiveFilterSpec, PagedAudioEngine};
 use aquasonic_core::{
@@ -16,10 +17,11 @@ use aquasonic_io::{
     sniff_file, ContainerKind, LtsaDirectoryEntry, LtsaFile, LtsaHeader, UniversalAudioSource,
 };
 use aquasonic_store::{
-    export_excel_xlsx, export_pdf_report, export_raven_tsv, export_verification_certificate_json,
+    build_reproducibility_pack_zip_bytes, export_excel_xlsx, export_pdf_report, export_raven_tsv,
+    export_reproducibility_pack_zip, export_verification_certificate_json,
     export_verification_certificate_pdf, format_references_bibtex, format_references_markdown,
     format_references_ris, import_raven_tsv, render_verification_certificate_pdf_bytes,
-    AnalysisReportBundle, ProjectDatabase, ReviewStatus, SelectionRecord,
+    AnalysisReportBundle, ProjectDatabase, ReproPackInput, ReviewStatus, SelectionRecord,
 };
 use byteorder::{LittleEndian, WriteBytesExt};
 use std::f64::consts::PI;
@@ -581,4 +583,224 @@ fn gold_standard_live_self_test_all_8_checks_pass_and_certificate_pdf_valid() {
 
     let _ = std::fs::remove_file(&pdf_path);
     let _ = std::fs::remove_file(&json_path);
+}
+
+#[test]
+fn regression_minibatch_agile_cnn_and_heldout_similarity_parity() {
+    let fs = 32_000.0;
+    let n_samps = 4096usize;
+    let labels = vec![
+        "LowBand_Whale".to_string(),
+        "MidBand_Bird".to_string(),
+        "HighBand_Dolphin".to_string(),
+    ];
+
+    let synth = |base_hz: f64, phase: f64, seed: u64| -> Vec<f64> {
+        let mut s = seed.wrapping_add(1);
+        (0..n_samps)
+            .map(|i| {
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let noise = (((s >> 40) as f64) / ((1u32 << 24) as f64) - 0.5) * 0.08;
+                let t = i as f64 / fs;
+                (2.0 * PI * base_hz * t + phase).sin()
+                    + 0.35 * (2.0 * PI * (base_hz * 1.18) * t + phase * 0.5).sin()
+                    + noise
+            })
+            .collect()
+    };
+
+    let mut train_embs = Vec::new();
+    let mut train_patches = Vec::new();
+    let mut train_y = Vec::new();
+    let mut val_embs = Vec::new();
+    let mut val_patches = Vec::new();
+    let mut val_y = Vec::new();
+    let mut sim_index = SimilarityIndex::new();
+
+    let class_freqs = [650.0, 3_600.0, 10_500.0];
+    for (cls, &f0) in class_freqs.iter().enumerate() {
+        for k in 0..18usize {
+            let freq = f0 + (k as f64 - 9.0) * (f0 * 0.012);
+            let sig = synth(freq, k as f64 * 0.37, (cls as u64) * 1000 + k as u64);
+            let emb = extract_builtin_acoustic_embedding(&sig, fs);
+            let patch = extract_mel_patch_2d(&sig, fs, 256, 16, 80.0, 15_000.0, 16);
+            if k < 12 {
+                sim_index.add(EmbeddingItem {
+                    id: 0,
+                    label: labels[cls].clone(),
+                    source_file: format!("synth_{cls}_{k}.wav"),
+                    start_sec: 0.0,
+                    end_sec: n_samps as f64 / fs,
+                    low_freq_hz: 80.0,
+                    high_freq_hz: 15_000.0,
+                    vector: emb.clone(),
+                });
+                train_embs.push(emb);
+                train_patches.push(patch);
+                train_y.push(cls);
+            } else {
+                val_embs.push(emb);
+                val_patches.push(patch);
+                val_y.push(cls);
+            }
+        }
+    }
+
+    // 1. Shuffled Mini-Batch Agile MLP convergence + ONNX round-trip
+    let agile_out = train_agile_classifier(
+        &train_embs,
+        &train_y,
+        &val_embs,
+        &val_y,
+        labels.clone(),
+        &AgileTrainConfig {
+            hidden_dim: 32,
+            epochs: 60,
+            batch_size: 16,
+            learning_rate: 0.015,
+            mixup_alpha: 0.0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        agile_out.val_report.accuracy >= 0.95,
+        "Mini-batch Agile MLP val accuracy too low: {}",
+        agile_out.val_report.accuracy
+    );
+
+    let agile_onnx = std::env::temp_dir().join("aquasonic_reg_minibatch_agile.onnx");
+    agile_out.model.save_onnx(&agile_onnx).unwrap();
+    let agile_sess = OnnxSession::load(&agile_onnx, Some(&[1, val_embs[0].len()])).unwrap();
+    let agile_native = agile_out.model.predict_probs(&val_embs[0]);
+    let agile_tract = agile_sess
+        .run_f32(&[1, val_embs[0].len()], &val_embs[0])
+        .unwrap();
+    for (a, b) in agile_native.iter().zip(agile_tract.iter()) {
+        assert!((a - b).abs() < 1e-4, "Agile ONNX diff: {} vs {}", a, b);
+    }
+
+    // 2. Shuffled Mini-Batch Class-Weighted 2D SpecCNN convergence + ONNX round-trip
+    let cnn_out = train_spec_cnn(
+        &train_patches,
+        &train_y,
+        &val_patches,
+        &val_y,
+        labels.clone(),
+        &SpecCnnConfig {
+            in_height: 16,
+            in_width: 16,
+            c1: 4,
+            c2: 8,
+            epochs: 25,
+            batch_size: 16,
+            learning_rate: 0.012,
+            spec_augment: false,
+            noise_std: 0.0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        cnn_out.val_report.accuracy >= 0.95,
+        "Mini-batch SpecCNN val accuracy too low: {}",
+        cnn_out.val_report.accuracy
+    );
+
+    let cnn_onnx = std::env::temp_dir().join("aquasonic_reg_minibatch_cnn.onnx");
+    export_spec_cnn_to_onnx(&cnn_out.model, &cnn_onnx).unwrap();
+    let cnn_sess = OnnxSession::load(&cnn_onnx, Some(&[1, 1, 16, 16])).unwrap();
+    let cnn_native = cnn_out.model.predict_probs(&val_patches[0]);
+    let cnn_tract = cnn_sess
+        .run_f32(&[1, 1, 16, 16], &val_patches[0])
+        .unwrap();
+    for (a, b) in cnn_native.iter().zip(cnn_tract.iter()) {
+        assert!((a - b).abs() < 1e-4, "CNN ONNX diff: {} vs {}", a, b);
+    }
+
+    // 3. Strictly Held-Out Similarity Search (Index = train_embs ONLY, Query = unseen val_embs)
+    let mut top1_ok = 0usize;
+    let mut cos_sum = 0.0f64;
+    for (i, q) in val_embs.iter().enumerate() {
+        let hits = sim_index.search_top_k(q, 5);
+        assert!(!hits.is_empty());
+        assert!(
+            hits[0].cosine_similarity < 0.99999,
+            "Held-out query must not self-match (cos = {})",
+            hits[0].cosine_similarity
+        );
+        cos_sum += hits[0].cosine_similarity as f64;
+        if hits[0].item.label == labels[val_y[i]] {
+            top1_ok += 1;
+        }
+    }
+    let top1_acc = top1_ok as f64 / val_embs.len() as f64;
+    let mean_cos = cos_sum / val_embs.len() as f64;
+    assert!(top1_acc >= 0.95, "Held-out Top-1 acc too low: {}", top1_acc);
+    assert!(mean_cos < 1.0, "Mean held-out cos must be < 1.0: {}", mean_cos);
+
+    let _ = std::fs::remove_file(&agile_onnx);
+    let _ = std::fs::remove_file(&cnn_onnx);
+}
+
+#[test]
+fn regression_reproducibility_pack_zip_valid_headers_and_all_seven_files() {
+    let prov = load_gold_standard_provenance();
+    let cert = run_live_gold_standard_self_test();
+    let input = ReproPackInput {
+        session_settings_json: r#"{"nfft":1024,"overlap_pct":50.0,"window":"TritonHanning"}"#
+            .to_string(),
+        selections: vec![SelectionRecord {
+            id: 1,
+            deployment_id: "SBNMS_TEST".into(),
+            source_file: "NOPP6_EST_20090328_000000_CH10.wav".into(),
+            channel: 1,
+            begin_time_sec: 12.5,
+            end_time_sec: 13.8,
+            low_freq_hz: 80.0,
+            high_freq_hz: 240.0,
+            label: "Eubalaena glacialis".into(),
+            confidence: 0.96,
+            detector_source: "BLED".into(),
+            review_status: ReviewStatus::Confirmed,
+            spl_rms_db: Some(112.4),
+            peak_freq_hz: Some(145.0),
+            notes: "Verified upcall".into(),
+            created_utc: chrono::Utc::now(),
+        }],
+        certificate: cert,
+        references: prov.references,
+    };
+
+    let bytes = build_reproducibility_pack_zip_bytes(&input).unwrap();
+    assert!(
+        bytes.starts_with(b"PK\x03\x04"),
+        "ZIP must start with PK\\x03\\x04 Local File Header magic"
+    );
+    assert!(
+        bytes.windows(4).any(|w| w == b"PK\x01\x02"),
+        "ZIP must contain PK\\x01\\x02 Central Directory Header"
+    );
+    assert!(
+        bytes.windows(4).any(|w| w == b"PK\x05\x06"),
+        "ZIP must contain PK\\x05\\x06 End of Central Directory record"
+    );
+
+    let text = String::from_utf8_lossy(&bytes);
+    for fname in [
+        "selections_raven.txt",
+        "selections.csv",
+        "session_settings.json",
+        "verification_certificate.pdf",
+        "verification_certificate.json",
+        "REFERENCES.bib",
+        "README_REPRODUCIBILITY.txt",
+    ] {
+        assert!(text.contains(fname), "ZIP missing required file '{}'", fname);
+    }
+
+    let zip_path = std::env::temp_dir().join("aquasonic_test_repro_pack.zip");
+    export_reproducibility_pack_zip(&input, &zip_path).unwrap();
+    assert_eq!(std::fs::read(&zip_path).unwrap(), bytes);
+    let _ = std::fs::remove_file(&zip_path);
 }

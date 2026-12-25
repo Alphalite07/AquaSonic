@@ -6,7 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "soniclet"
+name = "soniclet-cli"
 path = "src/main.rs"
 
 [dependencies]

@@ -68,6 +68,72 @@ fn open_audio_path(state: State<'_, AppState>, path: String) -> Result<String, S
 }
 
 #[tauri::command]
+fn load_demo_clip(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    demo_index: usize,
+) -> Result<String, String> {
+    let filename = match demo_index {
+        1 => "01_bottlenose_dolphin_dclde2011.wav",
+        2 => "02_cape_cod_whale_stereo_dclde2027.flac",
+        3 => "03_forest_bird_chorus_maad.ogg",
+        other => return Err(format!("Unknown demo clip index {other} (expected 1, 2, or 3)")),
+    };
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(res_dir) = app.path().resource_dir() {
+        candidates.push(res_dir.join("assets").join("demo").join(filename));
+        candidates.push(res_dir.join("demo").join(filename));
+        candidates.push(res_dir.join(filename));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cur = exe.parent().map(Path::to_path_buf);
+        for _ in 0..5 {
+            if let Some(dir) = cur {
+                candidates.push(dir.join("assets").join("demo").join(filename));
+                candidates.push(dir.join("ui").join("public").join("assets").join("demo").join(filename));
+                cur = dir.parent().map(Path::to_path_buf);
+            } else {
+                break;
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let mut cur = Some(cwd);
+        for _ in 0..4 {
+            if let Some(dir) = cur {
+                candidates.push(dir.join("assets").join("demo").join(filename));
+                candidates.push(dir.join("ui").join("public").join("assets").join("demo").join(filename));
+                cur = dir.parent().map(Path::to_path_buf);
+            } else {
+                break;
+            }
+        }
+    }
+
+    let found = candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| format!("Bundled demo clip '{filename}' not found in resource or workspace directories"))?;
+
+    let mut eng = lock_engine(&state)?;
+    let src = UniversalAudioSource::open(&found, &eng.log)
+        .map_err(|e| format!("Failed to open demo clip '{}': {e}", found.display()))?;
+    eng.load_source(filename.to_string(), src)
+}
+
+#[tauri::command]
+fn get_waveform_window(
+    state: State<'_, AppState>,
+    channel: usize,
+    start_sec: f64,
+    end_sec: f64,
+    bins: usize,
+) -> Result<String, String> {
+    lock_engine(&state)?.get_waveform_window(channel, start_sec, end_sec, bins)
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 fn compute_spectrogram_tile(
     state: State<'_, AppState>,
@@ -201,8 +267,9 @@ fn compute_soundscape_and_diel(
     state: State<'_, AppState>,
     channel: usize,
     selections_json: String,
+    welch_mode: Option<String>,
 ) -> Result<String, String> {
-    lock_engine(&state)?.compute_soundscape_and_diel(channel, selections_json)
+    lock_engine(&state)?.compute_soundscape_and_diel(channel, selections_json, welch_mode)
 }
 
 #[tauri::command]
@@ -623,6 +690,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_audio_bytes,
             open_audio_path,
+            load_demo_clip,
+            get_waveform_window,
             compute_spectrogram_tile,
             compute_transform_tile,
             get_playback_pcm,

@@ -8,6 +8,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type {
+  AudioSummary,
   CalibrationState,
   ColormapId,
   DspParams,
@@ -17,6 +18,7 @@ import type {
 
 interface InspectorDrawerProps {
   open: boolean;
+  summary?: AudioSummary | null;
   params: DspParams;
   calibration: CalibrationState;
   activePack: RegionalPresetPack;
@@ -64,6 +66,7 @@ const SliderField: React.FC<{
 
 export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   open,
+  summary,
   params,
   calibration,
   activePack,
@@ -93,24 +96,64 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
-        {/* Automatic Coastal Reef Shrimp Advisor Banner */}
-        {activeSpecies?.recommend_shrimp_veto && !params.shrimpVetoEnabled && (
-          <div className="p-2.5 rounded-md border border-[var(--warn)]/40 bg-[var(--warn)]/10 space-y-1.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--warn)]">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              Coastal Reef Shrimp Advisor
+        {/* Automatic Coastal Reef Health & Shrimp Advisor Banner */}
+        {(activeSpecies?.recommend_shrimp_veto ||
+          summary?.recommendedShrimpVeto ||
+          (summary?.excessKurtosis2To20kHz !== undefined && summary.excessKurtosis2To20kHz > 0)) && (
+          <div
+            className={`p-2.5 rounded-md border space-y-1.5 ${
+              (activeSpecies?.recommend_shrimp_veto || summary?.recommendedShrimpVeto) &&
+              !params.shrimpVetoEnabled
+                ? 'border-[var(--warn)]/40 bg-[var(--warn)]/10'
+                : 'border-[var(--border)] bg-[var(--bg-elevated)]'
+            }`}
+            title="Broadband 2–200 kHz snapping-shrimp cavitation physics & 2–10 kHz LF anchor preserving NBHF cetacean clicks (Au & Banks 1998, JASA 103(1); Versluis et al. 2000, Science 289)."
+          >
+            <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold text-[var(--warn)]">
+              <span className="flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                Coastal Reef Health Advisor
+              </span>
+              {params.shrimpVetoEnabled && (
+                <span className="text-[9.5px] font-mono-num px-1.5 py-0.5 rounded-xs bg-[var(--ok)]/15 text-[var(--ok)]">
+                  VETO ON
+                </span>
+              )}
             </div>
-            <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
-              <strong>{activeSpecies.common_name}</strong> occurs in tropical snapping-shrimp habitat.
-              Enable impulse veto to suppress broadband false alarms.
-            </p>
-            <button
-              type="button"
-              onClick={() => onChangeParams({ shrimpVetoEnabled: true })}
-              className="w-full py-1 rounded-sm bg-[var(--warn)] text-[#1A1002] text-[11px] font-semibold hover:opacity-90"
-            >
-              Enable Snapping-Shrimp Veto
-            </button>
+            {summary &&
+              (summary.excessKurtosis2To20kHz !== undefined || summary.snapsPerMin !== undefined) && (
+                <div className="grid grid-cols-2 gap-1.5 pt-0.5 text-[10px] font-mono-num">
+                  <div className="px-1.5 py-1 rounded-xs bg-[var(--bg-app)] border border-[var(--border)]">
+                    <div className="text-[var(--text-muted)] text-[9px]">2–20 kHz κ</div>
+                    <div className="text-[var(--text-primary)] font-semibold">
+                      {(summary.excessKurtosis2To20kHz ?? 0).toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="px-1.5 py-1 rounded-xs bg-[var(--bg-app)] border border-[var(--border)]">
+                    <div className="text-[var(--text-muted)] text-[9px]">Snap Rate</div>
+                    <div className="text-[var(--text-primary)] font-semibold">
+                      {(summary.snapsPerMin ?? 0).toFixed(1)} /min
+                    </div>
+                  </div>
+                </div>
+              )}
+            {!params.shrimpVetoEnabled &&
+              (activeSpecies?.recommend_shrimp_veto || summary?.recommendedShrimpVeto) && (
+                <>
+                  <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
+                    {summary?.recommendedShrimpVeto
+                      ? 'High 2–20 kHz impulsive reef activity detected (Au & Banks 1998; Versluis et al. 2000). Enable impulse veto to suppress false alarms.'
+                      : `${activeSpecies?.common_name} occurs in tropical snapping-shrimp habitat. Enable impulse veto to suppress broadband false alarms.`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onChangeParams({ shrimpVetoEnabled: true })}
+                    className="w-full py-1 rounded-sm bg-[var(--warn)] text-[#1A1002] text-[11px] font-semibold hover:opacity-90"
+                  >
+                    Enable Snapping-Shrimp Veto
+                  </button>
+                </>
+              )}
           </div>
         )}
 
@@ -122,16 +165,16 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
           <SliderField
             label="Min dB"
             readout={`${params.minDb.toFixed(0)} dB`}
-            min={-120}
-            max={20}
+            min={-140}
+            max={120}
             value={params.minDb}
             onChange={(v) => onChangeParams({ minDb: Math.min(params.maxDb - 10, v) })}
           />
           <SliderField
             label="Max dB"
             readout={`${params.maxDb.toFixed(0)} dB`}
-            min={-90}
-            max={40}
+            min={-100}
+            max={160}
             value={params.maxDb}
             onChange={(v) => onChangeParams({ maxDb: Math.max(params.minDb + 10, v) })}
           />
@@ -255,6 +298,37 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
             value={params.overlapPct}
             onChange={(v) => onChangeParams({ overlapPct: v })}
           />
+          <div className="space-y-1 pt-1">
+            <span className="text-[11px] text-[var(--text-secondary)] block">
+              Welch PSD Averaging
+            </span>
+            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-sm bg-[var(--bg-app)] border border-[var(--border)]">
+              <button
+                type="button"
+                onClick={() => onChangeParams({ welchMode: 'mean' })}
+                className={`py-1 px-1.5 rounded-xs text-[10.5px] font-medium transition-colors ${
+                  params.welchMode === 'mean'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+                title="Classical arithmetic mean across periodograms (ISO 18405 / SciPy / Triton)"
+              >
+                ISO Mean
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeParams({ welchMode: 'median' })}
+                className={`py-1 px-1.5 rounded-xs text-[10.5px] font-medium transition-colors ${
+                  params.welchMode === 'median'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+                title="Unbiased median / ln(2) (+1.59 dB correction) — immune to snapping-shrimp transients"
+              >
+                Median (+1.59 dB)
+              </button>
+            </div>
+          </div>
         </section>
 
         {/* Active DSP Pipeline Toggles */}

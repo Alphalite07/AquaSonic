@@ -41,7 +41,7 @@ New-Item -ItemType Directory -Force -Path "$OutDir\docs", "$OutDir\assets\demo",
 
 # Core native executables
 Copy-Item "target\release\Soniclet.exe" "$OutDir\"
-Copy-Item "target\release\soniclet.exe" "$OutDir\"
+Copy-Item "target\release\soniclet-cli.exe" "$OutDir\"
 
 # Complete documentation + Tutorial + Verification Dossier + Engineering Chronicle + Bibliography + Citation metadata
 Copy-Item "README.md", "LICENSE", "CITATION.cff" "$OutDir\"

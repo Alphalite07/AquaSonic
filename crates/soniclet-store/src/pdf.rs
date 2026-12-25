@@ -533,6 +533,7 @@ mod store_tests {
                 spectral_centroid_hz: 220.0,
                 spectral_entropy_bits: 5.12,
                 zero_crossing_rate: 840.0,
+                excess_kurtosis_2_20khz: 0.0,
                 pfc: None,
             }),
             eco_indices: Some(EcoacousticIndices {

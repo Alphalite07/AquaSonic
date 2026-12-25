@@ -805,3 +805,165 @@ fn regression_reproducibility_pack_zip_valid_headers_and_all_seven_files() {
     assert_eq!(std::fs::read(&zip_path).unwrap(), bytes);
     let _ = std::fs::remove_file(&zip_path);
 }
+
+#[test]
+fn regression_soundtrap_12digit_filename_utc_parsing() {
+    let path = std::env::temp_dir().join("9775.260410180001.wav");
+    let sr = 48_000u32;
+    let samples: Vec<i16> = (0..4_800).map(|i| (i % 128) as i16).collect();
+    write_xwav_i16(&path, sr, 1, &samples, None).unwrap();
+
+    let log = DiagnosticLog::new();
+    let src = UniversalAudioSource::open(&path, &log).unwrap();
+    let utc = src
+        .meta
+        .start_utc
+        .expect("SoundTrap 12-digit YYMMDDHHMMSS filename must parse UTC");
+    assert_eq!(utc.to_rfc3339(), "2026-04-10T18:00:01+00:00");
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn regression_median_welch_unbiased_and_shrimp_spike_immune() {
+    use soniclet_dsp::{compute_welch_psd_with_mode, WelchAveraging};
+
+    let fs = 48_000.0;
+    let nfft = 512usize;
+    let n_seg = 300usize;
+    let n = n_seg * nfft;
+    let mut rng: u64 = 0x1234_5678_9ABC_DEF0;
+    let mut next_u = || -> f64 {
+        rng = rng
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((rng >> 11) as f64) / ((1u64 << 53) as f64)
+    };
+    let mut clean = Vec::with_capacity(n);
+    while clean.len() < n {
+        let u1 = next_u().max(1e-12);
+        let u2 = next_u();
+        let r = (-2.0 * u1.ln()).sqrt();
+        let theta = 2.0 * PI * u2;
+        clean.push(r * theta.cos());
+        if clean.len() < n {
+            clean.push(r * theta.sin());
+        }
+    }
+    let cfg = SpectrogramConfig {
+        nfft,
+        overlap_pct: 0.0,
+        window: WindowKind::TritonHanning,
+        detrend_mean: true,
+        window_len: None,
+    };
+    let cal = CalibrationMode::Uncalibrated;
+    let repr = SampleRepresentation::NormalizedFullScale;
+
+    let mean_clean =
+        compute_welch_psd_with_mode(&clean, fs, &cfg, &cal, repr, WelchAveraging::Mean).unwrap();
+    let med_clean =
+        compute_welch_psd_with_mode(&clean, fs, &cfg, &cal, repr, WelchAveraging::RobustMedian)
+            .unwrap();
+    let interior = 2..(mean_clean.psd_db.len() - 2);
+    let diff = interior
+        .clone()
+        .map(|k| (med_clean.psd_db[k] - mean_clean.psd_db[k]).abs())
+        .sum::<f64>()
+        / interior.len() as f64;
+    assert!(diff < 0.5, "Median-Welch Gaussian diff = {:.3} dB", diff);
+
+    let mut spiked = clean.clone();
+    for seg in (0..n_seg).step_by(10) {
+        let c = seg * nfft + nfft / 2;
+        for d in -4isize..=4 {
+            spiked[(c as isize + d) as usize] += 400.0 * if d % 2 == 0 { 1.0 } else { -1.0 };
+        }
+    }
+    let mean_spiked =
+        compute_welch_psd_with_mode(&spiked, fs, &cfg, &cal, repr, WelchAveraging::Mean).unwrap();
+    let med_spiked =
+        compute_welch_psd_with_mode(&spiked, fs, &cfg, &cal, repr, WelchAveraging::RobustMedian)
+            .unwrap();
+    let mean_bias = interior
+        .clone()
+        .map(|k| mean_spiked.psd_db[k] - mean_clean.psd_db[k])
+        .sum::<f64>()
+        / interior.len() as f64;
+    let med_bias = interior
+        .clone()
+        .map(|k| (med_spiked.psd_db[k] - mean_clean.psd_db[k]).abs())
+        .sum::<f64>()
+        / interior.len() as f64;
+    assert!(med_bias < 1.5, "Median bias = {:.3} dB", med_bias);
+    assert!(mean_bias > 15.0, "Mean bias = {:.2} dB", mean_bias);
+}
+
+#[test]
+fn regression_cavitation_lf_anchor_preserves_nbhf_and_reef_ecology() {
+    use soniclet_detect::{
+        compute_reef_snap_ecology, detect_and_mask_impulses, reef_ecology_to_csv, VetoConfig,
+    };
+
+    let fs = 300_000.0_f64;
+    let n = 300_000;
+    let mut rng: u64 = 555_1212;
+    let mut sig: Vec<f64> = (0..n)
+        .map(|_| {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (((rng >> 33) as f64) / (u32::MAX as f64) - 0.5) * 0.02
+        })
+        .collect();
+
+    // 16 broadband shrimp snaps with 2-10 kHz LF anchor + 250 us precursor
+    let pre_shift = (250e-6 * fs).round() as isize;
+    for k in 0..16usize {
+        let c = 8_000 + k * 17_000;
+        let pc = (c as isize - pre_shift) as usize;
+        for d in -20isize..=20 {
+            let t = d as f64 / fs;
+            let env = (-0.5 * (t / 25e-6).powi(2)).exp();
+            sig[(pc as isize + d) as usize] += 1.5 * env * (2.0 * PI * 6_000.0 * t).cos();
+        }
+        for d in -40isize..=40 {
+            let t = d as f64 / fs;
+            let env = (-0.5 * (t / 30e-6).powi(2)).exp();
+            sig[(c as isize + d) as usize] += 6.0 * env * (2.0 * PI * 5_500.0 * t).cos()
+                + 2.5 * env * (2.0 * PI * 90_000.0 * t).cos();
+        }
+    }
+    // 8 narrowband 130 kHz NBHF porpoise clicks
+    let mut nbhf_centers = Vec::new();
+    for k in 0..8usize {
+        let c = 16_000 + k * 34_000;
+        nbhf_centers.push(c);
+        for d in -60isize..=60 {
+            let t = d as f64 / fs;
+            let env = (-0.5 * (t / 45e-6).powi(2)).exp();
+            sig[(c as isize + d) as usize] += 5.0 * env * (2.0 * PI * 130_000.0 * t).cos();
+        }
+    }
+
+    let res = detect_and_mask_impulses(&sig, fs, &VetoConfig::default());
+    assert!(res.impulses_blanked >= 14, "blanked={}", res.impulses_blanked);
+    assert!(res.precursor_doublets_detected >= 12);
+    assert!(res.excess_kurtosis_2_20khz > 5.0);
+
+    let preserved = nbhf_centers
+        .iter()
+        .filter(|&&c| {
+            let p0 = sig[c - 40..=c + 40].iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+            let p1 = res.cleaned_samples[c - 40..=c + 40]
+                .iter()
+                .map(|v| v.abs())
+                .fold(0.0_f64, f64::max);
+            p1 >= 0.90 * p0
+        })
+        .count();
+    assert!(preserved >= 7, "NBHF preserved={}/8", preserved);
+
+    let eco = compute_reef_snap_ecology(&sig, fs, Some(18.5), 0.5, &VetoConfig::default());
+    assert!(eco.mean_snaps_per_min > 500.0);
+    assert!(eco.excess_kurtosis_2_20khz > 5.0);
+    let csv = reef_ecology_to_csv(&eco);
+    assert!(csv.contains("timestamp_sec,snaps_per_min"));
+}

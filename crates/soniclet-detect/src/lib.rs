@@ -37,5 +37,8 @@ pub use sperm_ipi::{estimate_sperm_whale_ipi, SpermIpiResult};
 pub use spice::{run_spice_click_detector, ClickDetection, SpiceClickConfig};
 pub use types::DetectionEvent;
 pub use vad::{run_vad_segmenter, VadConfig};
-pub use veto::{detect_and_mask_impulses, VetoConfig, VetoResult};
+pub use veto::{
+    compute_reef_snap_ecology, detect_and_mask_impulses, reef_ecology_to_csv, ReefSnapEcology,
+    VetoConfig, VetoResult,
+};
 pub use xcorr::{run_template_match, TemplateMatchConfig};

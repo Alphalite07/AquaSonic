@@ -31,6 +31,18 @@ impl SonicletWasmEngine {
             .map_err(|e| JsValue::from_str(&e))
     }
 
+    pub fn get_waveform_window(
+        &self,
+        channel: usize,
+        start_sec: f64,
+        end_sec: f64,
+        bins: usize,
+    ) -> Result<String, JsValue> {
+        self.inner
+            .get_waveform_window(channel, start_sec, end_sec, bins)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn compute_spectrogram_tile(
         &mut self,
@@ -173,9 +185,10 @@ impl SonicletWasmEngine {
         &mut self,
         channel: usize,
         selections_json: String,
+        welch_mode: Option<String>,
     ) -> Result<String, JsValue> {
         self.inner
-            .compute_soundscape_and_diel(channel, selections_json)
+            .compute_soundscape_and_diel(channel, selections_json, welch_mode)
             .map_err(|e| JsValue::from_str(&e))
     }
 

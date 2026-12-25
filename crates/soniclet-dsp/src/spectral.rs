@@ -46,6 +46,17 @@ pub struct SpectrogramResult {
     pub psd_db_f32: Vec<f32>,
 }
 
+/// Segment averaging mode for Welch Power Spectral Density estimation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum WelchAveraging {
+    /// Classical arithmetic mean across periodograms (matches SciPy & Scripps Triton `plot_spectra.m`).
+    #[default]
+    Mean,
+    /// Unbiased median across periodograms divided by `ln(2)` (+1.591747 dB analytical correction
+    /// for $\chi^2_2$ exponential periodograms), immune to impulsive snapping-shrimp transients.
+    RobustMedian,
+}
+
 /// Welch Power Spectral Density result (Triton `plot_spectra.m` exact parity).
 #[derive(Debug, Clone)]
 pub struct WelchResult {
@@ -200,13 +211,33 @@ pub fn compute_spectrogram(
 }
 
 /// Compute exact Welch Power Spectral Density (averages strictly in linear power before `10*log10`).
-/// Matches Scripps Triton `plot_spectra.m` + `pwelch`.
+/// Matches Scripps Triton `plot_spectra.m` + `pwelch` (delegates to `WelchAveraging::Mean`).
 pub fn compute_welch_psd(
     samples: &[f64],
     sample_rate: f64,
     cfg: &SpectrogramConfig,
     calibration: &CalibrationMode,
     repr: SampleRepresentation,
+) -> SonicResult<WelchResult> {
+    compute_welch_psd_with_mode(
+        samples,
+        sample_rate,
+        cfg,
+        calibration,
+        repr,
+        WelchAveraging::Mean,
+    )
+}
+
+/// Compute Welch Power Spectral Density using either classical `Mean` or unbiased `RobustMedian`
+/// (`median / ln(2)`, +1.591747 dB analytical correction for exponential $\chi^2_2$ periodograms).
+pub fn compute_welch_psd_with_mode(
+    samples: &[f64],
+    sample_rate: f64,
+    cfg: &SpectrogramConfig,
+    calibration: &CalibrationMode,
+    repr: SampleRepresentation,
+    mode: WelchAveraging,
 ) -> SonicResult<WelchResult> {
     let spec = compute_spectrogram(
         samples,
@@ -219,16 +250,38 @@ pub fn compute_welch_psd(
     let ntime = spec.ntime;
     let mut avg_linear = vec![0.0f64; nfreq];
 
-    for col in 0..ntime {
-        let base = col * nfreq;
-        for k in 0..nfreq {
-            avg_linear[k] += spec.psd_linear[base + k];
+    match mode {
+        WelchAveraging::Mean => {
+            for col in 0..ntime {
+                let base = col * nfreq;
+                for k in 0..nfreq {
+                    avg_linear[k] += spec.psd_linear[base + k];
+                }
+            }
+            let inv_m = 1.0 / (ntime as f64);
+            for slot in &mut avg_linear {
+                *slot *= inv_m;
+            }
+        }
+        WelchAveraging::RobustMedian => {
+            let mut vals = vec![0.0f64; ntime];
+            for k in 0..nfreq {
+                for col in 0..ntime {
+                    vals[col] = spec.psd_linear[col * nfreq + k];
+                }
+                vals.sort_by(|a, b| a.total_cmp(b));
+                let med = if ntime % 2 == 1 {
+                    vals[ntime / 2]
+                } else {
+                    0.5 * (vals[ntime / 2 - 1] + vals[ntime / 2])
+                };
+                avg_linear[k] = med / std::f64::consts::LN_2;
+            }
         }
     }
-    let inv_m = 1.0 / (ntime as f64);
+
     let mut psd_db = Vec::with_capacity(nfreq);
     for k in 0..nfreq {
-        avg_linear[k] *= inv_m;
         let cal = calibration.psd_db_offset_at(spec.freqs_hz[k], repr);
         psd_db.push(10.0 * avg_linear[k].max(PSD_FLOOR).log10() + cal);
     }
@@ -417,4 +470,117 @@ pub fn compute_mel_spectrogram(
         }
     }
     mel_db
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn median_welch_unbiased_on_gaussian_noise_and_immune_to_shrimp_spikes() {
+        let fs = 48_000.0;
+        let nfft = 512usize;
+        // 400 non-overlapping segments = 204,800 samples (~4.27 s) for tight statistical variance
+        let n_seg = 400usize;
+        let n = n_seg * nfft;
+        let mut rng: u64 = 0x5EED_CAFE_BABE;
+        let mut next_u = || -> f64 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((rng >> 11) as f64) / ((1u64 << 53) as f64)
+        };
+
+        // Box-Muller unit-variance white Gaussian noise
+        let mut clean = Vec::with_capacity(n);
+        while clean.len() < n {
+            let u1 = next_u().max(1e-12);
+            let u2 = next_u();
+            let r = (-2.0 * u1.ln()).sqrt();
+            let theta = 2.0 * std::f64::consts::PI * u2;
+            clean.push(r * theta.cos());
+            if clean.len() < n {
+                clean.push(r * theta.sin());
+            }
+        }
+
+        let cfg = SpectrogramConfig {
+            nfft,
+            overlap_pct: 0.0,
+            window: WindowKind::TritonHanning,
+            detrend_mean: true,
+            window_len: None,
+        };
+        let cal = CalibrationMode::Uncalibrated;
+        let repr = SampleRepresentation::NormalizedFullScale;
+
+        let mean_clean =
+            compute_welch_psd_with_mode(&clean, fs, &cfg, &cal, repr, WelchAveraging::Mean)
+                .unwrap();
+        let med_clean = compute_welch_psd_with_mode(
+            &clean,
+            fs,
+            &cfg,
+            &cal,
+            repr,
+            WelchAveraging::RobustMedian,
+        )
+        .unwrap();
+
+        // (a) On white Gaussian noise, RobustMedian must match Mean within < 0.5 dB across bins
+        let interior = 2..(mean_clean.psd_db.len() - 2);
+        let mean_abs_diff = interior
+            .clone()
+            .map(|k| (med_clean.psd_db[k] - mean_clean.psd_db[k]).abs())
+            .sum::<f64>()
+            / (interior.len() as f64);
+        assert!(
+            mean_abs_diff < 0.5,
+            "Expected RobustMedian to match Mean within < 0.5 dB on Gaussian noise, got {:.3} dB mean abs diff",
+            mean_abs_diff
+        );
+
+        // (b) Corrupt 10% of segments with massive snapping-shrimp spikes (~ +45 dB impulse power)
+        let mut spiked = clean.clone();
+        for seg in (0..n_seg).step_by(10) {
+            let center = seg * nfft + nfft / 2;
+            for d in -4isize..=4 {
+                let idx = (center as isize + d) as usize;
+                spiked[idx] += 350.0 * if d % 2 == 0 { 1.0 } else { -1.0 };
+            }
+        }
+
+        let mean_spiked =
+            compute_welch_psd_with_mode(&spiked, fs, &cfg, &cal, repr, WelchAveraging::Mean)
+                .unwrap();
+        let med_spiked = compute_welch_psd_with_mode(
+            &spiked,
+            fs,
+            &cfg,
+            &cal,
+            repr,
+            WelchAveraging::RobustMedian,
+        )
+        .unwrap();
+
+        let mean_bias = interior
+            .clone()
+            .map(|k| mean_spiked.psd_db[k] - mean_clean.psd_db[k])
+            .sum::<f64>()
+            / (interior.len() as f64);
+        let med_bias = interior
+            .clone()
+            .map(|k| (med_spiked.psd_db[k] - mean_clean.psd_db[k]).abs())
+            .sum::<f64>()
+            / (interior.len() as f64);
+
+        assert!(
+            med_bias < 1.5,
+            "Expected RobustMedian to stay within < 1.5 dB of clean background, got {:.3} dB",
+            med_bias
+        );
+        assert!(
+            mean_bias > 15.0,
+            "Expected classical Mean Welch to be biased upward by > 15 dB under 10% shrimp spikes, got {:.2} dB",
+            mean_bias
+        );
+    }
 }

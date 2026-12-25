@@ -22,7 +22,8 @@ pub use soundscape::{
 };
 pub use spectral::{
     compute_ltsa_columns, compute_mel_spectrogram, compute_spectrogram, compute_welch_psd,
-    LtsaConfig, LtsaResult, SpectrogramConfig, SpectrogramResult, WelchResult,
+    compute_welch_psd_with_mode, LtsaConfig, LtsaResult, SpectrogramConfig, SpectrogramResult,
+    WelchAveraging, WelchResult,
 };
 pub use transforms::{
     compute_cepstrogram, compute_morlet_scalogram, compute_power_cepstrum, CepstrogramConfig,

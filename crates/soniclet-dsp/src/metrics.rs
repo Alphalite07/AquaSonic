@@ -40,6 +40,9 @@ pub struct SelectionMetrics {
     pub spectral_centroid_hz: f64,
     pub spectral_entropy_bits: f64,
     pub zero_crossing_rate: f64,
+    /// Time-domain excess kurtosis in the `2–20 kHz` reef cavitation band (Gaussian = 0, shrimp reef > 5).
+    #[serde(default)]
+    pub excess_kurtosis_2_20khz: f64,
     /// Raven Pro Peak Frequency Contour & Cortopassi (2006) 5%/95% robust energy bounds.
     #[serde(default)]
     pub pfc: Option<PfcMetrics>,
@@ -189,6 +192,9 @@ pub fn compute_selection_metrics(
         }
     }
 
+    // Compute time-domain 2-20 kHz excess kurtosis (reef cavitation impulsiveness indicator)
+    let excess_kurtosis_2_20khz = compute_excess_kurtosis_2_20khz(samples, sample_rate);
+
     // Compute Raven Pro Peak Frequency Contour (PFC) & Cortopassi (2006) 5%/95% time-frequency energy bounds
     let pfc = crate::spectral::compute_spectrogram(
         samples,
@@ -215,8 +221,81 @@ pub fn compute_selection_metrics(
         spectral_centroid_hz,
         spectral_entropy_bits: entropy,
         zero_crossing_rate: zcr_count as f64 / duration_sec.max(1e-12),
+        excess_kurtosis_2_20khz,
         pfc,
     })
+}
+
+/// Compute time-domain excess kurtosis `(mu_4 / mu_2^2) - 3.0` in the `2–20 kHz` reef band
+/// using a lightweight 2nd-order Butterworth biquad HP (2 kHz) + LP (min(20 kHz, 0.45*sr)).
+fn compute_excess_kurtosis_2_20khz(samples: &[f64], sample_rate: f64) -> f64 {
+    if samples.len() < 16 || !sample_rate.is_finite() || sample_rate <= 0.0 {
+        return 0.0;
+    }
+    let biquad_pass = |input: &[f64], cutoff_hz: f64, is_hp: bool| -> Vec<f64> {
+        let fc = cutoff_hz.clamp(1.0, 0.49 * sample_rate);
+        let w0 = 2.0 * std::f64::consts::PI * fc / sample_rate;
+        let cos_w0 = w0.cos();
+        let alpha = w0.sin() / std::f64::consts::SQRT_2;
+        let a0 = 1.0 + alpha;
+        let (b0, b1, b2) = if is_hp {
+            (
+                ((1.0 + cos_w0) * 0.5) / a0,
+                -(1.0 + cos_w0) / a0,
+                ((1.0 + cos_w0) * 0.5) / a0,
+            )
+        } else {
+            (
+                ((1.0 - cos_w0) * 0.5) / a0,
+                (1.0 - cos_w0) / a0,
+                ((1.0 - cos_w0) * 0.5) / a0,
+            )
+        };
+        let a1 = (-2.0 * cos_w0) / a0;
+        let a2 = (1.0 - alpha) / a0;
+        let (mut z1, mut z2) = (0.0_f64, 0.0_f64);
+        let mut out = Vec::with_capacity(input.len());
+        for &x in input {
+            let y = b0 * x + z1;
+            z1 = b1 * x - a1 * y + z2;
+            z2 = b2 * x - a2 * y;
+            out.push(y);
+        }
+        out
+    };
+
+    let lp_cut = 20_000.0_f64.min(0.45 * sample_rate);
+    let filtered = if 2_000.0 < 0.42 * sample_rate {
+        let hp = biquad_pass(samples, 2_000.0, true);
+        if lp_cut > 2_300.0 && lp_cut < 0.48 * sample_rate {
+            biquad_pass(&hp, lp_cut, false)
+        } else {
+            hp
+        }
+    } else {
+        samples.to_vec()
+    };
+
+    let n = filtered.len() as f64;
+    let mean = filtered.iter().sum::<f64>() / n;
+    let mut m2 = 0.0_f64;
+    let mut m4 = 0.0_f64;
+    for &v in &filtered {
+        let d = v - mean;
+        let d2 = d * d;
+        m2 += d2;
+        m4 += d2 * d2;
+    }
+    let var = m2 / n;
+    if var <= 1e-30 {
+        return 0.0;
+    }
+    let kurt = (m4 / n) / (var * var) - 3.0;
+    if kurt.is_finite() {
+        kurt
+    } else {
+        0.0
+    }
 }
 
 fn compute_pfc_metrics(

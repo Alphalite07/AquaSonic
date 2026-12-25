@@ -34,7 +34,7 @@
 
 ---
 
-**Soniclet** is a standalone desktop (**Tauri v2 + React 19 + WebGL2 + React Flow**), live WebAssembly (**`soniclet-wasm`**), and multi-core CLI (**`soniclet`**) bioacoustics workstation powered by an **11-crate native Rust** engine. It unifies the proven workflows and verified `f64` physics of **Scripps Triton**, **Cornell Raven Pro / BirdNET**, **PAMGuard / ROCCA**, and **Sonic Visualiser** — enriched with **Arabian Sea & Indian Ocean** species presets, **Snapping-Shrimp Impulse Veto**, **Sperm Whale Cepstral IPI**, **Fish Chorus** detection, **Multi-Pair 2D TDOA Localization**, **Wiener Denoise**, and **24h Diel Activity** — with **zero MATLAB**, **zero MCR**, **zero Python setup**, and **zero CUDA headaches**.
+**Soniclet** is a standalone desktop (**Tauri v2 + React 19 + WebGL2 + React Flow**), live WebAssembly (**`soniclet-wasm`**), and multi-core CLI (**`soniclet-cli`**) bioacoustics workstation powered by an **11-crate native Rust** engine. It unifies the proven workflows and verified `f64` physics of **Scripps Triton**, **Cornell Raven Pro / BirdNET**, **PAMGuard / ROCCA**, and **Sonic Visualiser** — enriched with **Arabian Sea & Indian Ocean** species presets, **2–200 kHz Snapping-Shrimp Cavitation Veto & Reef Snap-Rate Ecology**, **Unbiased Median-Welch PSD (+1.5917 dB)**, **2–20 kHz Excess Kurtosis**, **Sperm Whale Cepstral IPI**, **Fish Chorus** detection, **Multi-Pair 2D TDOA Localization**, **Wiener Denoise**, and **24h Diel Activity** — with **zero MATLAB**, **zero MCR**, **zero Python setup**, and **zero CUDA headaches**.
 
 ---
 
@@ -74,7 +74,7 @@
 
 ## Real-World Quantitative Validation Summary
 
-All metrics below were produced by running Soniclet v1.0.0 on **12 real open-access audio recordings** (plus real Scripps HARP `.tf` calibration files and NOAA SanctSound references, across **20 quantitative benchmarks**, **85+ passing Rust workspace tests**, and **65 CrossRef-verified BibTeX references**) via [`scripts/fetch_validation_data.py`](scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](scripts/validate_physics_and_detectors.py). See full tables in **[docs/Validation_and_References.md](docs/Validation_and_References.md)**.
+All metrics below were produced by running Soniclet v1.0.0 on **12 real open-access audio recordings** (plus real Scripps HARP `.tf` calibration files and NOAA SanctSound references, across **20 quantitative benchmarks**, **91 passing Rust workspace tests**, and **69 CrossRef-verified BibTeX references**) via [`scripts/fetch_validation_data.py`](scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](scripts/validate_physics_and_detectors.py). See full tables in **[docs/Validation_and_References.md](docs/Validation_and_References.md)**.
 
 | Benchmark Domain | Independent Reference | Measured Agreement / Result |
 | :--- | :--- | :--- |

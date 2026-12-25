@@ -48,10 +48,16 @@ pub struct AudioFileHealth {
     /// Estimated broadband coastal snapping-shrimp / reef impulse rate (impulses per second).
     #[serde(default)]
     pub coastal_reef_impulse_rate_hz: f64,
+    /// Time-domain excess kurtosis in the `2–20 kHz` reef cavitation band (Gaussian = 0, shrimp reef > 5).
+    #[serde(default)]
+    pub excess_kurtosis_2_20khz: f64,
+    /// Estimated coastal reef snapping-shrimp rate in snaps per minute (`impulse_rate_hz * 60.0`).
+    #[serde(default)]
+    pub snaps_per_min: f64,
     /// Estimated quiet-window vessel/ambient floor (10th-percentile short-window RMS in dB).
     #[serde(default)]
     pub vessel_floor_db: f64,
-    /// True when reef impulse density warrants enabling the Snapping-Shrimp Veto pre-stage.
+    /// True when reef impulse density or excess kurtosis warrants enabling the Snapping-Shrimp Veto pre-stage.
     #[serde(default)]
     pub recommended_shrimp_veto: bool,
     pub notes: Vec<String>,
@@ -746,8 +752,13 @@ impl UniversalAudioSource {
             .filter(|&&s| s.abs() >= clip_thresh)
             .count() as u64;
 
-        let (coastal_reef_impulse_rate_hz, vessel_floor_db, recommended_shrimp_veto) =
-            estimate_coastal_health(&sample_check, self.meta.sample_rate as f64);
+        let (
+            coastal_reef_impulse_rate_hz,
+            snaps_per_min,
+            excess_kurtosis_2_20khz,
+            vessel_floor_db,
+            recommended_shrimp_veto,
+        ) = estimate_coastal_health(&sample_check, self.meta.sample_rate as f64);
 
         let mut notes = Vec::new();
         if self.meta.is_lossy {
@@ -765,10 +776,15 @@ impl UniversalAudioSource {
                 self.timeline.gaps.len()
             ));
         }
-        if recommended_shrimp_veto {
+        if excess_kurtosis_2_20khz > 5.0 {
             notes.push(format!(
-                "High coastal reef impulse rate ({:.1} Hz): enable Snapping-Shrimp Veto before contour/click detection.",
-                coastal_reef_impulse_rate_hz
+                "Elevated 2-20 kHz excess kurtosis (kappa = {:.2} > 5.0, {:.0} snaps/min): recommend Median-Welch PSD + Snapping-Shrimp Veto (Versluis et al. 2000).",
+                excess_kurtosis_2_20khz, snaps_per_min
+            ));
+        } else if recommended_shrimp_veto {
+            notes.push(format!(
+                "High coastal reef impulse rate ({:.1} Hz / {:.0} snaps/min): enable Snapping-Shrimp Veto before contour/click detection.",
+                coastal_reef_impulse_rate_hz, snaps_per_min
             ));
         }
 
@@ -779,6 +795,8 @@ impl UniversalAudioSource {
             gap_count: self.timeline.gaps.len(),
             calibration_reliable: !self.meta.is_lossy,
             coastal_reef_impulse_rate_hz,
+            excess_kurtosis_2_20khz,
+            snaps_per_min,
             vessel_floor_db,
             recommended_shrimp_veto,
             notes,
@@ -899,10 +917,10 @@ impl UniversalAudioSource {
 }
 
 /// Fast coastal soundscape health scan on up to 2 s of samples:
-/// returns `(impulse_rate_hz, vessel_floor_db, recommended_shrimp_veto)`.
-fn estimate_coastal_health(samples: &[f64], sample_rate: f64) -> (f64, f64, bool) {
+/// returns `(impulse_rate_hz, snaps_per_min, excess_kurtosis_2_20khz, vessel_floor_db, recommended_shrimp_veto)`.
+fn estimate_coastal_health(samples: &[f64], sample_rate: f64) -> (f64, f64, f64, f64, bool) {
     if samples.len() < 64 || !sample_rate.is_finite() || sample_rate <= 0.0 {
-        return (0.0, -120.0, false);
+        return (0.0, 0.0, 0.0, -120.0, false);
     }
     let dur_sec = (samples.len() as f64 / sample_rate).max(1e-6);
 
@@ -941,8 +959,72 @@ fn estimate_coastal_health(samples: &[f64], sample_rate: f64) -> (f64, f64, bool
     } else {
         0.0
     };
+    let snaps_per_min = impulse_rate_hz * 60.0;
 
-    // 2. 10th-percentile 100 ms RMS window floor (vessel / ambient floor estimate in dB)
+    // 2. Time-domain 2–20 kHz excess kurtosis via 2nd-order Butterworth biquad HP (2 kHz) + LP (min(20 kHz, 0.45*sr))
+    let excess_kurtosis_2_20khz = {
+        let biquad_pass = |input: &[f64], cutoff_hz: f64, is_hp: bool| -> Vec<f64> {
+            let fc = cutoff_hz.clamp(1.0, 0.49 * sample_rate);
+            let w0 = 2.0 * std::f64::consts::PI * fc / sample_rate;
+            let cos_w0 = w0.cos();
+            let alpha = w0.sin() / std::f64::consts::SQRT_2;
+            let a0 = 1.0 + alpha;
+            let (b0, b1, b2) = if is_hp {
+                (
+                    ((1.0 + cos_w0) * 0.5) / a0,
+                    -(1.0 + cos_w0) / a0,
+                    ((1.0 + cos_w0) * 0.5) / a0,
+                )
+            } else {
+                (
+                    ((1.0 - cos_w0) * 0.5) / a0,
+                    (1.0 - cos_w0) / a0,
+                    ((1.0 - cos_w0) * 0.5) / a0,
+                )
+            };
+            let a1 = (-2.0 * cos_w0) / a0;
+            let a2 = (1.0 - alpha) / a0;
+            let (mut z1, mut z2) = (0.0_f64, 0.0_f64);
+            let mut out = Vec::with_capacity(input.len());
+            for &x in input {
+                let y = b0 * x + z1;
+                z1 = b1 * x - a1 * y + z2;
+                z2 = b2 * x - a2 * y;
+                out.push(y);
+            }
+            out
+        };
+        let lp_cut = 20_000.0_f64.min(0.45 * sample_rate);
+        let bp = if 2_000.0 < 0.42 * sample_rate {
+            let hp = biquad_pass(samples, 2_000.0, true);
+            if lp_cut > 2_300.0 && lp_cut < 0.48 * sample_rate {
+                biquad_pass(&hp, lp_cut, false)
+            } else {
+                hp
+            }
+        } else {
+            samples.to_vec()
+        };
+        let n_f = bp.len() as f64;
+        let mean = bp.iter().sum::<f64>() / n_f;
+        let mut m2 = 0.0_f64;
+        let mut m4 = 0.0_f64;
+        for &v in &bp {
+            let d = v - mean;
+            let d2 = d * d;
+            m2 += d2;
+            m4 += d2 * d2;
+        }
+        let var = m2 / n_f;
+        if var > 1e-30 {
+            let k = (m4 / n_f) / (var * var) - 3.0;
+            if k.is_finite() { k } else { 0.0 }
+        } else {
+            0.0
+        }
+    };
+
+    // 3. 10th-percentile 100 ms RMS window floor (vessel / ambient floor estimate in dB)
     let floor_win = ((0.10 * sample_rate).round() as usize).clamp(32, samples.len());
     let mut rms_dbs = Vec::new();
     for chunk in samples.chunks_exact(floor_win) {
@@ -957,8 +1039,14 @@ fn estimate_coastal_health(samples: &[f64], sample_rate: f64) -> (f64, f64, bool
         -120.0
     };
 
-    let recommended_shrimp_veto = impulse_rate_hz >= 5.0;
-    (impulse_rate_hz, vessel_floor_db, recommended_shrimp_veto)
+    let recommended_shrimp_veto = impulse_rate_hz >= 5.0 || excess_kurtosis_2_20khz > 5.0;
+    (
+        impulse_rate_hz,
+        snaps_per_min,
+        excess_kurtosis_2_20khz,
+        vessel_floor_db,
+        recommended_shrimp_veto,
+    )
 }
 
 fn build_wav_timeline(
@@ -1026,8 +1114,20 @@ fn resolve_timestamp(
     (TimeOrigin::RelativeOnly, None)
 }
 
-/// Best-effort non-fatal parser for common passive acoustic filename patterns (e.g. `20250214_135300` or `20250214135300`).
+/// Best-effort non-fatal parser for common passive acoustic filename patterns:
+/// - 14-digit `YYYYMMDDHHMMSS` (e.g. `20250214_135300` or `20250214135300`)
+/// - 12-digit SoundTrap `<serial>.YYMMDDHHMMSS` (e.g. `9775.260410180001` -> `2026-04-10T18:00:01Z`)
 fn try_parse_filename_utc(stem: &str) -> Option<DateTime<Utc>> {
+    // 1. Check dot/underscore-delimited SoundTrap 12-digit YYMMDDHHMMSS tokens first
+    for token in stem.split(['.', '_', '-']) {
+        if token.len() == 12 && token.chars().all(|c| c.is_ascii_digit()) {
+            let full = format!("20{token}");
+            if let Ok(ndt) = NaiveDateTime::parse_from_str(&full, "%Y%m%d%H%M%S") {
+                return Some(ndt.and_utc());
+            }
+        }
+    }
+    // 2. Fallback: 14-digit YYYYMMDDHHMMSS anywhere in the filename
     let digits: String = stem.chars().filter(|c| c.is_ascii_digit()).collect();
     if digits.len() >= 14 {
         for start in 0..=(digits.len() - 14) {

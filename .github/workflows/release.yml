@@ -39,7 +39,7 @@ jobs:
           $stage = "Soniclet-v1.0.0-windows-x86_64"
           New-Item -ItemType Directory -Force -Path "$stage\docs", "$stage\assets\demo", "$stage\models" | Out-Null
           Copy-Item target\release\Soniclet.exe "$stage\"
-          Copy-Item target\release\soniclet.exe "$stage\"
+          Copy-Item target\release\soniclet-cli.exe "$stage\"
           Copy-Item docs\Quick_Start.md, docs\Architecture_and_Decisions.md, docs\Validation_and_References.md, docs\Verification_Dossier.md "$stage\docs\" -ErrorAction SilentlyContinue
           Copy-Item docs\Tutorial.pdf, docs\Tutorial.docx, docs\Verification_Dossier.pdf, docs\Engineering_Chronicle.pdf, docs\REFERENCES.bib "$stage\docs\"
           Copy-Item assets\logo.ico, assets\logo.png, assets\logo.svg "$stage\assets\"
@@ -80,8 +80,8 @@ jobs:
           APP="$STAGE/Soniclet.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$STAGE/docs" "$STAGE/assets/demo" "$STAGE/models"
           lipo -create target/aarch64-apple-darwin/release/Soniclet target/x86_64-apple-darwin/release/Soniclet -output "$APP/Contents/MacOS/Soniclet"
-          lipo -create target/aarch64-apple-darwin/release/soniclet target/x86_64-apple-darwin/release/soniclet -output "$STAGE/soniclet"
-          chmod +x "$APP/Contents/MacOS/Soniclet" "$STAGE/soniclet"
+          lipo -create target/aarch64-apple-darwin/release/soniclet-cli target/x86_64-apple-darwin/release/soniclet-cli -output "$STAGE/soniclet-cli"
+          chmod +x "$APP/Contents/MacOS/Soniclet" "$STAGE/soniclet-cli"
           ICONSET="AppIcon.iconset"
           mkdir -p "$ICONSET"
           sips -z 16 16     assets/logo.png --out "$ICONSET/icon_16x16.png"
@@ -149,7 +149,7 @@ jobs:
         run: |
           STAGE="Soniclet-linux-x86_64"
           mkdir -p "$STAGE/docs" "$STAGE/assets/demo" "$STAGE/models"
-          cp target/release/Soniclet target/release/soniclet "$STAGE/"
+          cp target/release/Soniclet target/release/soniclet-cli "$STAGE/"
           cp docs/Quick_Start.md docs/Architecture_and_Decisions.md docs/Validation_and_References.md docs/Verification_Dossier.md "$STAGE/docs/" 2>/dev/null || true
           cp docs/Tutorial.pdf docs/Tutorial.docx docs/Verification_Dossier.pdf docs/Engineering_Chronicle.pdf docs/REFERENCES.bib "$STAGE/docs/"
           cp assets/logo.png assets/logo.svg "$STAGE/assets/"

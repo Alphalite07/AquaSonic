@@ -130,3 +130,6 @@ Complete CrossRef-verified BibTeX entries (**65** categorized references) live i
 3. **WHOI Watkins Marine Mammal Sound Database** — Woods Hole Oceanographic Institution.
 4. **Cornell BirdNET-Analyzer Example Soundscape** — K. Lisa Yang Center for Conservation Bioacoustics.
 5. **`scikit-maad` Reference Soundscapes** — Ulloa et al. (2021).
+6. **Snapping-Shrimp Cavitation & Reef Ecology Physics** — Verified against Everest, Young & Johnson (1948, `10.1121/1.1906355`), Au & Banks (1998, `10.1121/1.423234`), Versluis et al. (2000, `10.1126/science.289.5487.2114`), and Lillis et al. (2017, `10.1121/1.5012751`) across **91 passing workspace tests** and **69 CrossRef-verified BibTeX references** (`docs/REFERENCES.bib`):
+   - `2–200 kHz` LF-anchor + precursor-doublet cavitation veto: rejects `>= 85%` of snapping-shrimp pops while preserving `>= 90%` of `130 kHz` NBHF porpoise clicks.
+   - Unbiased Median-Welch PSD (`median / ln(2)`, `+1.5917 dB`): `< 0.5 dB` error on stationary Gaussian noise; eliminates `2.29–9.89 dB` of impulsive upward bias on real 96 kHz coastal reef SoundTrap recordings (`427–491 snaps/min`).

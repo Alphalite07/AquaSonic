@@ -5,13 +5,15 @@ use soniclet_core::{
     CalibrationMode, DiagnosticLog, TransferFunction,
 };
 use soniclet_detect::{
-    run_bled, run_ship_detector, run_spice_click_detector, run_vad_segmenter, BledConfig,
-    ShipDetectorConfig, SpiceClickConfig, VadConfig,
+    compute_reef_snap_ecology, reef_ecology_to_csv, run_bled, run_ship_detector,
+    run_spice_click_detector, run_vad_segmenter, BledConfig, ShipDetectorConfig, SpiceClickConfig,
+    VadConfig, VetoConfig,
 };
 use soniclet_dsp::{
     compute_decidecade_bands, compute_ecoacoustic_indices, compute_ltsa_columns,
     compute_selection_metrics, compute_spectrogram, compute_trihyb_hms_batch, compute_welch_psd,
-    export_trihyb_csv, LtsaConfig, SpectrogramConfig, WindowKind,
+    compute_welch_psd_with_mode, export_trihyb_csv, LtsaConfig, SpectrogramConfig, WelchAveraging,
+    WindowKind,
 };
 use soniclet_io::ltsa::Ltsa64Header;
 use soniclet_io::{
@@ -48,11 +50,18 @@ enum MediumArg {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum WelchModeArg {
+    Mean,
+    Median,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum DetectMode {
     Bled,
     Click,
     Ship,
     Vad,
+    ReefSnap,
 }
 
 #[derive(Subcommand)]
@@ -88,6 +97,12 @@ enum Commands {
         tf: Option<PathBuf>,
         #[arg(long, value_enum, default_value_t = MediumArg::Water)]
         medium: MediumArg,
+        /// Welch PSD averaging mode: classical `mean` or unbiased `median` (immune to snapping-shrimp spikes).
+        #[arg(long, value_enum, default_value_t = WelchModeArg::Mean)]
+        welch_mode: WelchModeArg,
+        /// Optional maximum duration in seconds to read from start of file (useful for rapid sweeps on huge files).
+        #[arg(long)]
+        max_sec: Option<f64>,
         #[arg(long)]
         json: Option<PathBuf>,
         #[arg(long)]
@@ -96,13 +111,16 @@ enum Commands {
         pdf: Option<PathBuf>,
     },
 
-    /// Run physics detectors (BLED, SPICE Click, Ship, VAD) and export Raven/Audacity/CSV/SQLite/Excel/PDF.
+    /// Run physics detectors (BLED, SPICE Click, Ship, VAD, ReefSnap) and export Raven/Audacity/CSV/SQLite/Excel/PDF.
     Detect {
         file: PathBuf,
         #[arg(long, value_enum)]
         mode: DetectMode,
         #[arg(long, default_value_t = 0)]
         channel: usize,
+        /// Optional maximum duration in seconds to read from start of file (useful for rapid sweeps on huge files).
+        #[arg(long)]
+        max_sec: Option<f64>,
         /// Band low edge; default depends on mode (BLED 500, Click 10000, Ship 20 Hz).
         #[arg(long)]
         low_hz: Option<f64>,
@@ -213,6 +231,8 @@ fn main() -> ExitCode {
             nfft,
             tf,
             medium,
+            welch_mode,
+            max_sec,
             json,
             xlsx,
             pdf,
@@ -222,6 +242,8 @@ fn main() -> ExitCode {
             nfft,
             tf.as_deref(),
             medium,
+            welch_mode,
+            max_sec,
             json.as_deref(),
             xlsx.as_deref(),
             pdf.as_deref(),
@@ -231,6 +253,7 @@ fn main() -> ExitCode {
             file,
             mode,
             channel,
+            max_sec,
             low_hz,
             high_hz,
             snr_db,
@@ -248,6 +271,7 @@ fn main() -> ExitCode {
             &file,
             mode,
             channel,
+            max_sec,
             low_hz,
             high_hz,
             snr_db,
@@ -301,18 +325,26 @@ fn main() -> ExitCode {
     }
 }
 
-/// Read a whole channel through the bounded page cache. Phase 2 CLI
-/// commands still materialise the channel in RAM (spectrogram/detectors
-/// need it); say so loudly for very long files instead of dying silently
-/// in an allocation failure.
-fn read_all_samples(src: &Arc<UniversalAudioSource>, channel: usize) -> Result<Vec<f64>, String> {
-    let total = usize::try_from(src.meta.total_frames).map_err(|_| {
+/// Read a whole channel (or up to `max_sec` seconds from start) through the bounded page cache.
+fn read_channel_samples(
+    src: &Arc<UniversalAudioSource>,
+    channel: usize,
+    max_sec: Option<f64>,
+) -> Result<Vec<f64>, String> {
+    let full_total = usize::try_from(src.meta.total_frames).map_err(|_| {
         format!(
             "'{}' has {} frames, too many to address on this platform",
             src.meta.path.display(),
             src.meta.total_frames
         )
     })?;
+    let total = match max_sec {
+        Some(sec) if sec.is_finite() && sec > 0.0 => {
+            let cap = (sec * src.meta.sample_rate as f64).round() as usize;
+            cap.min(full_total)
+        }
+        _ => full_total,
+    };
     if total > 250_000_000 {
         eprintln!(
             "[WARN] '{}' channel {} is {} frames (~{:.1} GB as f64); Phase 2 CLI loads it fully into RAM",
@@ -326,6 +358,10 @@ fn read_all_samples(src: &Arc<UniversalAudioSource>, channel: usize) -> Result<V
     engine
         .read_cached_window(channel, 0, total)
         .map_err(|e| e.to_string())
+}
+
+fn read_all_samples(src: &Arc<UniversalAudioSource>, channel: usize) -> Result<Vec<f64>, String> {
+    read_channel_samples(src, channel, None)
 }
 
 /// Refuse to overwrite the input file with an output/report.
@@ -399,6 +435,14 @@ fn cmd_inspect(file: &Path, log: &DiagnosticLog) -> Result<(), String> {
     println!(
         "Reef Impulses: {:.1} Hz (Shrimp Veto recommended: {})",
         health.coastal_reef_impulse_rate_hz, health.recommended_shrimp_veto
+    );
+    println!(
+        "Reef Snap Rate:             {:.1} snaps/min",
+        health.snaps_per_min
+    );
+    println!(
+        "Excess Kurtosis (2-20 kHz): {:.2}",
+        health.excess_kurtosis_2_20khz
     );
     println!("Vessel Floor:  {:.1} dB", health.vessel_floor_db);
     println!(
@@ -597,6 +641,8 @@ fn cmd_metrics(
     nfft: usize,
     tf: Option<&Path>,
     medium_arg: MediumArg,
+    welch_mode_arg: WelchModeArg,
+    max_sec: Option<f64>,
     json_out: Option<&Path>,
     xlsx_out: Option<&Path>,
     pdf_out: Option<&Path>,
@@ -606,12 +652,16 @@ fn cmd_metrics(
         MediumArg::Water => AcousticMedium::Water,
         MediumArg::Air => AcousticMedium::Air,
     };
+    let welch_mode = match welch_mode_arg {
+        WelchModeArg::Mean => WelchAveraging::Mean,
+        WelchModeArg::Median => WelchAveraging::RobustMedian,
+    };
     for out in [json_out, xlsx_out, pdf_out].into_iter().flatten() {
         ensure_output_not_input(file, out)?;
     }
     let cal = load_calibration(tf, medium)?;
     let src = Arc::new(UniversalAudioSource::open(file, log).map_err(|e| e.to_string())?);
-    let samples = read_all_samples(&src, channel)?;
+    let samples = read_channel_samples(&src, channel, max_sec)?;
     let fs = src.meta.sample_rate as f64;
 
     let cfg = SpectrogramConfig {
@@ -623,34 +673,68 @@ fn cmd_metrics(
     };
     let metrics = compute_selection_metrics(&samples, fs, &cfg, &cal, src.meta.sample_repr)
         .map_err(|e| e.to_string())?;
-    let welch = compute_welch_psd(&samples, fs, &cfg, &cal, src.meta.sample_repr)
-        .map_err(|e| e.to_string())?;
+    let welch = compute_welch_psd_with_mode(
+        &samples,
+        fs,
+        &cfg,
+        &cal,
+        src.meta.sample_repr,
+        welch_mode,
+    )
+    .map_err(|e| e.to_string())?;
+    let df = if welch.freqs_hz.len() > 1 {
+        welch.freqs_hz[1] - welch.freqs_hz[0]
+    } else {
+        1.0
+    };
+    let welch_integrated_spl_db = 10.0
+        * (welch
+            .psd_db
+            .iter()
+            .map(|&db| 10.0_f64.powf(db / 10.0))
+            .sum::<f64>()
+            * df)
+            .max(1e-300)
+            .log10();
     let decidecades = compute_decidecade_bands(&welch.freqs_hz, &welch.psd_db);
     let spec = compute_spectrogram(&samples, fs, &cfg, &cal, src.meta.sample_repr)
         .map_err(|e| e.to_string())?;
     let eco = compute_ecoacoustic_indices(&spec, (1000.0, 2000.0), (2000.0, 8000.0), -50.0, 10);
 
     let unit_label = cal.psd_unit_label(src.meta.sample_repr);
+    let welch_mode_label = match welch_mode {
+        WelchAveraging::Mean => "Mean (Classical Welch)",
+        WelchAveraging::RobustMedian => "RobustMedian (Unbiased median / ln(2))",
+    };
     println!("=== Soniclet Acoustic Metrics ({}) ===", unit_label);
-    println!("SPL RMS:          {:.2} dB", metrics.spl_rms_db);
-    println!("SPL Peak (0-pk):  {:.2} dB", metrics.spl_peak_db);
-    println!("SPL Peak-to-Peak: {:.2} dB", metrics.spl_pk_pk_db);
-    println!("SEL (1 s ref):    {:.2} dB", metrics.sel_db);
-    println!("Peak Freq:        {:.1} Hz", metrics.peak_freq_hz);
+    println!("Welch Mode:                 {}", welch_mode_label);
+    println!("Analyzed Duration:          {:.2} s", metrics.duration_sec);
+    println!("SPL RMS:                    {:.2} dB", metrics.spl_rms_db);
+    println!("Welch Integrated SPL:       {:.2} dB", welch_integrated_spl_db);
+    println!("SPL Peak (0-pk):            {:.2} dB", metrics.spl_peak_db);
+    println!("SPL Peak-to-Peak:           {:.2} dB", metrics.spl_pk_pk_db);
+    println!("SEL (1 s ref):              {:.2} dB", metrics.sel_db);
     println!(
-        "Center Freq:      {:.1} Hz (90% BW: {:.1} Hz)",
+        "Excess Kurtosis (2-20 kHz): {:.2}",
+        metrics.excess_kurtosis_2_20khz
+    );
+    println!("Peak Freq:                  {:.1} Hz", metrics.peak_freq_hz);
+    println!(
+        "Center Freq:                {:.1} Hz (90% BW: {:.1} Hz)",
         metrics.center_freq_hz, metrics.bw_90_hz
     );
     println!(
-        "Ecoacoustic:      ACI={:.2}, ADI={:.3}, AEI={:.3}, BI={:.2}, NDSI={:.3}",
+        "Ecoacoustic:                ACI={:.2}, ADI={:.3}, AEI={:.3}, BI={:.2}, NDSI={:.3}",
         eco.aci, eco.adi, eco.aei, eco.bi, eco.ndsi
     );
-    println!("Decidecade Bands: {} computed", decidecades.len());
+    println!("Decidecade Bands:           {} computed", decidecades.len());
 
     if let Some(p) = json_out {
         let payload = serde_json::json!({
             "file": file.display().to_string(),
             "units": unit_label,
+            "welch_mode": welch_mode,
+            "welch_integrated_spl_db": welch_integrated_spl_db,
             "metrics": metrics,
             "ecoacoustic_indices": eco,
             "decidecades": decidecades,
@@ -691,6 +775,7 @@ fn cmd_detect(
     file: &Path,
     mode: DetectMode,
     channel: usize,
+    max_sec: Option<f64>,
     low_hz: Option<f64>,
     high_hz: Option<f64>,
     snr_db: Option<f64>,
@@ -714,6 +799,7 @@ fn cmd_detect(
         DetectMode::Click => (10_000.0, 90_000.0, 12.0),
         DetectMode::Ship => (20.0, 500.0, 5.0),
         DetectMode::Vad => (0.0, 0.0, 8.0),
+        DetectMode::ReefSnap => (2_000.0, 20_000.0, 6.0),
     };
     let low_hz = low_hz.unwrap_or(def_low);
     let high_hz = high_hz.unwrap_or(def_high);
@@ -736,9 +822,70 @@ fn cmd_detect(
         ensure_output_not_input(file, out)?;
     }
     let src = Arc::new(UniversalAudioSource::open(file, log).map_err(|e| e.to_string())?);
-    let samples = read_all_samples(&src, channel)?;
+    let samples = read_channel_samples(&src, channel, max_sec)?;
     let fs = src.meta.sample_rate as f64;
     let cal = CalibrationMode::Uncalibrated;
+
+    if matches!(mode, DetectMode::ReefSnap) {
+        let start_utc_hour = src.meta.start_utc.map(|dt| {
+            dt.hour() as f64 + dt.minute() as f64 / 60.0 + dt.second() as f64 / 3600.0
+        });
+        let win_sec = background_window_sec.unwrap_or(10.0);
+        let eco = compute_reef_snap_ecology(
+            &samples,
+            fs,
+            start_utc_hour,
+            win_sec,
+            &VetoConfig::default(),
+        );
+        println!("=== Soniclet Reef Snap Ecology ({}) ===", file.display());
+        println!(
+            "Analyzed Duration:          {:.2} s ({} windows @ {:.1} s)",
+            samples.len() as f64 / fs,
+            eco.timestamps_sec.len(),
+            win_sec
+        );
+        println!(
+            "Mean Snap Rate:             {:.1} snaps/min",
+            eco.mean_snaps_per_min
+        );
+        println!(
+            "Reef SPL (2-20 kHz):        {:.2} dB",
+            eco.reef_spl_2_20khz_db
+        );
+        println!(
+            "Excess Kurtosis (2-20 kHz): {:.2}",
+            eco.excess_kurtosis_2_20khz
+        );
+        if let Some(d) = eco.day_db {
+            println!("Day SPL (2-20 kHz):         {:.2} dB", d);
+        }
+        if let Some(n) = eco.night_db {
+            println!("Night SPL (2-20 kHz):       {:.2} dB", n);
+        }
+        println!(
+            "Day-Night Shift:            {:.2} dB",
+            eco.day_night_shift_db
+        );
+        println!(
+            "Crepuscular Index:          {:.3}",
+            eco.crepuscular_index
+        );
+        if let Some(p) = csv_out {
+            let csv = reef_ecology_to_csv(&eco);
+            std::fs::write(p, csv)
+                .map_err(|e| format!("could not write '{}': {}", p.display(), e))?;
+            println!("Saved Reef Ecology CSV -> {}", p.display());
+        }
+        if let Some(p) = json_out {
+            let text = serde_json::to_string_pretty(&eco)
+                .map_err(|e| format!("could not serialize reef ecology JSON: {}", e))?;
+            std::fs::write(p, text)
+                .map_err(|e| format!("could not write '{}': {}", p.display(), e))?;
+            println!("Saved Reef Ecology JSON -> {}", p.display());
+        }
+        return Ok(());
+    }
 
     let events = match mode {
         DetectMode::Bled => {
@@ -816,6 +963,7 @@ fn cmd_detect(
                 ..Default::default()
             },
         ),
+        DetectMode::ReefSnap => unreachable!("handled above"),
     };
 
     let channel_1based =

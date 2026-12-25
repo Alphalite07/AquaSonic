@@ -3,7 +3,7 @@
 Soniclet v1.0.0 (2027) — Real Rust vs Python (SciPy / Librosa) Speed & Peak RAM Benchmark
 
 Measures REAL wall-clock execution time (ms, median of 5 runs) and peak RSS memory (MB)
-comparing Soniclet's native Rust release binary (`target/release/soniclet.exe`) against
+comparing Soniclet's native Rust release binary (`target/release/soniclet-cli.exe`) against
 standard Python bioacoustics workflows (`scipy.signal` + `librosa`) on real open-access DCLDE
 recordings:
   1. DCLDE 2013: `validation_data/dclde2013/NOPP6_EST_20090328_000000_CH10.wav` (900 s, 2 kHz)
@@ -34,7 +34,7 @@ import psutil
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "validation_data"
-SONICLET_BIN = ROOT / "target" / "release" / ("soniclet.exe" if os.name == "nt" else "soniclet")
+SONICLET_BIN = ROOT / "target" / "release" / ("soniclet-cli.exe" if os.name == "nt" else "soniclet-cli")
 
 WAV_DCLDE13 = DATA / "dclde2013" / "NOPP6_EST_20090328_000000_CH10.wav"
 WAV_DCLDE11 = DATA / "dclde2011" / "bottlenose_palmyra_192k.wav"

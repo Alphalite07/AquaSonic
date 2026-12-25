@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertCircle,
   AudioWaveform,
   BookOpen,
   Brain,
@@ -19,6 +20,7 @@ import {
   Terminal,
   Volume2,
   Waves,
+  X,
 } from 'lucide-react';
 import { parseUrlLaunchConfig, sonicBackend } from './backend/SonicBackend';
 import { type CommandItem, CommandPalette } from './components/CommandPalette';
@@ -74,6 +76,7 @@ const DEFAULT_DSP: DspParams = {
   shrimpVetoEnabled: false,
   denoiseEnabled: false,
   denoiseStrength: 0.55,
+  welchMode: 'mean',
   heterodyneEnabled: false,
   heterodyneHz: 4000,
   playbackSpeed: 1.0,
@@ -161,8 +164,10 @@ export const App: React.FC = () => {
       message: `Soniclet v1.0.0 initialized (${sonicBackend.engineMode.toUpperCase()} backend, WebGL2 R32F guardrail active).`,
     },
   ]);
+  const [errorBanner, setErrorBanner] = useState<{ source: string; message: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const autoRangeFileIdRef = useRef<string | null>(null);
 
   const logDiag = useCallback(
     (message: string, level: DiagnosticEntry['level'] = 'info', source = 'Studio') => {
@@ -184,6 +189,17 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  // Wire SonicBackend error reporting to Diagnostics Console + visible dismissible error banner
+  useEffect(() => {
+    sonicBackend.onError = (source, message) => {
+      logDiag(message, 'error', source);
+      setErrorBanner({ source, message });
+    };
+    return () => {
+      sonicBackend.onError = undefined;
+    };
+  }, [logDiag]);
 
   // Auto-hide Context Inspector on wide views (Flowchart, Proof Hub, Tutorial, Welcome)
   const effectiveInspectorOpen =
@@ -224,54 +240,113 @@ export const App: React.FC = () => {
     setSelections(next);
   }, [redoStack, selections]);
 
-  const handleLoadDemo = useCallback(
-    async (demoIndex: 1 | 2 | 3, switchView = true) => {
-      const s = await sonicBackend.loadDemoClip(demoIndex);
+  const applyLoadedSummary = useCallback(
+    (s: AudioSummary, switchView = true, note?: string) => {
       setSummary(s);
+      const initialEnd = Math.min(s.durationSec, 30.0);
       setViewStartSec(0);
-      setViewEndSec(s.durationSec);
+      setViewEndSec(Math.max(0.05, initialEnd));
       setPlayheadSec(0);
       setIsPlaying(false);
       setHits([]);
+      autoRangeFileIdRef.current = s.id;
+      setErrorBanner(null);
       if (switchView) setView('workspace');
-      logDiag(`Loaded demo clip #${demoIndex}: ${s.name} (${s.sampleRateHz} Hz, ${s.channels}ch, ${s.durationSec.toFixed(2)}s)`);
+      logDiag(
+        note ??
+          `Loaded ${s.name} (${s.format}, ${s.sampleRateHz} Hz, ${s.channels}ch, ${s.durationSec.toFixed(2)}s${s.sampleRepr ? `, ${s.sampleRepr}` : ''})`,
+      );
     },
     [logDiag],
+  );
+
+  const handleLoadDemo = useCallback(
+    async (demoIndex: 1 | 2 | 3, switchView = true) => {
+      try {
+        const s = await sonicBackend.loadDemoClip(demoIndex);
+        applyLoadedSummary(
+          s,
+          switchView,
+          `Loaded demo clip #${demoIndex}: ${s.name} (${s.sampleRateHz} Hz, ${s.channels}ch, ${s.durationSec.toFixed(2)}s)`,
+        );
+      } catch {
+        // Already surfaced via sonicBackend.onError -> Diagnostics + errorBanner
+      }
+    },
+    [applyLoadedSummary],
   );
 
   const handleOpenLocalFile = useCallback(
     async (file: File) => {
-      const s = await sonicBackend.loadLocalFile(file);
-      setSummary(s);
-      setViewStartSec(0);
-      setViewEndSec(s.durationSec);
-      setPlayheadSec(0);
-      setIsPlaying(false);
-      setView('workspace');
-      logDiag(`Opened file: ${s.name} (${s.format}, ${s.sampleRateHz} Hz)`);
+      try {
+        const s = await sonicBackend.loadLocalFile(file);
+        applyLoadedSummary(s, true);
+      } catch {
+        // Already surfaced via sonicBackend.onError -> Diagnostics + errorBanner
+      }
     },
-    [logDiag],
+    [applyLoadedSummary],
+  );
+
+  const handleOpenAudioPath = useCallback(
+    async (path: string) => {
+      try {
+        const s = await sonicBackend.openAudioPath(path);
+        applyLoadedSummary(s, true, `Opened native file: ${s.name} (${s.sampleRateHz} Hz, ${s.durationSec.toFixed(2)}s)`);
+      } catch {
+        // Already surfaced via sonicBackend.onError -> Diagnostics + errorBanner
+      }
+    },
+    [applyLoadedSummary],
   );
 
   const handleOpenNativeDialog = useCallback(async () => {
-    const s = await sonicBackend.openNativeFileDialog();
-    if (s) {
-      setSummary(s);
-      setViewStartSec(0);
-      setViewEndSec(s.durationSec);
-      setPlayheadSec(0);
-      setView('workspace');
-      logDiag(`Opened native file: ${s.name}`);
+    try {
+      const s = await sonicBackend.openNativeFileDialog();
+      if (s) {
+        applyLoadedSummary(s, true, `Opened native file: ${s.name} (${s.sampleRateHz} Hz, ${s.durationSec.toFixed(2)}s)`);
+      }
+    } catch {
+      // Already surfaced via sonicBackend.onError -> Diagnostics + errorBanner
+    }
+  }, [applyLoadedSummary]);
+
+  const handleRunSelfTest = useCallback(async () => {
+    try {
+      const report = await sonicBackend.runLiveSelfTest();
+      setSelfTest(report);
+      setView('proof');
+      setHubTab(1);
+      logDiag(`Live 10-Check Self-Test: ${report.totalPassed}/${report.totalChecks} PASS in ${report.totalDurationMs} ms`);
+    } catch {
+      // Already surfaced via sonicBackend.onError -> Diagnostics + errorBanner
     }
   }, [logDiag]);
 
-  const handleRunSelfTest = useCallback(async () => {
-    const report = await sonicBackend.runLiveSelfTest();
-    setSelfTest(report);
-    setView('proof');
-    setHubTab(1);
-    logDiag(`Live 10-Check Self-Test: ${report.totalPassed}/${report.totalChecks} PASS in ${report.totalDurationMs} ms`);
-  }, [logDiag]);
+  // Wire Tauri v2 native OS drag-and-drop so dropped files stream zero-copy via open_audio_path
+  useEffect(() => {
+    if (!sonicBackend.isTauri) return;
+    let unlisten: (() => void) | null = null;
+    void (async () => {
+      try {
+        const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+        unlisten = await getCurrentWebview().onDragDropEvent((event) => {
+          if (event.payload.type === 'drop' && event.payload.paths.length > 0) {
+            void handleOpenAudioPath(event.payload.paths[0]);
+          }
+        });
+      } catch (err) {
+        logDiag(
+          `Native drag-and-drop hook unavailable: ${err instanceof Error ? err.message : String(err)}`,
+          'warn',
+          'Tauri',
+        );
+      }
+    })();
+    return () => {
+      unlisten?.();
+    };
+  }, [handleOpenAudioPath, logDiag]);
 
   // Initial boot: initialize backend, honor URL query parameters
   useEffect(() => {
@@ -284,8 +359,12 @@ export const App: React.FC = () => {
         await handleLoadDemo(1, false);
       }
       if (launchCfg.autorun) {
-        const rep = await sonicBackend.runLiveSelfTest();
-        setSelfTest(rep);
+        try {
+          const rep = await sonicBackend.runLiveSelfTest();
+          setSelfTest(rep);
+        } catch {
+          // Reported via sonicBackend.onError
+        }
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -297,18 +376,46 @@ export const App: React.FC = () => {
     let cancelled = false;
     const dspMode =
       submode === 'wavelet' ? 'wavelet' : submode === 'cepstrogram' ? 'cepstrogram' : 'stft';
-    void sonicBackend
-      .computeSpectrogramTile(viewStartSec, viewEndSec, params, calibration, dspMode)
-      .then((nextTile) => {
+    void Promise.all([
+      sonicBackend.computeSpectrogramTile(viewStartSec, viewEndSec, params, calibration, dspMode),
+      sonicBackend.getWaveformAsync(viewStartSec, viewEndSec, 600),
+    ])
+      .then(([nextTile, nextWaveform]) => {
         if (cancelled) return;
         setTile(nextTile);
-        setWaveform(sonicBackend.getWaveform(viewStartSec, viewEndSec));
+        setWaveform(nextWaveform);
+
+        // Auto-calibrate minDb / maxDb from 5th and 99th percentiles once per newly loaded file
+        if (autoRangeFileIdRef.current === summary.id && nextTile.data.length > 0) {
+          autoRangeFileIdRef.current = null;
+          const stride = Math.max(1, Math.floor(nextTile.data.length / 4096));
+          const sampleVals: number[] = [];
+          for (let i = 0; i < nextTile.data.length; i += stride) {
+            const v = nextTile.data[i];
+            if (Number.isFinite(v) && v > -220) sampleVals.push(v);
+          }
+          if (sampleVals.length >= 16) {
+            sampleVals.sort((a, b) => a - b);
+            const p05 = sampleVals[Math.floor(sampleVals.length * 0.05)];
+            const p99 = sampleVals[Math.min(sampleVals.length - 1, Math.floor(sampleVals.length * 0.99))];
+            const autoMin = Math.round(p05 - 2);
+            const autoMax = Math.round(Math.max(autoMin + 24, p99 + 3));
+            setParams((p) => ({ ...p, minDb: autoMin, maxDb: autoMax }));
+          }
+        }
+
         setTelemetry((t) => ({
           ...t,
           dspMs: Number(nextTile.computeMs.toFixed(1)),
-          cacheUsedMb: Math.min(ramLimitMb, Math.round(38 + (nextTile.data.byteLength / (1024 * 1024)) * 12)),
+          cacheUsedMb: Math.min(
+            ramLimitMb,
+            Math.round(38 + (nextTile.data.byteLength / (1024 * 1024)) * 12),
+          ),
           cacheLimitMb: ramLimitMb,
         }));
+      })
+      .catch(() => {
+        // Error already reported via sonicBackend.onError -> Diagnostics + errorBanner
       });
     return () => {
       cancelled = true;
@@ -389,27 +496,35 @@ export const App: React.FC = () => {
 
   const handleRunQuickDetector = useCallback(() => {
     const det = activeSpecies?.recommended_detector ?? 'WhistleMoan + ROCCA';
-    const nextHits = sonicBackend.runDetectors(det, params);
-    setHits(nextHits);
-    const asRows: SelectionRow[] = nextHits.map((h) => ({
-      id: h.id,
-      beginTimeSec: Number(h.tStart.toFixed(3)),
-      endTimeSec: Number(h.tEnd.toFixed(3)),
-      lowFreqHz: Math.round(h.fLow),
-      highFreqHz: Math.round(h.fHigh),
-      peakFreqHz: Math.round((h.fLow + h.fHigh) * 0.5),
-      deltaTimeMs: Math.round((h.tEnd - h.tStart) * 1000),
-      deltaFreqHz: Math.round(h.fHigh - h.fLow),
-      snrDb: 12.8,
-      label: h.detector,
-      species: h.label,
-      status: 'unreviewed',
-      confidence: h.score,
-      source: 'detector',
-    }));
-    pushSelectionHistory([...selections, ...asRows]);
-    logDiag(`Detector "${det}" produced ${nextHits.length} candidate events.`);
-  }, [activeSpecies, params, pushSelectionHistory, selections, logDiag]);
+    void sonicBackend
+      .runDetectorsAsync(det, viewStartSec, viewEndSec, params)
+      .then(({ hits: nextHits, summary: detSummary }) => {
+        setHits(nextHits);
+        const asRows: SelectionRow[] = nextHits.map((h) => ({
+          id: h.id,
+          beginTimeSec: Number(h.tStart.toFixed(3)),
+          endTimeSec: Number(h.tEnd.toFixed(3)),
+          lowFreqHz: Math.round(h.fLow),
+          highFreqHz: Math.round(h.fHigh),
+          peakFreqHz: Math.round((h.fLow + h.fHigh) * 0.5),
+          deltaTimeMs: Math.round((h.tEnd - h.tStart) * 1000),
+          deltaFreqHz: Math.round(h.fHigh - h.fLow),
+          snrDb: 12.8,
+          label: h.detector,
+          species: h.label,
+          status: 'unreviewed',
+          confidence: h.score,
+          source: 'detector',
+        }));
+        if (asRows.length > 0) {
+          pushSelectionHistory([...selections, ...asRows]);
+        }
+        logDiag(detSummary || `Detector "${det}" produced ${nextHits.length} candidate events.`);
+      })
+      .catch(() => {
+        // Error surfaced via sonicBackend.onError -> Diagnostics + errorBanner
+      });
+  }, [activeSpecies, viewStartSec, viewEndSec, params, pushSelectionHistory, selections, logDiag]);
 
   const handleExportRaven = useCallback(() => {
     const header =
@@ -871,6 +986,44 @@ export const App: React.FC = () => {
         </div>
       </header>
 
+      {/* Visible Dismissible Error Banner (Zero-Swallow-Error Policy) */}
+      {errorBanner && (
+        <div
+          role="alert"
+          className="shrink-0 px-3 py-1.5 bg-red-950/90 border-b border-red-500/50 text-red-100 text-[11.5px] flex items-center justify-between gap-3 z-20"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+            <span className="font-mono-num font-semibold text-red-300 shrink-0">
+              [{errorBanner.source}]
+            </span>
+            <span className="truncate" title={errorBanner.message}>
+              {errorBanner.message}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setDiagDrawerOpen(true);
+                setSelectionDrawerOpen(false);
+              }}
+              className="px-2 py-0.5 rounded-xs bg-red-900/80 hover:bg-red-800 border border-red-400/40 text-[10.5px] text-red-100"
+            >
+              Open Diagnostics
+            </button>
+            <button
+              type="button"
+              onClick={() => setErrorBanner(null)}
+              aria-label="Dismiss error"
+              className="p-0.5 rounded-xs hover:bg-red-800/70 text-red-200"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Studio Body: 48px Left Rail + 276px Context Inspector + Active View */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* 48 px Icon-Only Left Activity Rail */}
@@ -923,6 +1076,7 @@ export const App: React.FC = () => {
         {/* 276 px Slide-Over Context Inspector */}
         <InspectorDrawer
           open={effectiveInspectorOpen}
+          summary={summary}
           params={params}
           calibration={calibration}
           activePack={activePack}
@@ -984,7 +1138,15 @@ export const App: React.FC = () => {
                 onToggleShrimpVeto={(v) => setParams((p) => ({ ...p, shrimpVetoEnabled: v }))}
               />
             )}
-            {view === 'soundscape' && <SoundscapeView calibration={calibration} />}
+            {view === 'soundscape' && (
+              <SoundscapeView
+                calibration={calibration}
+                summary={summary}
+                selections={selections}
+                welchMode={params.welchMode}
+                onChangeWelchMode={(mode) => setParams((p) => ({ ...p, welchMode: mode }))}
+              />
+            )}
             {view === 'ai' && <AiStudioView onLog={(m) => logDiag(m, 'info', 'AI Studio')} />}
             {view === 'live' && <LiveCaptureView />}
             {view === 'batch' && <BatchQueueView onLog={(m) => logDiag(m, 'info', 'Batch')} />}

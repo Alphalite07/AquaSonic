@@ -46,6 +46,16 @@ export interface AudioSummary {
   bitDepth: number;
   isLtsa?: boolean;
   demoIndex?: 1 | 2 | 3;
+  excessKurtosis2To20kHz?: number;
+  snapsPerMin?: number;
+  coastalReefImpulseRateHz?: number;
+  recommendedShrimpVeto?: boolean;
+  vesselFloorDb?: number;
+  healthNotes?: string[];
+  sampleRepr?: string;
+  waveformMin?: number[];
+  waveformMax?: number[];
+  minimapRms?: number[];
 }
 
 export interface SpectrogramTile {
@@ -87,6 +97,7 @@ export interface DspParams {
   shrimpVetoEnabled: boolean;
   denoiseEnabled: boolean;
   denoiseStrength: number;
+  welchMode: 'mean' | 'median';
   heterodyneEnabled: boolean;
   heterodyneHz: number;
   playbackSpeed: number;
@@ -190,6 +201,18 @@ export interface SelfTestReport {
   checks: SelfTestCheck[];
 }
 
+export interface ReefSnapEcology {
+  timestampsSec: number[];
+  snapsPerMinSeries: number[];
+  meanSnapsPerMin: number;
+  reefSpl2To20kHzDb: number;
+  excessKurtosis2To20kHz: number;
+  dayDb: number | null;
+  nightDb: number | null;
+  dayNightShiftDb: number;
+  crepuscularIndex: number;
+}
+
 export interface SoundscapeResult {
   freqsHz: number[];
   l05: number[];
@@ -207,6 +230,8 @@ export interface SoundscapeResult {
   dielHours: number[];
   dielCounts: number[];
   dielSplashDb: number[];
+  reefEcology?: ReefSnapEcology;
+  welchMode?: 'mean' | 'median';
 }
 
 export interface ClickQaResult {

@@ -1314,6 +1314,54 @@
       "license": "ISC",
       "apa_citation": "Lucide Contributors. (2025). Lucide Icons [Computer software]. https://lucide.dev/",
       "bibtex": "@software{sw_lucide_icons,\n  author = {{Lucide Contributors}},\n  title = {Lucide: Open-Source {SVG} Icon Toolkit},\n  year = {2025},\n  url = {https://lucide.dev/}\n}"
+    },
+    {
+      "id": "everest1948shrimp",
+      "category": "Papers",
+      "authors": "Everest, F. Alton, Young, Robert W., & Johnson, Martin W.",
+      "year": "1948",
+      "title": "Acoustical Characteristics of Noise Produced by Snapping Shrimp",
+      "venue_or_publisher": "The Journal of the Acoustical Society of America, 20(2), 137-142",
+      "doi_or_url": "https://doi.org/10.1121/1.1906355",
+      "license": "ASA",
+      "apa_citation": "Everest, F. A., Young, R. W., & Johnson, M. W. (1948). Acoustical Characteristics of Noise Produced by Snapping Shrimp. The Journal of the Acoustical Society of America, 20(2), 137-142. https://doi.org/10.1121/1.1906355",
+      "bibtex": "@article{everest1948shrimp,\n  author = {Everest, F. Alton and Young, Robert W. and Johnson, Martin W.},\n  title = {Acoustical Characteristics of Noise Produced by Snapping Shrimp},\n  journal = {The Journal of the Acoustical Society of America},\n  volume = {20},\n  number = {2},\n  pages = {137--142},\n  year = {1948},\n  doi = {10.1121/1.1906355}\n}"
+    },
+    {
+      "id": "au1998shrimp",
+      "category": "Papers",
+      "authors": "Au, Whitlow W. L., & Banks, Kiara",
+      "year": "1998",
+      "title": "The acoustics of the snapping shrimp Synalpheus parneomeris in Kaneohe Bay",
+      "venue_or_publisher": "The Journal of the Acoustical Society of America, 103(1), 41-47",
+      "doi_or_url": "https://doi.org/10.1121/1.423234",
+      "license": "ASA",
+      "apa_citation": "Au, W. W. L., & Banks, K. (1998). The acoustics of the snapping shrimp Synalpheus parneomeris in Kaneohe Bay. The Journal of the Acoustical Society of America, 103(1), 41-47. https://doi.org/10.1121/1.423234",
+      "bibtex": "@article{au1998shrimp,\n  author = {Au, Whitlow W. L. and Banks, Kiara},\n  title = {The acoustics of the snapping shrimp \\textit{Synalpheus parneomeris} in {Kaneohe Bay}},\n  journal = {The Journal of the Acoustical Society of America},\n  volume = {103},\n  number = {1},\n  pages = {41--47},\n  year = {1998},\n  doi = {10.1121/1.423234}\n}"
+    },
+    {
+      "id": "versluis2000cavitation",
+      "category": "Papers",
+      "authors": "Versluis, Michel, Schmitz, Barbara, von der Heydt, Anna, & Lohse, Detlef",
+      "year": "2000",
+      "title": "How Snapping Shrimp Snap: Through Cavitating Bubbles",
+      "venue_or_publisher": "Science, 289(5487), 2114-2117",
+      "doi_or_url": "https://doi.org/10.1126/science.289.5487.2114",
+      "license": "AAAS",
+      "apa_citation": "Versluis, M., Schmitz, B., von der Heydt, A., & Lohse, D. (2000). How Snapping Shrimp Snap: Through Cavitating Bubbles. Science, 289(5487), 2114-2117. https://doi.org/10.1126/science.289.5487.2114",
+      "bibtex": "@article{versluis2000cavitation,\n  author = {Versluis, Michel and Schmitz, Barbara and von der Heydt, Anna and Lohse, Detlef},\n  title = {How Snapping Shrimp Snap: Through Cavitating Bubbles},\n  journal = {Science},\n  volume = {289},\n  number = {5487},\n  pages = {2114--2117},\n  year = {2000},\n  doi = {10.1126/science.289.5487.2114}\n}"
+    },
+    {
+      "id": "lillis2017shrimp",
+      "category": "Papers",
+      "authors": "Lillis, Ashlee, Perelman, Jessica N., Panyi, Apryle, & Aran Mooney, T.",
+      "year": "2017",
+      "title": "Sound production patterns of big-clawed snapping shrimp (Alpheus spp.) are influenced by time-of-day and social context",
+      "venue_or_publisher": "The Journal of the Acoustical Society of America, 142(5), 3311-3320",
+      "doi_or_url": "https://doi.org/10.1121/1.5012751",
+      "license": "ASA",
+      "apa_citation": "Lillis, A., Perelman, J. N., Panyi, A., & Aran Mooney, T. (2017). Sound production patterns of big-clawed snapping shrimp (Alpheus spp.) are influenced by time-of-day and social context. The Journal of the Acoustical Society of America, 142(5), 3311-3320. https://doi.org/10.1121/1.5012751",
+      "bibtex": "@article{lillis2017shrimp,\n  author = {Lillis, Ashlee and Perelman, Jessica N. and Panyi, Apryle and Aran Mooney, T.},\n  title = {Sound production patterns of big-clawed snapping shrimp (\\textit{Alpheus} spp.) are influenced by time-of-day and social context},\n  journal = {The Journal of the Acoustical Society of America},\n  volume = {142},\n  number = {5},\n  pages = {3311--3320},\n  year = {2017},\n  doi = {10.1121/1.5012751}\n}"
     }
   ]
 }

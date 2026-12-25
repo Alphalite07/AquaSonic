@@ -10,27 +10,28 @@ use soniclet_audio::{encode_playback_pcm_bytes, select_playback_samples, Playbac
 use soniclet_cache::{ActiveFilterSpec, MemoryBudgetConfig, MemoryPreset, PagedAudioEngine, WaveformMipmap};
 use soniclet_core::{
     list_regional_presets, load_gold_standard_provenance, CalibrationMode, DiagnosticEntry,
-    DiagnosticLog, SelfTestCertificate, Subsystem, GOLD_STANDARD_PROVENANCE_JSON,
+    DiagnosticLog, SampleRepresentation, SelfTestCertificate, Subsystem,
+    GOLD_STANDARD_PROVENANCE_JSON,
 };
 use soniclet_detect::{
-    classify_clicks_pamguard, detect_and_mask_impulses, estimate_sperm_whale_ipi,
-    estimate_tdoa_bearing, extract_rocca_50_features, identify_click_trains, predict_whistle,
-    run_airgun_detector, run_bled, run_fin_whale_index, run_fish_chorus_detector,
-    run_gpl_detector, run_right_whale_upsweep_detector, run_ship_detector,
-    run_spice_click_detector, run_vad_segmenter, run_whistle_and_moan, train_rocca_rf,
-    AirgunConfig, BledConfig, ClassifiedClick, DetectionEvent, FinWhaleConfig,
+    classify_clicks_pamguard, compute_reef_snap_ecology, detect_and_mask_impulses,
+    estimate_sperm_whale_ipi, estimate_tdoa_bearing, extract_rocca_50_features,
+    identify_click_trains, predict_whistle, run_airgun_detector, run_bled, run_fin_whale_index,
+    run_fish_chorus_detector, run_gpl_detector, run_right_whale_upsweep_detector,
+    run_ship_detector, run_spice_click_detector, run_vad_segmenter, run_whistle_and_moan,
+    train_rocca_rf, AirgunConfig, BledConfig, ClassifiedClick, DetectionEvent, FinWhaleConfig,
     FinWhaleIndexResult, FishChorusConfig, FishChorusResult, GplConfig, Localization2D,
-    PamGuardClickPreset, RoccaFeatures, RoccaRfConfig, ShipDetectorConfig, SpermIpiResult,
-    SpiceClickConfig, VadConfig, VetoConfig, WhistleMoanConfig,
+    PamGuardClickPreset, ReefSnapEcology, RoccaFeatures, RoccaRfConfig, ShipDetectorConfig,
+    SpermIpiResult, SpiceClickConfig, VadConfig, VetoConfig, WhistleMoanConfig,
 };
 use soniclet_dsp::{
     compute_cepstrogram, compute_decidecade_bands, compute_ecoacoustic_indices,
     compute_hybrid_millidecades, compute_ltsa_columns, compute_mel_spectrogram,
     compute_morlet_scalogram, compute_selection_metrics, compute_soundscape_percentiles,
-    compute_spectrogram, compute_welch_psd, spectral_gate_wiener, CepstrogramConfig,
-    DecidecadeBand, DenoiseConfig, EcoacousticIndices, FilterBand, HybridMillidecadeBin,
-    LtsaConfig, SelectionMetrics, SoundscapePercentiles, SpectrogramConfig, WaveletConfig,
-    WindowKind,
+    compute_spectrogram, compute_welch_psd, compute_welch_psd_with_mode, spectral_gate_wiener,
+    CepstrogramConfig, DecidecadeBand, DenoiseConfig, EcoacousticIndices, FilterBand,
+    HybridMillidecadeBin, LtsaConfig, SelectionMetrics, SoundscapePercentiles, SpectrogramConfig,
+    WaveletConfig, WelchAveraging, WindowKind,
 };
 use soniclet_io::UniversalAudioSource;
 use soniclet_store::{
@@ -41,6 +42,55 @@ use soniclet_store::{
 use std::collections::HashMap;
 use std::sync::Arc;
 use web_time::Instant;
+
+#[inline]
+fn sanitize_f64(v: f64) -> f64 {
+    if v.is_finite() {
+        v
+    } else {
+        0.0
+    }
+}
+
+#[inline]
+fn sanitize_f32(v: f32) -> f32 {
+    if v.is_finite() {
+        v
+    } else {
+        0.0
+    }
+}
+
+fn sanitize_json_value(val: &mut serde_json::Value) {
+    match val {
+        serde_json::Value::Array(arr) => {
+            for item in arr.iter_mut() {
+                sanitize_json_value(item);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for v in map.values_mut() {
+                sanitize_json_value(v);
+            }
+        }
+        serde_json::Value::Number(n) => {
+            if let Some(f) = n.as_f64() {
+                if !f.is_finite() {
+                    *val = serde_json::json!(0.0);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Serialize any struct to JSON while recursively sanitizing any non-finite floats
+/// so silent or edge windows never fail `serde_json::to_string`.
+pub fn to_safe_json<T: Serialize>(val: &T) -> Result<String, String> {
+    let mut v = serde_json::to_value(val).map_err(|e| format!("JSON serialization error: {e}"))?;
+    sanitize_json_value(&mut v);
+    serde_json::to_string(&v).map_err(|e| format!("JSON encode error: {e}"))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioSessionInfo {
@@ -54,13 +104,25 @@ pub struct AudioSessionInfo {
     pub bits_per_sample: Option<u16>,
     pub start_utc: Option<String>,
     pub coastal_reef_impulse_rate_hz: f64,
+    pub excess_kurtosis_2_20khz: f64,
+    pub snaps_per_min: f64,
     pub vessel_floor_db: f64,
     pub recommended_shrimp_veto: bool,
+    pub sample_repr: String,
     pub health_notes: Vec<String>,
     pub waveform_min: Vec<f32>,
     pub waveform_max: Vec<f32>,
     pub minimap_rms: Vec<f32>,
     pub compute_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WaveformWindowResponse {
+    pub t_start: f64,
+    pub t_end: f64,
+    pub min: Vec<f32>,
+    pub max: Vec<f32>,
+    pub rms: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,6 +139,7 @@ pub struct DetectorRunResponse {
     pub classified_clicks: Vec<ClassifiedClick>,
     pub sperm_ipi: Option<SpermIpiResult>,
     pub fish_chorus: Option<FishChorusResult>,
+    pub reef_ecology: Option<ReefSnapEcology>,
     pub bearings_deg: Vec<BearingPoint>,
     pub localization_2d: Option<Localization2D>,
     pub compute_ms: f64,
@@ -97,6 +160,10 @@ pub struct SoundscapeDielResponse {
     pub hms_bins: Vec<HybridMillidecadeBin>,
     pub fin_whale: FinWhaleIndexResult,
     pub diel: DielSummary,
+    pub reef_ecology: ReefSnapEcology,
+    pub welch_mode: String,
+    pub welch_freqs_hz: Vec<f64>,
+    pub welch_psd_db: Vec<f64>,
     pub compute_ms: f64,
 }
 
@@ -186,28 +253,37 @@ impl SonicletEngine {
         let mipmap = WaveformMipmap::build_streaming(&src, 0)
             .map_err(|e| format!("Waveform mipmap build failed: {e}"))?;
         let buckets = mipmap.query_envelope(0, src.meta.total_frames, 512);
-        let waveform_min: Vec<f32> = buckets.iter().map(|b| b.min).collect();
-        let waveform_max: Vec<f32> = buckets.iter().map(|b| b.max).collect();
-        let minimap_rms: Vec<f32> = buckets.iter().map(|b| b.rms).collect();
+        let waveform_min: Vec<f32> = buckets.iter().map(|b| sanitize_f32(b.min)).collect();
+        let waveform_max: Vec<f32> = buckets.iter().map(|b| sanitize_f32(b.max)).collect();
+        let minimap_rms: Vec<f32> = buckets.iter().map(|b| sanitize_f32(b.rms)).collect();
+        let sample_repr = match src.meta.sample_repr {
+            SampleRepresentation::RawAdcCounts { bits_per_sample } => {
+                format!("raw_adc_{bits_per_sample}")
+            }
+            SampleRepresentation::NormalizedFullScale => "normalized_fs".to_string(),
+        };
 
         let info = AudioSessionInfo {
             name: name.clone(),
             sample_rate: src.meta.sample_rate,
             num_channels: src.meta.num_channels,
-            duration_sec: src.meta.duration_sec,
+            duration_sec: sanitize_f64(src.meta.duration_sec),
             total_frames: src.meta.total_frames,
             container: src.meta.container.display_name().to_string(),
             is_lossy: src.meta.is_lossy,
             bits_per_sample: src.meta.bits_per_sample,
             start_utc: src.meta.start_utc.map(|dt| dt.to_rfc3339()),
-            coastal_reef_impulse_rate_hz: health.coastal_reef_impulse_rate_hz,
-            vessel_floor_db: health.vessel_floor_db,
+            coastal_reef_impulse_rate_hz: sanitize_f64(health.coastal_reef_impulse_rate_hz),
+            excess_kurtosis_2_20khz: sanitize_f64(health.excess_kurtosis_2_20khz),
+            snaps_per_min: sanitize_f64(health.snaps_per_min),
+            vessel_floor_db: sanitize_f64(health.vessel_floor_db),
             recommended_shrimp_veto: health.recommended_shrimp_veto,
+            sample_repr,
             health_notes: health.notes,
             waveform_min,
             waveform_max,
             minimap_rms,
-            compute_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            compute_ms: sanitize_f64(t0.elapsed().as_secs_f64() * 1000.0),
         };
 
         self.last_dsp_ms = info.compute_ms;
@@ -219,7 +295,39 @@ impl SonicletEngine {
         self.mipmap = Some(mipmap);
         self.similarity_index = SimilarityIndex::new();
 
-        serde_json::to_string(&info).map_err(|e| e.to_string())
+        to_safe_json(&info)
+    }
+
+    pub fn get_waveform_window(
+        &self,
+        _channel: usize,
+        start_sec: f64,
+        end_sec: f64,
+        bins: usize,
+    ) -> Result<String, String> {
+        let pager = self.require_pager()?;
+        let mipmap = self
+            .mipmap
+            .as_ref()
+            .ok_or_else(|| "No waveform mipmap available".to_string())?;
+        let meta = &pager.source.meta;
+        let sr = meta.sample_rate as f64;
+        let t0 = start_sec.clamp(0.0, meta.duration_sec.max(0.0));
+        let t1 = end_sec.clamp(t0, meta.duration_sec.max(t0));
+        let start_frame = (t0 * sr).floor() as u64;
+        let end_frame = ((t1 * sr).ceil() as u64)
+            .max(start_frame.saturating_add(1))
+            .min(meta.total_frames);
+        let n_bins = bins.clamp(16, 4096);
+        let buckets = mipmap.query_envelope(start_frame, end_frame, n_bins);
+        let resp = WaveformWindowResponse {
+            t_start: sanitize_f64(t0),
+            t_end: sanitize_f64(t1),
+            min: buckets.iter().map(|b| sanitize_f32(b.min)).collect(),
+            max: buckets.iter().map(|b| sanitize_f32(b.max)).collect(),
+            rms: buckets.iter().map(|b| sanitize_f32(b.rms)).collect(),
+        };
+        to_safe_json(&resp)
     }
 
     pub fn open_audio_bytes(&mut self, name: String, bytes: Vec<u8>) -> Result<String, String> {
@@ -275,7 +383,7 @@ impl SonicletEngine {
                     high_hz: hi,
                 }
             }
-            "bandpass" | "bp" => {
+            "bandpass" | "bandpass_fir" | "bp" => {
                 let lo = low_hz.clamp(1.0, nyq * 0.92);
                 let hi = high_hz.clamp(lo + 1.0, nyq * 0.95);
                 FilterBand::Bandpass {
@@ -391,6 +499,85 @@ impl SonicletEngine {
         ab_bypass: bool,
     ) -> Result<Vec<u8>, String> {
         let t0 = Instant::now();
+        let (sr, duration_sec, total_frames, num_channels, repr) = {
+            let pager = self.require_pager()?;
+            let m = &pager.source.meta;
+            (
+                m.sample_rate as f64,
+                m.duration_sec,
+                m.total_frames,
+                m.num_channels,
+                m.sample_repr,
+            )
+        };
+        let ch = channel.min(num_channels.saturating_sub(1) as usize);
+        let t_start_clamped = start_sec.clamp(0.0, duration_sec.max(0.0));
+        let span_clamped = span_sec.max(0.01).min((duration_sec - t_start_clamped).max(0.01));
+        let start_frame = (t_start_clamped * sr).floor() as u64;
+        let frame_count = ((span_clamped * sr).ceil() as u64).min(total_frames.saturating_sub(start_frame));
+
+        // For wide zoomed-out viewports (> 3M frames, e.g. >31 s at 96 kHz or 30-min 345 MB WAVs),
+        // compute up to 512 strided STFT frames across [start_sec, start_sec + span_sec] in O(1) RAM (< 40 MB) & < 80 ms!
+        if frame_count > 3_000_000 {
+            let pager = self.require_pager()?;
+            let nfft_eff = nfft.clamp(16, 8192);
+            let nfft_eff = if nfft_eff.is_multiple_of(2) {
+                nfft_eff
+            } else {
+                nfft_eff.saturating_sub(1).max(16)
+            };
+            let win_eff = window_len.filter(|&w| w >= 4 && w <= nfft_eff);
+            let read_len = win_eff.unwrap_or(nfft_eff).max(nfft_eff);
+            let cfg = SpectrogramConfig {
+                nfft: nfft_eff,
+                overlap_pct: 0.0,
+                window: Self::parse_window_kind(&window_kind),
+                detrend_mean: true,
+                window_len: win_eff,
+            };
+            let nfreq = nfft_eff / 2 + 1;
+            let num_cols = 512usize;
+            let max_offset = frame_count.saturating_sub(read_len as u64);
+            let mut col_major_db = Vec::with_capacity(num_cols * nfreq);
+            let filter = Self::parse_filter_spec(&filter_mode, filter_low_hz, filter_high_hz, sr, ab_bypass);
+
+            for c in 0..num_cols {
+                let off = if num_cols > 1 {
+                    (c as u64).saturating_mul(max_offset) / ((num_cols - 1) as u64)
+                } else {
+                    0
+                };
+                let frame_pos = start_frame.saturating_add(off);
+                let mut seg = pager
+                    .read_filtered_window(ch, frame_pos, read_len, filter)
+                    .map_err(|e| format!("Strided spectrogram read failed: {e}"))?;
+                if seg.len() < nfft_eff {
+                    seg.resize(nfft_eff, 0.0);
+                }
+                if !ab_bypass && shrimp_veto && seg.len() >= 64 {
+                    let veto = detect_and_mask_impulses(&seg, sr, &VetoConfig::default());
+                    seg = veto.cleaned_samples;
+                }
+                let spec = compute_spectrogram(&seg[..read_len], sr, &cfg, &self.calibration, repr)
+                    .map_err(|e| format!("Strided spectrogram frame failed: {e}"))?;
+                col_major_db.extend_from_slice(&spec.psd_db_f32[..nfreq]);
+            }
+
+            let compute_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            self.last_dsp_ms = compute_ms;
+            let t_end_actual = t_start_clamped + (frame_count as f64 / sr);
+            return Ok(Self::encode_tile_binary(
+                num_cols,
+                nfreq,
+                t_start_clamped,
+                t_end_actual,
+                0.0,
+                sr * 0.5,
+                compute_ms,
+                &col_major_db,
+            ));
+        }
+
         let (samples, sr, t_start, t_end) = self.read_processed_window(
             channel,
             start_sec,
@@ -403,8 +590,6 @@ impl SonicletEngine {
             denoise_strength,
             ab_bypass,
         )?;
-        let pager = self.require_pager()?;
-        let repr = pager.source.meta.sample_repr;
 
         let nfft_eff = nfft.clamp(16, 65_536).min(samples.len().max(16));
         let nfft_eff = if nfft_eff.is_multiple_of(2) {
@@ -423,18 +608,43 @@ impl SonicletEngine {
         let spec = compute_spectrogram(&samples, sr, &cfg, &self.calibration, repr)
             .map_err(|e| format!("Spectrogram failed: {e}"))?;
 
+        // Cap emitted GPU texture columns to <= 1536 via peak-preserving column pooling
+        // so WebGL2 texture upload stays fast and never exceeds MAX_TEXTURE_SIZE.
+        let (emit_cols, emit_data): (usize, Vec<f32>) = if spec.ntime > 1536 {
+            let target = 1024usize;
+            let nfreq = spec.nfreq;
+            let mut pooled = vec![f32::NEG_INFINITY; target * nfreq];
+            for tc in 0..target {
+                let c0 = (tc * spec.ntime) / target;
+                let c1 = (((tc + 1) * spec.ntime) / target).max(c0 + 1).min(spec.ntime);
+                for c in c0..c1 {
+                    let src_base = c * nfreq;
+                    let dst_base = tc * nfreq;
+                    for r in 0..nfreq {
+                        let v = spec.psd_db_f32[src_base + r];
+                        if v > pooled[dst_base + r] {
+                            pooled[dst_base + r] = v;
+                        }
+                    }
+                }
+            }
+            (target, pooled)
+        } else {
+            (spec.ntime, spec.psd_db_f32)
+        };
+
         let compute_ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.last_dsp_ms = compute_ms;
 
         Ok(Self::encode_tile_binary(
-            spec.ntime,
+            emit_cols,
             spec.nfreq,
             t_start,
             t_end,
             0.0,
             sr * 0.5,
             compute_ms,
-            &spec.psd_db_f32,
+            &emit_data,
         ))
     }
 
@@ -626,7 +836,7 @@ impl SonicletEngine {
     }
 
     pub fn list_regional_presets(&self) -> Result<String, String> {
-        serde_json::to_string(&list_regional_presets()).map_err(|e| e.to_string())
+        to_safe_json(&list_regional_presets())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -666,8 +876,14 @@ impl SonicletEngine {
         let mut classified_clicks: Vec<ClassifiedClick> = Vec::new();
         let mut sperm_ipi: Option<SpermIpiResult> = None;
         let mut fish_chorus: Option<FishChorusResult> = None;
+        let mut reef_ecology: Option<ReefSnapEcology> = None;
         let mut bearings_deg: Vec<BearingPoint> = Vec::new();
         let localization_2d: Option<Localization2D> = None;
+        let start_utc_hour = pager
+            .source
+            .meta
+            .start_utc
+            .map(|dt| dt.hour() as f64 + dt.minute() as f64 / 60.0 + dt.second() as f64 / 3600.0);
 
         let spec_cfg = SpectrogramConfig {
             nfft: 1024.min(samples.len().max(64)),
@@ -974,6 +1190,26 @@ impl SonicletEngine {
                     format!("Stereo TDOA computed {} bearing estimates", bearings_deg.len())
                 }
             }
+            "reef_snap" | "reef" | "shrimp" => {
+                let dur = samples.len() as f64 / sr;
+                let win_sec = (dur / 12.0).clamp(1.0, 10.0);
+                let eco = compute_reef_snap_ecology(
+                    &samples,
+                    sr,
+                    start_utc_hour,
+                    win_sec,
+                    &VetoConfig::default(),
+                );
+                let sum = format!(
+                    "Reef Snap Ecology: {:.1} snaps/min, 2-20 kHz SPL {:.1} dB, excess kurtosis {:.2}, crepuscular index {:.2}",
+                    sanitize_f64(eco.mean_snaps_per_min),
+                    sanitize_f64(eco.reef_spl_2_20khz_db),
+                    sanitize_f64(eco.excess_kurtosis_2_20khz),
+                    sanitize_f64(eco.crepuscular_index),
+                );
+                reef_ecology = Some(eco);
+                sum
+            }
             other => {
                 return Err(format!("Unknown detector method '{other}'"));
             }
@@ -996,12 +1232,13 @@ impl SonicletEngine {
             classified_clicks,
             sperm_ipi,
             fish_chorus,
+            reef_ecology,
             bearings_deg,
             localization_2d,
             compute_ms,
             summary,
         };
-        serde_json::to_string(&resp).map_err(|e| e.to_string())
+        to_safe_json(&resp)
     }
 
     pub fn compute_selection_metrics(
@@ -1047,26 +1284,26 @@ impl SonicletEngine {
         let compute_ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.last_dsp_ms = compute_ms;
 
-        serde_json::to_string(&SelectionMetricsResponse {
+        to_safe_json(&SelectionMetricsResponse {
             metrics,
             ecoacoustic,
             decidecades,
             compute_ms,
         })
-        .map_err(|e| e.to_string())
     }
 
     pub fn compute_soundscape_and_diel(
         &mut self,
         channel: usize,
         selections_json: String,
+        welch_mode: Option<String>,
     ) -> Result<String, String> {
         let t0 = Instant::now();
         let pager = self.require_pager()?;
         let meta = pager.source.meta.clone();
         let sr = meta.sample_rate as f64;
         let max_dur = (self.memory_cfg.max_viewport_frames() as f64) / sr;
-        let span = meta.duration_sec.min(max_dur).max(0.1);
+        let span = meta.duration_sec.min(max_dur).clamp(0.1, 60.0);
         let (samples, _, _, _) = self.read_processed_window(
             channel, 0.0, span, "none", 0.0, 0.0, false, false, 1.5, true,
         )?;
@@ -1087,8 +1324,42 @@ impl SonicletEngine {
         )
         .map_err(|e| format!("Soundscape LTSA failed: {e}"))?;
 
+        let welch_avg = match welch_mode
+            .as_deref()
+            .unwrap_or("mean")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "median" | "robust_median" | "robustmedian" => WelchAveraging::RobustMedian,
+            _ => WelchAveraging::Mean,
+        };
+        let welch_mode_label = match welch_avg {
+            WelchAveraging::RobustMedian => "median".to_string(),
+            WelchAveraging::Mean => "mean".to_string(),
+        };
+        let spec_cfg = SpectrogramConfig {
+            nfft,
+            overlap_pct: 50.0,
+            window: WindowKind::TritonHanning,
+            detrend_mean: true,
+            window_len: None,
+        };
+        let welch = compute_welch_psd_with_mode(
+            &samples,
+            sr,
+            &spec_cfg,
+            &self.calibration,
+            meta.sample_repr,
+            welch_avg,
+        )
+        .map_err(|e| format!("Soundscape Welch PSD failed: {e}"))?;
+
         let percentiles = compute_soundscape_percentiles(&ltsa);
-        let hms_bins = compute_hybrid_millidecades(&percentiles.freqs_hz, &percentiles.l50_db);
+        let hms_bins = match welch_avg {
+            WelchAveraging::RobustMedian => compute_hybrid_millidecades(&welch.freqs_hz, &welch.psd_db),
+            WelchAveraging::Mean => compute_hybrid_millidecades(&percentiles.freqs_hz, &percentiles.l50_db),
+        };
         let fin_whale = run_fin_whale_index(&ltsa, &FinWhaleConfig::default());
 
         let selections: Vec<SelectionRecord> =
@@ -1103,17 +1374,34 @@ impl SonicletEngine {
             .collect();
         let diel = compute_diel_activity(&hours);
 
+        let reef_cap = samples.len().min((60.0 * sr).round() as usize);
+        let reef_dur = reef_cap as f64 / sr;
+        let reef_win_sec = (reef_dur / 12.0).clamp(1.0, 10.0);
+        let start_utc_hour = meta
+            .start_utc
+            .map(|dt| dt.hour() as f64 + dt.minute() as f64 / 60.0 + dt.second() as f64 / 3600.0);
+        let reef_ecology = compute_reef_snap_ecology(
+            &samples[..reef_cap],
+            sr,
+            start_utc_hour,
+            reef_win_sec,
+            &VetoConfig::default(),
+        );
+
         let compute_ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.last_dsp_ms = compute_ms;
 
-        serde_json::to_string(&SoundscapeDielResponse {
+        to_safe_json(&SoundscapeDielResponse {
             percentiles,
             hms_bins,
             fin_whale,
             diel,
+            reef_ecology,
+            welch_mode: welch_mode_label,
+            welch_freqs_hz: welch.freqs_hz,
+            welch_psd_db: welch.psd_db,
             compute_ms,
         })
-        .map_err(|e| e.to_string())
     }
 
     pub fn list_flowchart_presets(&self) -> Result<String, String> {
@@ -1123,7 +1411,7 @@ impl SonicletEngine {
             FlowGraph::preset_hybrid_ai(),
             FlowGraph::preset_arabian_sea_coastal_pam(),
         ];
-        serde_json::to_string(&presets).map_err(|e| e.to_string())
+        to_safe_json(&presets)
     }
 
     pub fn run_flowchart(
@@ -1166,14 +1454,13 @@ impl SonicletEngine {
         let compute_ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.last_dsp_ms = compute_ms;
 
-        serde_json::to_string(&FlowchartRunResponse {
+        to_safe_json(&FlowchartRunResponse {
             node_reports: res.node_reports,
             detections: res.detections,
             classified_clicks: res.classified_clicks,
             bearings_time_deg: res.bearings_time_deg,
             compute_ms,
         })
-        .map_err(|e| e.to_string())
     }
 
     pub fn train_ai_model(
@@ -1331,7 +1618,7 @@ impl SonicletEngine {
         let compute_ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.last_dsp_ms = compute_ms;
 
-        serde_json::to_string(&AiTrainResponse {
+        to_safe_json(&AiTrainResponse {
             arch: arch_lc,
             labels,
             history,
@@ -1339,7 +1626,6 @@ impl SonicletEngine {
             cluster_pts,
             compute_ms,
         })
-        .map_err(|e| e.to_string())
     }
 
     pub fn build_similarity_and_pca(
@@ -1384,12 +1670,11 @@ impl SonicletEngine {
 
         let compute_ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.last_dsp_ms = compute_ms;
-        serde_json::to_string(&SimilarityPcaResponse {
+        to_safe_json(&SimilarityPcaResponse {
             count,
             cluster_pts,
             compute_ms,
         })
-        .map_err(|e| e.to_string())
     }
 
     pub fn search_similar(
@@ -1408,8 +1693,7 @@ impl SonicletEngine {
         let hits = self.similarity_index.search_top_k(&query, top_k.clamp(1, 100));
         let compute_ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.last_dsp_ms = compute_ms;
-        serde_json::to_string(&SimilaritySearchResponse { hits, compute_ms })
-            .map_err(|e| e.to_string())
+        to_safe_json(&SimilaritySearchResponse { hits, compute_ms })
     }
 
     pub fn get_provenance_json(&self) -> String {
@@ -1419,7 +1703,7 @@ impl SonicletEngine {
     pub fn run_live_self_test(&mut self) -> Result<String, String> {
         let cert = run_live_gold_standard_self_test();
         self.last_dsp_ms = cert.total_elapsed_ms;
-        let json = serde_json::to_string(&cert).map_err(|e| e.to_string())?;
+        let json = to_safe_json(&cert)?;
         self.last_certificate = Some(cert);
         Ok(json)
     }
@@ -1598,7 +1882,7 @@ impl SonicletEngine {
             renderer: self.renderer.clone(),
             diagnostics: self.log.snapshot(),
         };
-        serde_json::to_string(&snap).map_err(|e| e.to_string())
+        to_safe_json(&snap)
     }
 
     pub fn set_memory_budget(&mut self, budget_mb: usize) -> Result<String, String> {

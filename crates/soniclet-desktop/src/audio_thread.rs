@@ -1,5 +1,6 @@
 use serde::Serialize;
-use soniclet_audio::{AudioPlayer, LiveAudioInput, PlaybackSettings};
+use soniclet_audio::{save_live_wav_i16, AudioPlayer, LiveAudioInput, PlaybackSettings};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 use std::thread;
@@ -7,6 +8,8 @@ use std::thread;
 #[derive(Debug, Clone, Serialize)]
 pub struct LiveFrameSnapshot {
     pub active: bool,
+    pub recording: bool,
+    pub recorded_sec: f64,
     pub device_name: String,
     pub sample_rate: u32,
     pub peak_dbfs: f32,
@@ -30,6 +33,18 @@ enum AudioCmd {
     },
     StopLive {
         reply: Sender<()>,
+    },
+    StartRecording {
+        reply: Sender<Result<(), String>>,
+    },
+    StopRecordingAndTake {
+        reply: Sender<(Vec<f64>, u32)>,
+    },
+    SaveRecordedWav {
+        path: PathBuf,
+        samples: Vec<f64>,
+        sample_rate: u32,
+        reply: Sender<Result<(), String>>,
     },
     PollLive {
         reply: Sender<LiveFrameSnapshot>,
@@ -87,8 +102,33 @@ impl AudioWorker {
                             capture.stop();
                             let _ = reply.send(());
                         }
+                        AudioCmd::StartRecording { reply } => {
+                            if capture.is_active() {
+                                capture.start_recording();
+                                let _ = reply.send(Ok(()));
+                            } else {
+                                let _ = reply.send(Err("Live capture is not active".into()));
+                            }
+                        }
+                        AudioCmd::StopRecordingAndTake { reply } => {
+                            let sr = capture.sample_rate.max(48_000);
+                            let samples = capture.stop_recording_and_take();
+                            let _ = reply.send((samples, sr));
+                        }
+                        AudioCmd::SaveRecordedWav {
+                            path,
+                            samples,
+                            sample_rate,
+                            reply,
+                        } => {
+                            let res = save_live_wav_i16(&path, sample_rate, &samples)
+                                .map_err(|e| e.to_string());
+                            let _ = reply.send(res);
+                        }
                         AudioCmd::PollLive { reply } => {
                             let active = capture.is_active();
+                            let recording = capture.is_recording();
+                            let recorded_sec = capture.recorded_duration_sec();
                             let ring = if active {
                                 capture.snapshot_ring()
                             } else {
@@ -100,6 +140,8 @@ impl AudioWorker {
                                 ring[start..].iter().map(|&v| v as f32).collect();
                             let _ = reply.send(LiveFrameSnapshot {
                                 active,
+                                recording,
+                                recorded_sec,
                                 device_name: capture.device_name.clone(),
                                 sample_rate: capture.sample_rate,
                                 peak_dbfs: capture.peak_dbfs(),
@@ -185,5 +227,51 @@ impl AudioWorker {
         reply_rx
             .recv()
             .map_err(|_| "Audio worker dropped reply".to_string())
+    }
+
+    pub fn start_live_recording(&self) -> Result<(), String> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.tx
+            .lock()
+            .map_err(|_| "Audio worker lock poisoned".to_string())?
+            .send(AudioCmd::StartRecording { reply: reply_tx })
+            .map_err(|_| "Audio worker channel closed".to_string())?;
+        reply_rx
+            .recv()
+            .map_err(|_| "Audio worker dropped reply".to_string())?
+    }
+
+    pub fn stop_live_recording_and_take(&self) -> Result<(Vec<f64>, u32), String> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.tx
+            .lock()
+            .map_err(|_| "Audio worker lock poisoned".to_string())?
+            .send(AudioCmd::StopRecordingAndTake { reply: reply_tx })
+            .map_err(|_| "Audio worker channel closed".to_string())?;
+        reply_rx
+            .recv()
+            .map_err(|_| "Audio worker dropped reply".to_string())
+    }
+
+    pub fn save_recorded_wav(
+        &self,
+        path: PathBuf,
+        samples: Vec<f64>,
+        sample_rate: u32,
+    ) -> Result<(), String> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.tx
+            .lock()
+            .map_err(|_| "Audio worker lock poisoned".to_string())?
+            .send(AudioCmd::SaveRecordedWav {
+                path,
+                samples,
+                sample_rate,
+                reply: reply_tx,
+            })
+            .map_err(|_| "Audio worker channel closed".to_string())?;
+        reply_rx
+            .recv()
+            .map_err(|_| "Audio worker dropped reply".to_string())?
     }
 }

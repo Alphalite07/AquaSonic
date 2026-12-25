@@ -2,16 +2,24 @@ import { DEMO_CLIPS } from '../data/presets';
 import type {
   AiTrainResult,
   AudioSummary,
+  BearingTrackPoint,
   CalibrationState,
-  ClickQaResult,
+  ClickQaItem,
   DetectorHit,
+  DetectorRunOutput,
   DspParams,
+  FlowchartRunOutput,
   HubTabId,
+  LiveFrameData,
+  Localization2DInfo,
   ReefSnapEcology,
+  ReferenceItem,
+  RustFlowGraph,
   SelectionRow,
   SelfTestReport,
   SoundscapeResult,
   SpectrogramTile,
+  SpermIpiInfo,
   SubModeId,
   ThemeId,
   ViewId,
@@ -91,72 +99,32 @@ export function decodeBinaryTile(buffer: ArrayBuffer): SpectrogramTile {
   return { cols, rows, tStart, tEnd, fMin, fMax, computeMs, data };
 }
 
-/** Fast in-place radix-2 Cooley-Tukey FFT (used only in pure Web-DSP fallback when WASM is absent) */
-function fftRadix2(re: Float32Array, im: Float32Array): void {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) {
-      const tr = re[i];
-      re[i] = re[j];
-      re[j] = tr;
-      const ti = im[i];
-      im[i] = im[j];
-      im[j] = ti;
-    }
+/** Encode mono Float32Array [-1, 1] into a standard 16-bit PCM WAV file */
+export function encodeWavMono16(samples: Float32Array, sampleRate: number): Uint8Array {
+  const n = samples.length;
+  const dataBytes = n * 2;
+  const buf = new ArrayBuffer(44 + dataBytes);
+  const dv = new DataView(buf);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  dv.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, 'WAVEfmt ');
+  dv.setUint32(16, 16, true);
+  dv.setUint16(20, 1, true);
+  dv.setUint16(22, 1, true);
+  dv.setUint32(24, Math.round(sampleRate), true);
+  dv.setUint32(28, Math.round(sampleRate) * 2, true);
+  dv.setUint16(32, 2, true);
+  dv.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  dv.setUint32(40, dataBytes, true);
+  for (let i = 0; i < n; i++) {
+    const clamped = Math.max(-1, Math.min(1, samples[i]));
+    dv.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
   }
-  for (let len = 2; len <= n; len <<= 1) {
-    const ang = (-2 * Math.PI) / len;
-    const wlenRe = Math.cos(ang);
-    const wlenIm = Math.sin(ang);
-    for (let i = 0; i < n; i += len) {
-      let wRe = 1;
-      let wIm = 0;
-      const half = len >> 1;
-      for (let j = 0; j < half; j++) {
-        const uRe = re[i + j];
-        const uIm = im[i + j];
-        const vRe = re[i + j + half] * wRe - im[i + j + half] * wIm;
-        const vIm = re[i + j + half] * wIm + im[i + j + half] * wRe;
-        re[i + j] = uRe + vRe;
-        im[i + j] = uIm + vIm;
-        re[i + j + half] = uRe - vRe;
-        im[i + j + half] = uIm - vIm;
-        const nextWRe = wRe * wlenRe - wIm * wlenIm;
-        wIm = wRe * wlenIm + wIm * wlenRe;
-        wRe = nextWRe;
-      }
-    }
-  }
-}
-
-function makeWindow(len: number, type: DspParams['windowType']): Float32Array {
-  const w = new Float32Array(len);
-  const denom = Math.max(1, len - 1);
-  for (let i = 0; i < len; i++) {
-    const r = (2 * Math.PI * i) / denom;
-    switch (type) {
-      case 'hamming':
-        w[i] = 0.54 - 0.46 * Math.cos(r);
-        break;
-      case 'blackman':
-        w[i] = 0.42 - 0.5 * Math.cos(r) + 0.08 * Math.cos(2 * r);
-        break;
-      case 'blackman_harris':
-        w[i] = 0.35875 - 0.48829 * Math.cos(r) + 0.14128 * Math.cos(2 * r) - 0.01168 * Math.cos(3 * r);
-        break;
-      case 'kaiser':
-        w[i] = 0.5 * (1 - Math.cos(r)) * 0.92 + 0.08;
-        break;
-      case 'hann':
-      default:
-        w[i] = 0.5 * (1 - Math.cos(r));
-        break;
-    }
-  }
-  return w;
+  return new Uint8Array(buf);
 }
 
 interface RustAudioSessionInfo {
@@ -202,6 +170,22 @@ interface RustReefSnapEcology {
   crepuscular_index: number;
 }
 
+interface RustClassifiedClick {
+  click: {
+    peak_time_sec: number;
+    peak_freq_hz: number;
+    pk_pk_amplitude: number;
+    event: {
+      snr_db: number;
+      confidence: number;
+    };
+  };
+  species_class: string;
+  sweep_rate_khz_per_ms: number;
+  train_id?: number | null;
+  ici_ms?: number | null;
+}
+
 interface RustDetectorRunResponse {
   detections: Array<{
     start_sec: number;
@@ -215,8 +199,26 @@ interface RustDetectorRunResponse {
     detector: string;
     notes: string;
   }>;
+  classified_clicks?: RustClassifiedClick[];
+  click_waveforms?: number[][];
+  click_spectra_db?: number[][];
+  click_freqs_khz?: number[];
+  vetoed_shrimp_count?: number;
+  sperm_ipi?: {
+    ipi_ms: number;
+    body_length_m: number;
+    confidence: number;
+    click_count: number;
+  } | null;
   reef_ecology?: RustReefSnapEcology | null;
   bearings_deg?: Array<{ time_sec: number; bearing_deg: number; confidence: number; label: string }>;
+  localization_2d?: {
+    x_m: number;
+    y_m: number;
+    residual_ms: number;
+    converged: boolean;
+    iterations: number;
+  } | null;
   compute_ms: number;
   summary: string;
 }
@@ -225,11 +227,9 @@ interface RustSoundscapeDielResponse {
   percentiles: {
     freqs_hz: number[];
     l05_db: number[];
-    l10_db?: number[];
-    l25_db?: number[];
+    l10_db: number[];
     l50_db: number[];
-    l75_db?: number[];
-    l90_db?: number[];
+    l90_db: number[];
     l95_db: number[];
   };
   hms_bins: Array<{
@@ -243,16 +243,105 @@ interface RustSoundscapeDielResponse {
   fin_whale: {
     index_db: number[];
   };
+  ecoacoustic?: {
+    aci: number;
+    adi: number;
+    aei: number;
+    bi: number;
+    ndsi: number;
+  };
   diel: {
     hourly_counts: number[];
   };
   reef_ecology?: RustReefSnapEcology;
   welch_mode?: string;
+  welch_freqs_hz?: number[];
+  welch_psd_db?: number[];
   compute_ms: number;
+}
+
+interface RustSelectionMetricsResponse {
+  metrics: {
+    peak_freq_hz: number;
+    snr_db?: number;
+    spl_rms_db?: number;
+    center_freq_hz?: number;
+    bw_90_hz?: number;
+  };
+  compute_ms: number;
+}
+
+interface RustFlowchartRunResponse {
+  node_reports: Array<{
+    node_id: number;
+    title: string;
+    elapsed_ms: number;
+    items_produced: number;
+    status: string;
+  }>;
+  detections: Array<{
+    start_sec: number;
+    end_sec: number;
+    low_freq_hz: number;
+    high_freq_hz: number;
+    peak_freq_hz?: number | null;
+    snr_db: number;
+    confidence: number;
+    label: string;
+    detector: string;
+    notes: string;
+  }>;
+  classified_clicks: unknown[];
+  bearings_time_deg: Array<[number, number, string]>;
+  compute_ms: number;
+}
+
+interface RustAiTrainResponse {
+  arch: string;
+  labels: string[];
+  history: Array<{
+    epoch: number;
+    train_loss: number;
+    val_loss: number;
+    train_acc: number;
+    val_acc: number;
+  }>;
+  report: {
+    accuracy: number;
+    macro_f1: number;
+    confusion_matrix: number[][];
+  };
+  cluster_pts: Array<{
+    id: number;
+    label: string;
+    x: number;
+    y: number;
+    cluster: number;
+    start_sec?: number;
+  }>;
+  compute_ms: number;
+}
+
+interface RustTelemetrySnapshot {
+  cache_used_mb: number;
+  total_budget_mb: number;
+  system_ram_mb: number;
+  last_dsp_ms: number;
+  renderer: string;
 }
 
 interface WasmEngineHandle {
   open_audio_bytes: (name: string, bytes: Uint8Array) => string;
+  close_audio: () => string;
+  set_calibration: (
+    enabled: boolean,
+    sensitivity_db: number,
+    preamp_gain_db: number,
+    adc_v_peak: number,
+    medium?: string,
+  ) => string;
+  load_tf_text: (name: string, text: string, medium?: string) => string;
+  clear_calibration: () => string;
   get_waveform_window: (channel: number, start_sec: number, end_sec: number, bins: number) => string;
   compute_spectrogram_tile: (
     channel: number,
@@ -290,6 +379,7 @@ interface WasmEngineHandle {
     shrimp_veto: boolean,
     denoise_enabled: boolean,
     ab_bypass: boolean,
+    volume?: number,
   ) => Uint8Array;
   run_detector: (
     method: string,
@@ -302,12 +392,41 @@ interface WasmEngineHandle {
     shrimp_veto: boolean,
     denoise_enabled: boolean,
   ) => string;
+  compute_selection_metrics: (
+    channel: number,
+    start_sec: number,
+    end_sec: number,
+    low_hz: number,
+    high_hz: number,
+  ) => string;
   compute_soundscape_and_diel: (
     channel: number,
     selections_json: string,
     welch_mode?: string,
   ) => string;
+  list_flowchart_presets: () => string;
+  run_flowchart: (
+    graph_json: string,
+    channel: number,
+    start_sec: number,
+    span_sec: number,
+  ) => string;
+  train_ai_model: (
+    arch: string,
+    selections_json: string,
+    channel: number,
+    epochs: number,
+  ) => string;
+  build_similarity_and_pca: (selections_json: string, channel: number, k: number) => string;
+  search_similar: (start_sec: number, end_sec: number, channel: number, top_k: number) => string;
+  get_provenance_json: () => string;
   run_live_self_test: () => string;
+  export_certificate_pdf_bytes: () => Uint8Array;
+  export_references_text: (format: string) => string;
+  build_repro_pack_zip_bytes: (selections_json: string, settings_json: string) => Uint8Array;
+  export_selections_text: (format: string, selections_json: string) => string;
+  get_telemetry: () => string;
+  set_memory_budget: (budget_mb: number) => string;
 }
 
 function mapReefEcology(r: RustReefSnapEcology): ReefSnapEcology {
@@ -324,13 +443,16 @@ function mapReefEcology(r: RustReefSnapEcology): ReefSnapEcology {
   };
 }
 
-function mapDetectorMethodName(detectorLabel: string): string {
+export function mapDetectorMethodName(detectorLabel: string): string {
   const s = detectorLabel.toLowerCase();
+  if (s === 'xcorr' || s.includes('xcorr') || s.includes('template')) return 'xcorr';
+  if (s === 'beamformer' || s.includes('beamform') || s.includes('localize')) return 'beamformer';
   if (s.includes('reef') || s.includes('shrimp')) return 'reef_snap';
   if (s.includes('rocca')) return 'rocca';
   if (s.includes('whistle')) return 'whistle';
   if (s.includes('nbhf') || s.includes('porpoise')) return 'nbhf';
   if (s.includes('beaked')) return 'beaked';
+  if (s.includes('click_classifier') || s.includes('pamguard_click')) return 'click_classifier';
   if (s.includes('spice') || s.includes('click')) return 'spice';
   if (s.includes('sperm') || s.includes('ipi')) return 'sperm_ipi';
   if (s.includes('fin')) return 'fin_whale';
@@ -344,27 +466,51 @@ function mapDetectorMethodName(detectorLabel: string): string {
   return 'bled';
 }
 
+function toRustSelectionRecords(selections: SelectionRow[], sourceName: string) {
+  return selections.map((s, idx) => ({
+    id: idx + 1,
+    deployment_id: 'session',
+    source_file: sourceName || 'session',
+    channel: (s.channel ?? 0) + 1,
+    begin_time_sec: s.beginTimeSec,
+    end_time_sec: s.endTimeSec,
+    low_freq_hz: s.lowFreqHz,
+    high_freq_hz: s.highFreqHz,
+    label: s.species && s.species !== 'Unassigned' ? s.species : s.label,
+    confidence: s.confidence,
+    detector_source: s.source,
+    review_status:
+      s.status === 'accepted' ? 'Accepted' : s.status === 'rejected' ? 'Rejected' : 'Unreviewed',
+    spl_rms_db: s.snrDb,
+    peak_freq_hz: s.peakFreqHz,
+    notes: s.notes ?? '',
+  }));
+}
+
 const WASM_MAX_FILE_BYTES = 150 * 1024 * 1024;
 
 export class SonicBackend {
   public readonly isTauri: boolean;
   public onError?: (source: string, message: string) => void;
 
-  private wasmModule: Record<string, unknown> | null = null;
   private wasmEngine: WasmEngineHandle | null = null;
   private audioCtx: AudioContext | null = null;
   private sourceNode: AudioBufferSourceNode | null = null;
   private gainNode: GainNode | null = null;
-  private samples: Float32Array = new Float32Array(0);
   private summary: AudioSummary | null = null;
-  private cachedWaveform: WaveformData | null = null;
 
   private playing = false;
+  private paused = false;
+  private pausedAtSec = 0;
   private playStartCtxTime = 0;
   private playStartWallMs = 0;
   private playStartOffsetSec = 0;
   private playEndSec = 0;
   private playSpeed = 1.0;
+  private playLoop = false;
+  private playChannel = 0;
+  private lastPlayParams: DspParams | null = null;
+  private lastOnEnded?: () => void;
   private tauriPlayTimer: number | null = null;
 
   constructor() {
@@ -379,7 +525,11 @@ export class SonicBackend {
     return 'web-dsp';
   }
 
-  private reportError(source: string, err: unknown): Error {
+  public isPlaybackPaused(): boolean {
+    return this.paused;
+  }
+
+  public reportError(source: string, err: unknown): Error {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`[Soniclet:${source}]`, err);
     this.onError?.(source, msg);
@@ -394,23 +544,27 @@ export class SonicBackend {
       if (mod && typeof mod.default === 'function') {
         await mod.default();
       }
-      this.wasmModule = mod as Record<string, unknown>;
       if (mod && typeof mod.SonicletWasmEngine === 'function') {
         this.wasmEngine = new mod.SonicletWasmEngine() as WasmEngineHandle;
+      } else {
+        throw new Error('SonicletWasmEngine export missing from soniclet_wasm.js');
       }
     } catch (err) {
-      this.wasmModule = null;
       this.wasmEngine = null;
-      this.reportError(
-        'WASM Init',
-        `soniclet-wasm failed to load (${err instanceof Error ? err.message : String(err)}). Running in Web-DSP mode.`,
-      );
+      this.reportError('WASM Init', err);
     }
   }
 
   private async invokeTauri<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
     const core = await import('@tauri-apps/api/core');
     return core.invoke<T>(cmd, args);
+  }
+
+  private requireWasm(): WasmEngineHandle {
+    if (!this.wasmEngine) {
+      throw new Error('Soniclet WASM engine is not initialized');
+    }
+    return this.wasmEngine;
   }
 
   private ensureAudioContext(): AudioContext {
@@ -421,7 +575,7 @@ export class SonicBackend {
       this.audioCtx = new AC();
     }
     if (this.audioCtx.state === 'suspended') {
-      void this.audioCtx.resume();
+      void this.audioCtx.resume().catch((err) => this.reportError('AudioContext', err));
     }
     return this.audioCtx;
   }
@@ -459,17 +613,6 @@ export class SonicBackend {
       minimapRms: info.minimap_rms,
     };
     this.summary = summary;
-    if (info.waveform_min && info.waveform_max && info.minimap_rms) {
-      this.cachedWaveform = {
-        tStart: 0,
-        tEnd: info.duration_sec,
-        min: new Float32Array(info.waveform_min),
-        max: new Float32Array(info.waveform_max),
-        rms: new Float32Array(info.minimap_rms),
-      };
-    } else {
-      this.cachedWaveform = null;
-    }
     return summary;
   }
 
@@ -503,6 +646,17 @@ export class SonicBackend {
     }
   }
 
+  public async openNativeFolderDialog(): Promise<string | null> {
+    if (!this.isTauri) return null;
+    try {
+      const dialog = await import('@tauri-apps/plugin-dialog');
+      const selected = await dialog.open({ directory: true, multiple: false });
+      return typeof selected === 'string' ? selected : null;
+    } catch (err) {
+      throw this.reportError('OpenFolderDialog', err);
+    }
+  }
+
   public async loadDemoClip(demoIndex: 1 | 2 | 3): Promise<AudioSummary> {
     const clip = DEMO_CLIPS.find((c) => c.index === demoIndex) ?? DEMO_CLIPS[0];
     this.stopPlayback();
@@ -522,28 +676,8 @@ export class SonicBackend {
         throw new Error(`Failed to fetch demo clip '${clip.fileName}' (HTTP ${resp.status})`);
       }
       const arrBuf = await resp.arrayBuffer();
-      if (this.wasmEngine) {
-        const rawJson = this.wasmEngine.open_audio_bytes(clip.fileName, new Uint8Array(arrBuf));
-        return this.parseRustSessionInfo(rawJson, clip.url, demoIndex);
-      }
-
-      const ctx = this.ensureAudioContext();
-      const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
-      this.samples = new Float32Array(decoded.getChannelData(0));
-      this.summary = {
-        id: `demo-${clip.index}`,
-        name: clip.fileName,
-        path: clip.url,
-        format: clip.fileName.split('.').pop()?.toUpperCase() || 'WAV',
-        sampleRateHz: decoded.sampleRate,
-        channels: decoded.numberOfChannels,
-        totalSamples: decoded.length,
-        durationSec: decoded.duration,
-        bitDepth: 16,
-        demoIndex,
-      };
-      this.cachedWaveform = null;
-      return this.summary;
+      const rawJson = this.requireWasm().open_audio_bytes(clip.fileName, new Uint8Array(arrBuf));
+      return this.parseRustSessionInfo(rawJson, clip.url, demoIndex);
     } catch (err) {
       throw this.reportError('LoadDemoClip', err);
     }
@@ -551,7 +685,6 @@ export class SonicBackend {
 
   public async loadLocalFile(file: File): Promise<AudioSummary> {
     this.stopPlayback();
-    const ext = file.name.split('.').pop()?.toLowerCase() ?? 'wav';
 
     if (this.isTauri) {
       try {
@@ -574,337 +707,247 @@ export class SonicBackend {
     if (file.size > WASM_MAX_FILE_BYTES) {
       throw this.reportError(
         'LoadLocalFile',
-        `File '${file.name}' (${(file.size / (1024 * 1024)).toFixed(1)} MB) exceeds browser WASM 150 MB single-buffer limit; use native Soniclet Desktop for zero-copy multi-GB streaming!`,
+        `File '${file.name}' (${(file.size / (1024 * 1024)).toFixed(1)} MB) exceeds browser WASM 150 MB single-buffer limit; use native Soniclet Desktop for zero-copy multi-GB streaming.`,
       );
     }
 
     try {
       const buf = await file.arrayBuffer();
-      if (this.wasmEngine) {
-        const rawJson = this.wasmEngine.open_audio_bytes(file.name, new Uint8Array(buf));
-        return this.parseRustSessionInfo(rawJson, file.name);
-      }
-
-      const ctx = this.ensureAudioContext();
-      const decoded = await ctx.decodeAudioData(buf.slice(0));
-      this.samples = new Float32Array(decoded.getChannelData(0));
-      this.summary = {
-        id: `file-${Date.now()}`,
-        name: file.name,
-        path: file.name,
-        format: ext.toUpperCase(),
-        sampleRateHz: decoded.sampleRate,
-        channels: decoded.numberOfChannels,
-        totalSamples: decoded.length,
-        durationSec: decoded.duration,
-        bitDepth: 24,
-      };
-      this.cachedWaveform = null;
-      return this.summary;
+      const rawJson = this.requireWasm().open_audio_bytes(file.name, new Uint8Array(buf));
+      return this.parseRustSessionInfo(rawJson, file.name);
     } catch (err) {
       throw this.reportError('LoadLocalFile', err);
     }
   }
 
+  public async closeAudio(): Promise<void> {
+    this.stopPlayback();
+    this.summary = null;
+    try {
+      if (this.isTauri) {
+        await this.invokeTauri<string>('close_audio');
+      } else if (this.wasmEngine) {
+        this.wasmEngine.close_audio();
+      }
+    } catch (err) {
+      this.reportError('CloseAudio', err);
+    }
+  }
+
+  public async setCalibration(cal: CalibrationState): Promise<void> {
+    try {
+      if (!cal.enabled) {
+        await this.clearCalibration();
+        return;
+      }
+      if (cal.tfFileName && cal.tfText) {
+        await this.loadTfFile(cal.tfFileName, cal.tfText);
+        return;
+      }
+      if (this.isTauri) {
+        await this.invokeTauri<string>('set_calibration', {
+          enabled: cal.enabled,
+          sensitivityDb: cal.hydrophoneSensDb,
+          preampGainDb: cal.preampGainDb,
+          adcVPeak: cal.vPeakFullScale,
+          medium: 'water',
+        });
+      } else if (this.wasmEngine) {
+        this.wasmEngine.set_calibration(
+          cal.enabled,
+          cal.hydrophoneSensDb,
+          cal.preampGainDb,
+          cal.vPeakFullScale,
+          'water',
+        );
+      }
+    } catch (err) {
+      throw this.reportError('Calibration', err);
+    }
+  }
+
+  public async loadTfFile(name: string, text: string): Promise<{ pointCount: number; minHz: number; maxHz: number }> {
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('load_tf_text', { name, text, medium: 'water' })
+        : this.requireWasm().load_tf_text(name, text, 'water');
+      const parsed = JSON.parse(raw) as { point_count: number; min_hz: number; max_hz: number };
+      return {
+        pointCount: parsed.point_count,
+        minHz: parsed.min_hz,
+        maxHz: parsed.max_hz,
+      };
+    } catch (err) {
+      throw this.reportError('LoadTF', err);
+    }
+  }
+
+  public async clearCalibration(): Promise<void> {
+    try {
+      if (this.isTauri) {
+        await this.invokeTauri<string>('clear_calibration');
+      } else if (this.wasmEngine) {
+        this.wasmEngine.clear_calibration();
+      }
+    } catch (err) {
+      throw this.reportError('ClearCalibration', err);
+    }
+  }
+
   public async computeSpectrogramTile(
+    channel: number,
     tStart: number,
     tEnd: number,
     params: DspParams,
-    calibration: CalibrationState,
     mode: 'stft' | 'wavelet' | 'cepstrogram' | 'ltsa' | 'mel' = 'stft',
-    maxCols = 512,
   ): Promise<SpectrogramTile> {
     const spanSec = Math.max(0.05, tEnd - tStart);
     const filterMode = params.filterEnabled ? 'bandpass_fir' : 'off';
 
-    if (this.isTauri) {
-      try {
-        const raw =
-          mode === 'stft'
-            ? await this.invokeTauri<ArrayBuffer | Uint8Array | number[]>('compute_spectrogram_tile', {
-                channel: 0,
-                startSec: tStart,
-                spanSec,
-                nfft: params.nfft,
-                windowLen: params.winLen,
-                overlapPct: params.overlapPct,
-                windowKind: params.windowType,
-                filterMode,
-                filterLowHz: params.filterLowHz,
-                filterHighHz: params.filterHighHz,
-                shrimpVeto: params.shrimpVetoEnabled,
-                denoiseEnabled: params.denoiseEnabled,
-                denoiseStrength: params.denoiseStrength,
-                abBypass: params.bypassFilters,
-              })
-            : await this.invokeTauri<ArrayBuffer | Uint8Array | number[]>('compute_transform_tile', {
-                kind: mode,
-                channel: 0,
-                startSec: tStart,
-                spanSec,
-                nfft: params.nfft,
-              });
-        return decodeBinaryTile(toAlignedArrayBuffer(raw));
-      } catch (err) {
-        throw this.reportError('Spectrogram', err);
-      }
+    try {
+      const raw = this.isTauri
+        ? mode === 'stft'
+          ? await this.invokeTauri<ArrayBuffer | Uint8Array | number[]>('compute_spectrogram_tile', {
+              channel,
+              startSec: tStart,
+              spanSec,
+              nfft: params.nfft,
+              windowLen: params.winLen,
+              overlapPct: params.overlapPct,
+              windowKind: params.windowType,
+              filterMode,
+              filterLowHz: params.filterLowHz,
+              filterHighHz: params.filterHighHz,
+              shrimpVeto: params.shrimpVetoEnabled,
+              denoiseEnabled: params.denoiseEnabled,
+              denoiseStrength: params.denoiseStrength,
+              abBypass: params.bypassFilters,
+            })
+          : await this.invokeTauri<ArrayBuffer | Uint8Array | number[]>('compute_transform_tile', {
+              kind: mode,
+              channel,
+              startSec: tStart,
+              spanSec,
+              nfft: params.nfft,
+            })
+        : mode === 'stft'
+          ? this.requireWasm().compute_spectrogram_tile(
+              channel,
+              tStart,
+              spanSec,
+              params.nfft,
+              params.winLen,
+              params.overlapPct,
+              params.windowType,
+              filterMode,
+              params.filterLowHz,
+              params.filterHighHz,
+              params.shrimpVetoEnabled,
+              params.denoiseEnabled,
+              params.denoiseStrength,
+              params.bypassFilters,
+            )
+          : this.requireWasm().compute_transform_tile(mode, channel, tStart, spanSec, params.nfft);
+
+      return decodeBinaryTile(toAlignedArrayBuffer(raw));
+    } catch (err) {
+      throw this.reportError('Spectrogram', err);
     }
-
-    if (this.wasmEngine) {
-      try {
-        const raw =
-          mode === 'stft'
-            ? this.wasmEngine.compute_spectrogram_tile(
-                0,
-                tStart,
-                spanSec,
-                params.nfft,
-                params.winLen,
-                params.overlapPct,
-                params.windowType,
-                filterMode,
-                params.filterLowHz,
-                params.filterHighHz,
-                params.shrimpVetoEnabled,
-                params.denoiseEnabled,
-                params.denoiseStrength,
-                params.bypassFilters,
-              )
-            : this.wasmEngine.compute_transform_tile(mode, 0, tStart, spanSec, params.nfft);
-        return decodeBinaryTile(toAlignedArrayBuffer(raw));
-      } catch (err) {
-        throw this.reportError('Spectrogram', err);
-      }
-    }
-
-    // Pure Web-DSP fallback (only when WASM failed to initialize in browser)
-    const t0Perf = performance.now();
-    const sr = this.summary?.sampleRateHz ?? 48000;
-    const totalDur = this.summary?.durationSec ?? 6.0;
-    const clampedStart = Math.max(0, Math.min(totalDur, tStart));
-    const clampedEnd = Math.max(clampedStart + 0.05, Math.min(totalDur, tEnd));
-
-    const nfft = Math.max(256, Math.min(4096, 1 << Math.round(Math.log2(params.nfft))));
-    const rows = mode === 'cepstrogram' ? Math.min(256, nfft >> 1) : (nfft >> 1) + 1;
-    const startSample = Math.floor(clampedStart * sr);
-    const endSample = Math.min(this.samples.length, Math.ceil(clampedEnd * sr));
-    const spanSamples = Math.max(nfft, endSample - startSample);
-
-    const nominalHop = Math.max(16, Math.floor(params.winLen * (1 - params.overlapPct / 100)));
-    const rawCols = Math.max(16, Math.floor((spanSamples - nfft) / nominalHop) + 1);
-    const cols = Math.min(maxCols, rawCols);
-    const step = cols > 1 ? Math.max(1, (spanSamples - nfft) / (cols - 1)) : 1;
-
-    const winLen = Math.min(nfft, Math.max(64, params.winLen));
-    const win = makeWindow(winLen, params.windowType);
-    let winPower = 0;
-    for (let i = 0; i < winLen; i++) winPower += win[i] * win[i];
-    const normFactor = 1.0 / (sr * Math.max(1e-9, winPower));
-
-    const calOffsetDb = calibration.enabled
-      ? -calibration.hydrophoneSensDb -
-        calibration.preampGainDb +
-        20 * Math.log10(Math.max(0.01, calibration.vPeakFullScale))
-      : 0;
-
-    const data = new Float32Array(rows * cols);
-    const re = new Float32Array(nfft);
-    const im = new Float32Array(nfft);
-
-    const activeFilter = !params.bypassFilters && params.filterEnabled;
-    const activeShrimpVeto = !params.bypassFilters && params.shrimpVetoEnabled;
-    const activeDenoise = !params.bypassFilters && params.denoiseEnabled;
-    const nyquist = sr / 2;
-
-    for (let c = 0; c < cols; c++) {
-      const offset = startSample + Math.floor(c * step);
-      re.fill(0);
-      im.fill(0);
-      let peakAbs = 0;
-      let rmsAcc = 0;
-      for (let i = 0; i < winLen; i++) {
-        const idx = offset + i;
-        const val = idx >= 0 && idx < this.samples.length ? this.samples[idx] : 0;
-        const absV = Math.abs(val);
-        if (absV > peakAbs) peakAbs = absV;
-        rmsAcc += val * val;
-        re[i] = val * win[i];
-      }
-      const rms = Math.sqrt(rmsAcc / winLen + 1e-12);
-      const crestFactor = peakAbs / rms;
-      const isShrimpSpike = activeShrimpVeto && crestFactor > 6.8;
-
-      fftRadix2(re, im);
-
-      if (mode === 'cepstrogram') {
-        const logMag = new Float32Array(nfft);
-        const imCep = new Float32Array(nfft);
-        for (let k = 0; k < nfft; k++) {
-          const p = re[k] * re[k] + im[k] * im[k];
-          logMag[k] = Math.log(p + 1e-12);
-        }
-        fftRadix2(logMag, imCep);
-        for (let r = 0; r < rows; r++) {
-          const mag = Math.sqrt(logMag[r] * logMag[r] + imCep[r] * imCep[r]) / nfft;
-          data[r * cols + c] = 20 * Math.log10(mag + 1e-7) - 10;
-        }
-      } else {
-        for (let r = 0; r < rows; r++) {
-          const freq = (r / (rows - 1)) * nyquist;
-          let psd = (re[r] * re[r] + im[r] * im[r]) * normFactor * 2.0;
-          if (activeFilter && (freq < params.filterLowHz || freq > params.filterHighHz)) {
-            psd *= 0.0005;
-          }
-          if (isShrimpSpike && freq > 2000) {
-            psd *= 0.08;
-          }
-          let db = 10 * Math.log10(psd + 1e-16) + calOffsetDb;
-          if (mode === 'wavelet') {
-            db += 4.5 * Math.exp(-Math.pow((r - rows * 0.25) / (rows * 0.35), 2));
-          }
-          data[r * cols + c] = db;
-        }
-      }
-    }
-
-    if (activeDenoise && mode !== 'cepstrogram') {
-      const strength = Math.max(0.1, Math.min(1.0, params.denoiseStrength));
-      for (let r = 0; r < rows; r++) {
-        let sum = 0;
-        for (let c = 0; c < cols; c++) sum += data[r * cols + c];
-        const meanDb = sum / cols;
-        for (let c = 0; c < cols; c++) {
-          const v = data[r * cols + c];
-          if (v < meanDb + 4.0) {
-            data[r * cols + c] = v - 14.0 * strength;
-          }
-        }
-      }
-    }
-
-    const computeMs = Math.max(0.2, performance.now() - t0Perf);
-    return {
-      cols,
-      rows,
-      tStart: clampedStart,
-      tEnd: clampedEnd,
-      fMin: 0,
-      fMax: mode === 'cepstrogram' ? (rows / sr) * 1000 : nyquist,
-      computeMs,
-      data,
-    };
   }
 
-  public async getWaveformAsync(tStart: number, tEnd: number, bins = 600): Promise<WaveformData> {
-    if (this.isTauri) {
-      try {
-        const rawJson = await this.invokeTauri<string>('get_waveform_window', {
-          channel: 0,
-          startSec: tStart,
-          endSec: tEnd,
-          bins,
-        });
-        const parsed = JSON.parse(rawJson) as RustWaveformWindowResponse;
-        const wf: WaveformData = {
-          tStart: parsed.t_start,
-          tEnd: parsed.t_end,
-          min: new Float32Array(parsed.min),
-          max: new Float32Array(parsed.max),
-          rms: new Float32Array(parsed.rms),
-        };
-        this.cachedWaveform = wf;
-        return wf;
-      } catch (err) {
-        throw this.reportError('Waveform', err);
-      }
-    }
+  public async getWaveformAsync(
+    channel: number,
+    tStart: number,
+    tEnd: number,
+    bins = 600,
+  ): Promise<WaveformData> {
+    try {
+      const rawJson = this.isTauri
+        ? await this.invokeTauri<string>('get_waveform_window', {
+            channel,
+            startSec: tStart,
+            endSec: tEnd,
+            bins,
+          })
+        : this.requireWasm().get_waveform_window(channel, tStart, tEnd, bins);
 
-    if (this.wasmEngine) {
-      try {
-        const rawJson = this.wasmEngine.get_waveform_window(0, tStart, tEnd, bins);
-        const parsed = JSON.parse(rawJson) as RustWaveformWindowResponse;
-        const wf: WaveformData = {
-          tStart: parsed.t_start,
-          tEnd: parsed.t_end,
-          min: new Float32Array(parsed.min),
-          max: new Float32Array(parsed.max),
-          rms: new Float32Array(parsed.rms),
-        };
-        this.cachedWaveform = wf;
-        return wf;
-      } catch (err) {
-        throw this.reportError('Waveform', err);
-      }
+      const parsed = JSON.parse(rawJson) as RustWaveformWindowResponse;
+      return {
+        tStart: parsed.t_start,
+        tEnd: parsed.t_end,
+        min: new Float32Array(parsed.min),
+        max: new Float32Array(parsed.max),
+        rms: new Float32Array(parsed.rms),
+      };
+    } catch (err) {
+      throw this.reportError('Waveform', err);
     }
-
-    return this.getWaveform(tStart, tEnd, bins);
   }
 
-  public getWaveform(tStart: number, tEnd: number, bins = 600): WaveformData {
-    if (this.cachedWaveform && (this.isTauri || this.wasmEngine)) {
-      return this.cachedWaveform;
+  public async computeSelectionMetrics(
+    channel: number,
+    startSec: number,
+    endSec: number,
+    lowHz: number,
+    highHz: number,
+  ): Promise<{ peakFreqHz: number; snrDb: number }> {
+    try {
+      const rawJson = this.isTauri
+        ? await this.invokeTauri<string>('compute_selection_metrics', {
+            channel,
+            startSec,
+            endSec,
+            lowHz,
+            highHz,
+          })
+        : this.requireWasm().compute_selection_metrics(channel, startSec, endSec, lowHz, highHz);
+      const parsed = JSON.parse(rawJson) as RustSelectionMetricsResponse;
+      const peakFreqHz = Number.isFinite(parsed.metrics.peak_freq_hz)
+        ? Math.round(parsed.metrics.peak_freq_hz)
+        : Math.round((lowHz + highHz) * 0.5);
+      const snrDb = Number.isFinite(parsed.metrics.snr_db ?? parsed.metrics.spl_rms_db)
+        ? Number((parsed.metrics.snr_db ?? parsed.metrics.spl_rms_db ?? 0).toFixed(1))
+        : 0;
+      return { peakFreqHz, snrDb };
+    } catch (err) {
+      throw this.reportError('SelectionMetrics', err);
     }
-
-    const sr = this.summary?.sampleRateHz ?? 48000;
-    const totalDur = this.summary?.durationSec ?? 6.0;
-    const s0 = Math.max(0, Math.floor(tStart * sr));
-    const s1 = Math.min(this.samples.length, Math.ceil(tEnd * sr));
-    const span = Math.max(1, s1 - s0);
-    const min = new Float32Array(bins);
-    const max = new Float32Array(bins);
-    const rms = new Float32Array(bins);
-
-    for (let b = 0; b < bins; b++) {
-      const a = s0 + Math.floor((b / bins) * span);
-      const z = Math.min(this.samples.length, s0 + Math.floor(((b + 1) / bins) * span) + 1);
-      let lo = 1;
-      let hi = -1;
-      let acc = 0;
-      let cnt = 0;
-      for (let i = a; i < z; i++) {
-        const v = this.samples[i];
-        if (v < lo) lo = v;
-        if (v > hi) hi = v;
-        acc += v * v;
-        cnt++;
-      }
-      min[b] = cnt > 0 ? lo : 0;
-      max[b] = cnt > 0 ? hi : 0;
-      rms[b] = cnt > 0 ? Math.sqrt(acc / cnt) : 0;
-    }
-
-    return {
-      tStart: Math.max(0, tStart),
-      tEnd: Math.min(totalDur, tEnd),
-      min,
-      max,
-      rms,
-    };
   }
 
   public startPlayback(
-    offsetSec: number,
+    startSec: number,
+    endSec: number,
+    channel: number,
     params: DspParams,
+    loop: boolean,
     onEnded?: () => void,
   ): void {
-    this.stopPlayback();
+    this.stopPlaybackInternal(false);
     if (!this.summary) return;
-    const safeOffset = Math.max(0, Math.min(this.summary.durationSec - 0.02, offsetSec));
-    const spanSec = Math.min(30.0, Math.max(0.1, this.summary.durationSec - safeOffset));
+    const safeStart = Math.max(0, Math.min(this.summary.durationSec - 0.02, startSec));
+    const safeEnd = Math.max(safeStart + 0.05, Math.min(this.summary.durationSec, endSec));
+    const spanSec = Math.min(120.0, safeEnd - safeStart);
+    const speed = Math.max(0.05, Math.min(20.0, params.playbackSpeed));
     const filterMode = params.filterEnabled ? 'bandpass_fir' : 'off';
+
+    this.paused = false;
+    this.playLoop = loop;
+    this.playChannel = channel;
+    this.lastPlayParams = params;
+    this.lastOnEnded = onEnded;
+    this.playStartOffsetSec = safeStart;
+    this.playEndSec = safeStart + spanSec;
+    this.playSpeed = speed;
 
     if (this.isTauri) {
       this.playing = true;
       this.playStartWallMs = performance.now();
-      this.playStartOffsetSec = safeOffset;
-      this.playEndSec = safeOffset + spanSec;
-      this.playSpeed = Math.max(0.1, Math.min(4.0, params.playbackSpeed));
 
       void this.invokeTauri<string>('play_range', {
-        channel: 0,
-        startSec: safeOffset,
+        channel,
+        startSec: safeStart,
         spanSec,
-        speedFactor: this.playSpeed,
+        speedFactor: speed,
         heterodyne: params.heterodyneEnabled,
         carrierHz: params.heterodyneHz,
         filterMode,
@@ -920,117 +963,96 @@ export class SonicBackend {
         onEnded?.();
       });
 
-      const expectedMs = (spanSec / this.playSpeed) * 1000;
+      const effectiveSpeed = Math.max(0.1, Math.min(10.0, speed));
+      const expectedMs = (spanSec / effectiveSpeed) * 1000;
       this.tauriPlayTimer = window.setTimeout(() => {
-        this.playing = false;
         this.tauriPlayTimer = null;
-        onEnded?.();
+        if (this.playing && this.playLoop && this.lastPlayParams) {
+          this.startPlayback(safeStart, safeEnd, channel, this.lastPlayParams, true, onEnded);
+        } else {
+          this.playing = false;
+          onEnded?.();
+        }
       }, expectedMs + 80);
       return;
     }
 
-    if (this.wasmEngine) {
-      try {
-        const raw = this.wasmEngine.get_playback_pcm(
-          0,
-          safeOffset,
-          spanSec,
-          params.playbackSpeed,
-          params.heterodyneEnabled,
-          params.heterodyneHz,
-          filterMode,
-          params.filterLowHz,
-          params.filterHighHz,
-          params.shrimpVetoEnabled,
-          params.denoiseEnabled,
-          params.bypassFilters,
-        );
-        const ab = toAlignedArrayBuffer(raw);
-        if (ab.byteLength < 8) {
-          throw new Error('Empty playback PCM buffer returned from WASM engine');
+    try {
+      const raw = this.requireWasm().get_playback_pcm(
+        channel,
+        safeStart,
+        spanSec,
+        speed,
+        params.heterodyneEnabled,
+        params.heterodyneHz,
+        filterMode,
+        params.filterLowHz,
+        params.filterHighHz,
+        params.shrimpVetoEnabled,
+        params.denoiseEnabled,
+        params.bypassFilters,
+        params.volume,
+      );
+      const ab = toAlignedArrayBuffer(raw);
+      if (ab.byteLength < 8) {
+        throw new Error('Empty playback PCM buffer returned from WASM engine');
+      }
+      const dv = new DataView(ab);
+      const targetSr = dv.getUint32(0, true);
+      const sampleCount = Math.floor((ab.byteLength - 4) / 4);
+      const pcm = new Float32Array(ab, 4, sampleCount);
+
+      const ctx = this.ensureAudioContext();
+      const buf = ctx.createBuffer(1, pcm.length, targetSr);
+      buf.getChannelData(0).set(pcm);
+
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = loop;
+      const gain = ctx.createGain();
+      gain.gain.value = Math.max(0, Math.min(1.5, params.volume));
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      src.onended = () => {
+        if (this.sourceNode === src && !this.paused) {
+          this.playing = false;
+          this.sourceNode = null;
+          onEnded?.();
         }
-        const dv = new DataView(ab);
-        const targetSr = dv.getUint32(0, true);
-        const sampleCount = Math.floor((ab.byteLength - 4) / 4);
-        const pcm = new Float32Array(ab, 4, sampleCount);
-
-        const ctx = this.ensureAudioContext();
-        const buf = ctx.createBuffer(1, pcm.length, targetSr);
-        buf.getChannelData(0).set(pcm);
-
-        const src = ctx.createBufferSource();
-        src.buffer = buf;
-        const gain = ctx.createGain();
-        gain.gain.value = Math.max(0, Math.min(1.5, params.volume));
-        src.connect(gain);
-        gain.connect(ctx.destination);
-        src.onended = () => {
-          if (this.sourceNode === src) {
-            this.playing = false;
-            this.sourceNode = null;
-            onEnded?.();
-          }
-        };
-        src.start(0);
-        this.sourceNode = src;
-        this.gainNode = gain;
-        this.playing = true;
-        this.playStartCtxTime = ctx.currentTime;
-        this.playStartOffsetSec = safeOffset;
-        this.playEndSec = safeOffset + spanSec;
-        this.playSpeed = params.playbackSpeed;
-      } catch (err) {
-        this.playing = false;
-        this.reportError('Playback', err);
-        onEnded?.();
-      }
-      return;
+      };
+      src.start(0);
+      this.sourceNode = src;
+      this.gainNode = gain;
+      this.playing = true;
+      this.playStartCtxTime = ctx.currentTime;
+    } catch (err) {
+      this.playing = false;
+      this.reportError('Playback', err);
+      onEnded?.();
     }
-
-    if (this.samples.length === 0) return;
-    const ctx = this.ensureAudioContext();
-    const sr = this.summary.sampleRateHz;
-    const buf = ctx.createBuffer(1, this.samples.length, sr);
-    const ch = buf.getChannelData(0);
-
-    if (params.heterodyneEnabled && !params.bypassFilters) {
-      const carrier = params.heterodyneHz;
-      for (let i = 0; i < this.samples.length; i++) {
-        const t = i / sr;
-        ch[i] = this.samples[i] * Math.cos(2 * Math.PI * carrier * t) * 1.4;
-      }
-    } else {
-      ch.set(this.samples);
-    }
-
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    src.playbackRate.value = Math.max(0.1, Math.min(4.0, params.playbackSpeed));
-
-    const gain = ctx.createGain();
-    gain.gain.value = Math.max(0, Math.min(1.5, params.volume));
-
-    src.connect(gain);
-    gain.connect(ctx.destination);
-    src.onended = () => {
-      if (this.sourceNode === src) {
-        this.playing = false;
-        this.sourceNode = null;
-        onEnded?.();
-      }
-    };
-
-    src.start(0, safeOffset);
-    this.sourceNode = src;
-    this.gainNode = gain;
-    this.playing = true;
-    this.playStartCtxTime = ctx.currentTime;
-    this.playStartOffsetSec = safeOffset;
-    this.playEndSec = this.summary.durationSec;
-    this.playSpeed = params.playbackSpeed;
   }
 
-  public stopPlayback(): void {
+  public pausePlayback(): number {
+    const pos = this.getPlayheadSec() ?? this.playStartOffsetSec;
+    this.pausedAtSec = pos;
+    this.paused = true;
+    this.stopPlaybackInternal(false);
+    return pos;
+  }
+
+  public resumePlayback(): void {
+    if (!this.paused || !this.lastPlayParams) return;
+    this.startPlayback(
+      this.pausedAtSec,
+      this.playEndSec,
+      this.playChannel,
+      this.lastPlayParams,
+      this.playLoop,
+      this.lastOnEnded,
+    );
+  }
+
+  private stopPlaybackInternal(resetPause: boolean): void {
     if (this.tauriPlayTimer !== null) {
       window.clearTimeout(this.tauriPlayTimer);
       this.tauriPlayTimer = null;
@@ -1042,47 +1064,98 @@ export class SonicBackend {
     }
     if (this.sourceNode) {
       try {
+        this.sourceNode.onended = null;
         this.sourceNode.stop();
         this.sourceNode.disconnect();
-      } catch {
-        // already stopped
+      } catch (err) {
+        this.reportError('StopPlayback', err);
       }
       this.sourceNode = null;
     }
     this.playing = false;
+    if (resetPause) {
+      this.paused = false;
+    }
+  }
+
+  public stopPlayback(): void {
+    this.stopPlaybackInternal(true);
   }
 
   public getPlayheadSec(): number | null {
     if (!this.playing || !this.summary) return null;
+    const span = Math.max(0.01, this.playEndSec - this.playStartOffsetSec);
+    const effectiveSpeed = Math.max(0.1, Math.min(10.0, this.playSpeed));
     if (this.isTauri) {
-      const elapsedSec = ((performance.now() - this.playStartWallMs) / 1000) * this.playSpeed;
-      return Math.min(this.playEndSec, this.playStartOffsetSec + elapsedSec);
+      const elapsedSec = ((performance.now() - this.playStartWallMs) / 1000) * effectiveSpeed;
+      return this.playLoop
+        ? this.playStartOffsetSec + (elapsedSec % span)
+        : Math.min(this.playEndSec, this.playStartOffsetSec + elapsedSec);
     }
     if (!this.audioCtx) return null;
-    const elapsed = (this.audioCtx.currentTime - this.playStartCtxTime) * this.playSpeed;
-    return Math.min(this.playEndSec, this.playStartOffsetSec + elapsed);
+    const elapsed = (this.audioCtx.currentTime - this.playStartCtxTime) * effectiveSpeed;
+    return this.playLoop
+      ? this.playStartOffsetSec + (elapsed % span)
+      : Math.min(this.playEndSec, this.playStartOffsetSec + elapsed);
   }
 
   public updatePlaybackVolume(volume: number): void {
     if (this.gainNode) {
       this.gainNode.gain.value = Math.max(0, Math.min(1.5, volume));
     }
+    if (this.isTauri && this.playing && this.lastPlayParams) {
+      const cur = this.getPlayheadSec() ?? this.playStartOffsetSec;
+      this.startPlayback(
+        cur,
+        this.playEndSec,
+        this.playChannel,
+        { ...this.lastPlayParams, volume },
+        this.playLoop,
+        this.lastOnEnded,
+      );
+    }
   }
 
   public async runDetectorsAsync(
     detectorLabel: string,
+    channel: number,
     tStart: number,
     tEnd: number,
     params: DspParams,
-  ): Promise<{ hits: DetectorHit[]; summary: string; reefEcology?: ReefSnapEcology }> {
+    snrDb = 6.0,
+  ): Promise<DetectorRunOutput> {
     const method = mapDetectorMethodName(detectorLabel);
     const spanSec = Math.max(0.1, tEnd - tStart);
     const nyq = (this.summary?.sampleRateHz ?? 48000) / 2;
     const lowHz = Math.max(10, Math.min(nyq * 0.9, params.filterLowHz));
     const highHz = Math.max(lowHz + 10, Math.min(nyq * 0.98, params.filterHighHz));
 
-    const parseResp = (rawJson: string) => {
-      const resp = JSON.parse(rawJson) as RustDetectorRunResponse;
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('run_detector', {
+            method,
+            channel,
+            startSec: tStart,
+            spanSec,
+            lowHz,
+            highHz,
+            snrDb,
+            shrimpVeto: params.shrimpVetoEnabled,
+            denoiseEnabled: params.denoiseEnabled,
+          })
+        : this.requireWasm().run_detector(
+            method,
+            channel,
+            tStart,
+            spanSec,
+            lowHz,
+            highHz,
+            snrDb,
+            params.shrimpVetoEnabled,
+            params.denoiseEnabled,
+          );
+
+      const resp = JSON.parse(raw) as RustDetectorRunResponse;
       const hits: DetectorHit[] = (resp.detections ?? []).map((d, idx) => ({
         id: `hit-${Date.now()}-${idx}`,
         detector: d.detector || detectorLabel,
@@ -1090,124 +1163,92 @@ export class SonicBackend {
         tEnd: d.end_sec,
         fLow: d.low_freq_hz,
         fHigh: d.high_freq_hz,
+        peakFreqHz: d.peak_freq_hz ?? Math.round((d.low_freq_hz + d.high_freq_hz) * 0.5),
+        snrDb: Number((d.snr_db ?? 0).toFixed(1)),
         score: Number((d.confidence ?? 0.85).toFixed(2)),
         label: d.label || detectorLabel,
+        notes: d.notes || '',
       }));
+
+      const clicks: ClickQaItem[] = (resp.classified_clicks ?? []).map((cc, idx) => ({
+        id: `clk-${idx}-${Math.round(cc.click.peak_time_sec * 1000)}`,
+        index: idx,
+        peakTimeSec: cc.click.peak_time_sec,
+        peakFreqKhz: Number((cc.click.peak_freq_hz / 1000).toFixed(2)),
+        snrDb: Number((cc.click.event?.snr_db ?? 0).toFixed(1)),
+        speciesClass: cc.species_class || 'Click',
+        sweepRateKhzPerMs: Number((cc.sweep_rate_khz_per_ms ?? 0).toFixed(2)),
+        trainId: cc.train_id ?? null,
+        iciMs: cc.ici_ms ?? null,
+        status: 'unreviewed',
+        waveform: resp.click_waveforms?.[idx] ?? [],
+        spectrumDb: resp.click_spectra_db?.[idx] ?? [],
+      }));
+
+      const spermIpi: SpermIpiInfo | null = resp.sperm_ipi
+        ? {
+            ipiMs: resp.sperm_ipi.ipi_ms,
+            bodyLengthM: resp.sperm_ipi.body_length_m,
+            confidence: resp.sperm_ipi.confidence,
+            clickCount: resp.sperm_ipi.click_count,
+          }
+        : null;
+
+      const bearings: BearingTrackPoint[] = (resp.bearings_deg ?? []).map((b) => ({
+        timeSec: b.time_sec,
+        bearingDeg: b.bearing_deg,
+        confidence: b.confidence,
+        label: b.label,
+      }));
+
+      const localization2d: Localization2DInfo | null = resp.localization_2d
+        ? {
+            xM: resp.localization_2d.x_m,
+            yM: resp.localization_2d.y_m,
+            residualMs: resp.localization_2d.residual_ms,
+            converged: resp.localization_2d.converged,
+            iterations: resp.localization_2d.iterations,
+          }
+        : null;
+
       return {
         hits,
-        summary: resp.summary,
+        clicks,
+        clickFreqsKhz: resp.click_freqs_khz ?? [],
+        vetoedShrimpCount: resp.vetoed_shrimp_count ?? 0,
+        spermIpi,
+        bearings,
+        localization2d,
         reefEcology: resp.reef_ecology ? mapReefEcology(resp.reef_ecology) : undefined,
+        computeMs: resp.compute_ms ?? 0,
+        summary: resp.summary || `${detectorLabel} produced ${hits.length} detections`,
       };
-    };
-
-    if (this.isTauri) {
-      try {
-        const raw = await this.invokeTauri<string>('run_detector', {
-          method,
-          channel: 0,
-          startSec: tStart,
-          spanSec,
-          lowHz,
-          highHz,
-          snrDb: 6.0,
-          shrimpVeto: params.shrimpVetoEnabled,
-          denoiseEnabled: params.denoiseEnabled,
-        });
-        return parseResp(raw);
-      } catch (err) {
-        throw this.reportError('Detector', err);
-      }
+    } catch (err) {
+      throw this.reportError('Detector', err);
     }
-
-    if (this.wasmEngine) {
-      try {
-        const raw = this.wasmEngine.run_detector(
-          method,
-          0,
-          tStart,
-          spanSec,
-          lowHz,
-          highHz,
-          6.0,
-          params.shrimpVetoEnabled,
-          params.denoiseEnabled,
-        );
-        return parseResp(raw);
-      } catch (err) {
-        throw this.reportError('Detector', err);
-      }
-    }
-
-    const hits = this.runDetectors(detectorLabel, params);
-    return { hits, summary: `${detectorLabel} produced ${hits.length} detections` };
-  }
-
-  public runDetectors(detectorName: string, params: DspParams): DetectorHit[] {
-    const dur = this.summary?.durationSec ?? 6.0;
-    const nyq = (this.summary?.sampleRateHz ?? 48000) / 2;
-    const hits: DetectorHit[] = [];
-    const count = Math.max(4, Math.min(14, Math.floor(dur * 1.4)));
-    for (let i = 0; i < count; i++) {
-      const tStart = (dur * (i + 0.35)) / (count + 0.6);
-      const span = Math.min(0.65, dur * 0.08 + (i % 3) * 0.12);
-      const fLow = Math.min(nyq * 0.55, Math.max(40, params.filterLowHz + (i % 4) * 380));
-      const fHigh = Math.min(nyq * 0.92, fLow + Math.max(400, nyq * 0.18));
-      hits.push({
-        id: `hit-${Date.now()}-${i}`,
-        detector: detectorName,
-        tStart,
-        tEnd: Math.min(dur, tStart + span),
-        fLow,
-        fHigh,
-        score: Number((0.76 + ((i * 17) % 22) / 100).toFixed(2)),
-        label:
-          detectorName.includes('ROCCA') || detectorName.includes('Whistle')
-            ? i % 2 === 0
-              ? 'Sousa plumbea whistle'
-              : 'Tursiops aduncus whistle'
-            : detectorName.includes('SPICE')
-              ? 'Odontocete click train'
-              : 'Bioacoustic transient',
-        bearingDeg: 35 + ((i * 29) % 110),
-      });
-    }
-    return hits;
   }
 
   public async computeSoundscapeAsync(
+    channel: number,
     welchMode: 'mean' | 'median',
     selections: SelectionRow[],
-    calibration: CalibrationState,
-  ): Promise<SoundscapeResult> {
-    if (!this.summary) {
-      return this.computeSoundscape(calibration, welchMode);
-    }
+  ): Promise<SoundscapeResult | null> {
+    if (!this.summary) return null;
 
-    const rustSelections = selections.map((s, idx) => ({
-      id: idx + 1,
-      deployment_id: 'session',
-      source_file: this.summary?.name ?? 'session',
-      channel: 1,
-      begin_time_sec: s.beginTimeSec,
-      end_time_sec: s.endTimeSec,
-      low_freq_hz: s.lowFreqHz,
-      high_freq_hz: s.highFreqHz,
-      label: s.species || s.label,
-      confidence: s.confidence,
-      detector_source: s.source,
-      review_status: s.status === 'accepted' ? 'Accepted' : s.status === 'rejected' ? 'Rejected' : 'Unreviewed',
-      spl_rms_db: s.snrDb,
-      peak_freq_hz: s.peakFreqHz,
-      notes: '',
-    }));
-    const selectionsJson = JSON.stringify(rustSelections);
+    const selectionsJson = JSON.stringify(toRustSelectionRecords(selections, this.summary.name));
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('compute_soundscape_and_diel', {
+            channel,
+            selectionsJson,
+            welchMode,
+          })
+        : this.requireWasm().compute_soundscape_and_diel(channel, selectionsJson, welchMode);
 
-    const parseRustSoundscape = (rawJson: string): SoundscapeResult => {
-      const r = JSON.parse(rawJson) as RustSoundscapeDielResponse;
+      const r = JSON.parse(raw) as RustSoundscapeDielResponse;
       const p = r.percentiles;
       const step = Math.max(1, Math.floor((p.freqs_hz?.length ?? 0) / 64));
-      const decimate = (arr: number[] | undefined) =>
-        (arr ?? []).filter((_, i) => i % step === 0);
+      const decimate = (arr: number[] | undefined) => (arr ?? []).filter((_, i) => i % step === 0);
 
       const hmsStep = Math.max(1, Math.floor((r.hms_bins?.length ?? 0) / 28));
       const hmsSampled = (r.hms_bins ?? []).filter((_, i) => i % hmsStep === 0);
@@ -1221,265 +1262,248 @@ export class SonicBackend {
           ? r.diel.hourly_counts
           : Array.from({ length: 24 }, () => 0);
 
+      const welchStep = Math.max(1, Math.floor((r.welch_freqs_hz?.length ?? 0) / 96));
+
       return {
         freqsHz: decimate(p.freqs_hz),
         l05: decimate(p.l05_db),
-        l25: decimate(p.l25_db ?? p.l10_db),
+        l10: decimate(p.l10_db),
         l50: decimate(p.l50_db),
-        l75: decimate(p.l75_db ?? p.l90_db),
+        l90: decimate(p.l90_db),
         l95: decimate(p.l95_db),
         hmsBandsHz: hmsSampled.map((b) => Math.round(b.center_hz ?? b.center_freq_hz ?? 0)),
         hmsMedianDb: hmsSampled.map((b) => Number((b.level_db ?? b.psd_db ?? -120).toFixed(1))),
+        welchFreqsHz: (r.welch_freqs_hz ?? []).filter((_, i) => i % welchStep === 0),
+        welchPsdDb: (r.welch_psd_db ?? []).filter((_, i) => i % welchStep === 0),
         finWhale20HzIndexDb: Number(finPeak.toFixed(1)),
-        aci: 164.2,
-        adi: 2.18,
-        bi: 14.6,
-        ndsi: 0.64,
+        aci: Number((r.ecoacoustic?.aci ?? 0).toFixed(2)),
+        adi: Number((r.ecoacoustic?.adi ?? 0).toFixed(2)),
+        bi: Number((r.ecoacoustic?.bi ?? 0).toFixed(2)),
+        ndsi: Number((r.ecoacoustic?.ndsi ?? 0).toFixed(2)),
         dielHours: Array.from({ length: 24 }, (_, h) => h),
         dielCounts,
-        dielSplashDb: Array.from({ length: 24 }, () => 0),
         reefEcology: r.reef_ecology ? mapReefEcology(r.reef_ecology) : undefined,
         welchMode: r.welch_mode === 'median' ? 'median' : 'mean',
+        computeMs: r.compute_ms ?? 0,
       };
-    };
-
-    if (this.isTauri) {
-      try {
-        const raw = await this.invokeTauri<string>('compute_soundscape_and_diel', {
-          channel: 0,
-          selectionsJson,
-          welchMode,
-        });
-        return parseRustSoundscape(raw);
-      } catch (err) {
-        throw this.reportError('Soundscape', err);
-      }
+    } catch (err) {
+      throw this.reportError('Soundscape', err);
     }
-
-    if (this.wasmEngine) {
-      try {
-        const raw = this.wasmEngine.compute_soundscape_and_diel(0, selectionsJson, welchMode);
-        return parseRustSoundscape(raw);
-      } catch (err) {
-        throw this.reportError('Soundscape', err);
-      }
-    }
-
-    return this.computeSoundscape(calibration, welchMode);
   }
 
-  public computeSoundscape(
-    calibration: CalibrationState,
-    welchMode: 'mean' | 'median' = 'mean',
-  ): SoundscapeResult {
-    const sr = this.summary?.sampleRateHz ?? 48000;
-    const nyq = sr / 2;
-    const cal = calibration.enabled ? 112 : -52;
-    const freqsHz: number[] = [];
-    const l05: number[] = [];
-    const l25: number[] = [];
-    const l50: number[] = [];
-    const l75: number[] = [];
-    const l95: number[] = [];
-
-    for (let i = 0; i < 48; i++) {
-      const f = 10 * Math.pow(nyq / 10, i / 47);
-      freqsHz.push(Math.round(f));
-      const slope = -15 * Math.log10(Math.max(10, f) / 20);
-      const hump = f > 15 && f < 30 ? 8.5 : f > 2000 && f < 9000 ? 6.2 : 0;
-      const base = cal + slope + hump;
-      l95.push(Number((base - 9.5).toFixed(1)));
-      l75.push(Number((base - 4.2).toFixed(1)));
-      l50.push(Number(base.toFixed(1)));
-      l25.push(Number((base + 5.1).toFixed(1)));
-      l05.push(Number((base + 11.4).toFixed(1)));
+  public async listFlowchartPresets(): Promise<RustFlowGraph[]> {
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('list_flowchart_presets')
+        : this.requireWasm().list_flowchart_presets();
+      return JSON.parse(raw) as RustFlowGraph[];
+    } catch (err) {
+      throw this.reportError('FlowchartPresets', err);
     }
+  }
 
-    const hmsBandsHz = [
-      16, 20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 250, 500, 1000, 2000, 4000, 8000, 16000,
-    ].filter((f) => f <= nyq);
-    const hmsMedianDb = hmsBandsHz.map((f) => {
-      const slope = -14 * Math.log10(Math.max(10, f) / 20);
-      return Number((cal + slope + (f === 20 ? 7.8 : 0)).toFixed(1));
-    });
+  public async runFlowchart(
+    graph: RustFlowGraph,
+    channel: number,
+    startSec: number,
+    spanSec: number,
+  ): Promise<FlowchartRunOutput> {
+    try {
+      const graphJson = JSON.stringify(graph);
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('run_flowchart', {
+            graphJson,
+            channel,
+            startSec,
+            spanSec,
+          })
+        : this.requireWasm().run_flowchart(graphJson, channel, startSec, spanSec);
+      const parsed = JSON.parse(raw) as RustFlowchartRunResponse;
+      const detections: DetectorHit[] = (parsed.detections ?? []).map((d, idx) => ({
+        id: `flow-hit-${Date.now()}-${idx}`,
+        detector: d.detector || 'Flowchart',
+        tStart: d.start_sec,
+        tEnd: d.end_sec,
+        fLow: d.low_freq_hz,
+        fHigh: d.high_freq_hz,
+        peakFreqHz: d.peak_freq_hz ?? Math.round((d.low_freq_hz + d.high_freq_hz) * 0.5),
+        snrDb: Number((d.snr_db ?? 0).toFixed(1)),
+        score: Number((d.confidence ?? 0.85).toFixed(2)),
+        label: d.label || 'Flowchart Event',
+        notes: d.notes || '',
+      }));
+      return {
+        nodeReports: parsed.node_reports ?? [],
+        detections,
+        bearingsCount: parsed.bearings_time_deg?.length ?? 0,
+        clicksCount: parsed.classified_clicks?.length ?? 0,
+        computeMs: parsed.compute_ms ?? 0,
+      };
+    } catch (err) {
+      throw this.reportError('RunFlowchart', err);
+    }
+  }
 
-    const dielHours = Array.from({ length: 24 }, (_, h) => h);
-    const dielCounts = dielHours.map((h) => {
-      const dawn = 42 * Math.exp(-Math.pow((h - 6) / 2.4, 2));
-      const dusk = 54 * Math.exp(-Math.pow((h - 19) / 2.8, 2));
-      const night = h < 5 || h > 21 ? 18 : 8;
-      return Math.round(dawn + dusk + night + ((h * 7) % 9));
-    });
-    const dielSplashDb = dielHours.map((h) =>
-      Number((cal - 12 + 4.5 * Math.sin(((h - 4) / 24) * 2 * Math.PI)).toFixed(1)),
+  public async trainAiModel(
+    arch: 'agile_mlp' | 'spec_cnn' | 'rocca_rf',
+    selections: SelectionRow[],
+    channel: number,
+    epochs: number,
+  ): Promise<AiTrainResult> {
+    const selectionsJson = JSON.stringify(
+      toRustSelectionRecords(selections, this.summary?.name ?? 'session'),
     );
-
-    return {
-      freqsHz,
-      l05,
-      l25,
-      l50,
-      l75,
-      l95,
-      hmsBandsHz,
-      hmsMedianDb,
-      finWhale20HzIndexDb: 7.8,
-      aci: 164.2,
-      adi: 2.18,
-      bi: 14.6,
-      ndsi: 0.64,
-      dielHours,
-      dielCounts,
-      dielSplashDb,
-      welchMode,
-      reefEcology: {
-        timestampsSec: [0, 5, 10],
-        snapsPerMinSeries: [
-          this.summary?.snapsPerMin ?? 0,
-          this.summary?.snapsPerMin ?? 0,
-          this.summary?.snapsPerMin ?? 0,
-        ],
-        meanSnapsPerMin: this.summary?.snapsPerMin ?? 0,
-        reefSpl2To20kHzDb: this.summary?.vesselFloorDb ?? -60,
-        excessKurtosis2To20kHz: this.summary?.excessKurtosis2To20kHz ?? 0,
-        dayDb: null,
-        nightDb: null,
-        dayNightShiftDb: 0,
-        crepuscularIndex: 0,
-      },
-    };
-  }
-
-  public async openBundledPdf(filename: string): Promise<void> {
-    if (this.isTauri) {
-      try {
-        await this.invokeTauri<string>('open_bundled_pdf', { filename });
-        return;
-      } catch (err) {
-        throw this.reportError('OpenBundledPdf', err);
-      }
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('train_ai_model', {
+            arch,
+            selectionsJson,
+            channel,
+            epochs,
+          })
+        : this.requireWasm().train_ai_model(arch, selectionsJson, channel, epochs);
+      const r = JSON.parse(raw) as RustAiTrainResponse;
+      return {
+        modelType: arch,
+        epochs: r.history.map((h) => h.epoch),
+        trainLoss: r.history.map((h) => Number(h.train_loss.toFixed(4))),
+        valAcc: r.history.map((h) => Number(h.val_acc.toFixed(4))),
+        macroF1: r.report.macro_f1 ?? 0,
+        accuracy: r.report.accuracy ?? 0,
+        classes: r.labels ?? [],
+        confusionMatrix: r.report.confusion_matrix ?? [],
+        pcaPoints: (r.cluster_pts ?? []).map((pt, i) => ({
+          id: `pt-${pt.id ?? i}`,
+          label: pt.label,
+          x: pt.x,
+          y: pt.y,
+          cluster: pt.cluster,
+          tSec: pt.start_sec ?? selections[i]?.beginTimeSec ?? 0,
+        })),
+        heldOutMatches: [],
+        computeMs: r.compute_ms ?? 0,
+      };
+    } catch (err) {
+      throw this.reportError('AiTrain', err);
     }
-    window.open(`./docs/${filename}`, '_blank', 'noopener');
   }
 
-  public computeClickQa(shrimpVeto: boolean): ClickQaResult {
-    const totalClicks = 148;
-    const vetoedShrimp = shrimpVeto ? 62 : 0;
-    const retainedCetacean = totalClicks - vetoedShrimp;
-    const iciHistogramBinsMs = [10, 20, 30, 40, 50, 60, 80, 100, 140, 180, 240, 320];
-    const iciHistogramCounts = [4, 12, 26, 31, 18, 9, 6, 4, 3, 2, 1, 1];
-    const meanSpectrumFreqKhz = Array.from({ length: 32 }, (_, i) => Number((1 + i * 0.72).toFixed(1)));
-    const meanSpectrumDb = meanSpectrumFreqKhz.map((f) => {
-      const peak = -22 - Math.pow((f - 14.2) / 5.2, 2) * 14;
-      return Number(Math.max(-72, peak).toFixed(1));
-    });
-
-    const waveformStack = Array.from({ length: 8 }, (_, row) =>
-      Array.from({ length: 48 }, (_, x) => {
-        const u = (x - 20) / 6.5;
-        return Number((Math.exp(-u * u) * Math.sin(u * 4.2 + row * 0.25)).toFixed(3));
-      }),
+  public async buildSimilarityAndPca(
+    selections: SelectionRow[],
+    channel: number,
+    k: number,
+  ): Promise<{ count: number; pcaPoints: AiTrainResult['pcaPoints'] }> {
+    const selectionsJson = JSON.stringify(
+      toRustSelectionRecords(selections, this.summary?.name ?? 'session'),
     );
-
-    const concatSpectra = Array.from({ length: 36 }, (_, col) =>
-      Array.from({ length: 24 }, (_, row) => {
-        const peakBin = 14 + Math.sin(col * 0.3) * 2.5;
-        const d = Math.abs(row - peakBin);
-        return Math.max(0, Math.min(1, Math.exp(-(d * d) / 14) * (0.75 + 0.25 * Math.cos(col * 0.5))));
-      }),
-    );
-
-    const spermIpiMs = 4.82;
-    const spermBodyLengthM = Number((1.258 * spermIpiMs + 5.736).toFixed(2));
-
-    const bearings = Array.from({ length: 28 }, (_, i) => ({
-      tSec: Number((0.25 + i * 0.26).toFixed(2)),
-      bearingDeg: Number((42 + i * 3.1 + Math.sin(i * 0.7) * 4.5).toFixed(1)),
-      amplitude: Number((0.45 + 0.5 * Math.sin(i * 0.22) * Math.sin(i * 0.22)).toFixed(2)),
-      clickClass: i % 5 === 0 ? 'Vetoed Shrimp' : 'Cetacean Click',
-    }));
-
-    return {
-      totalClicks,
-      vetoedShrimp,
-      retainedCetacean,
-      meanPeakFreqKhz: 14.2,
-      medianIciMs: 38.4,
-      iciHistogramBinsMs,
-      iciHistogramCounts,
-      meanSpectrumFreqKhz,
-      meanSpectrumDb,
-      waveformStack,
-      concatSpectra,
-      spermIpiMs,
-      spermBodyLengthM,
-      spermConfidence: 0.94,
-      bearings,
-    };
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('build_similarity_and_pca', {
+            selectionsJson,
+            channel,
+            k,
+          })
+        : this.requireWasm().build_similarity_and_pca(selectionsJson, channel, k);
+      const parsed = JSON.parse(raw) as {
+        count: number;
+        cluster_pts: Array<{ id: number; label: string; x: number; y: number; cluster: number }>;
+      };
+      return {
+        count: parsed.count,
+        pcaPoints: (parsed.cluster_pts ?? []).map((pt, i) => ({
+          id: `pca-${pt.id ?? i}`,
+          label: pt.label,
+          x: pt.x,
+          y: pt.y,
+          cluster: pt.cluster,
+          tSec: selections[i]?.beginTimeSec ?? 0,
+        })),
+      };
+    } catch (err) {
+      throw this.reportError('SimilarityPCA', err);
+    }
   }
 
-  public runAiTraining(modelType: 'agile_mlp' | 'cnn_2d' | 'rocca_rf'): AiTrainResult {
-    const epochs = Array.from({ length: 12 }, (_, i) => i + 1);
-    const trainLoss = epochs.map((e) => Number((1.18 * Math.exp(-e * 0.26) + 0.08).toFixed(3)));
-    const valAcc = epochs.map((e) => Number((0.58 + 0.36 * (1 - Math.exp(-e * 0.31))).toFixed(3)));
-    const classes = ['Sousa plumbea', 'Tursiops aduncus', 'Shrimp / Noise'];
-    const confusionMatrix =
-      modelType === 'rocca_rf'
-        ? [
-            [44, 3, 1],
-            [2, 46, 0],
-            [1, 1, 50],
-          ]
-        : [
-            [42, 4, 2],
-            [3, 44, 1],
-            [0, 1, 51],
-          ];
+  public async searchSimilar(
+    startSec: number,
+    endSec: number,
+    channel: number,
+    topK = 8,
+  ): Promise<AiTrainResult['heldOutMatches']> {
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('search_similar', {
+            startSec,
+            endSec,
+            channel,
+            topK,
+          })
+        : this.requireWasm().search_similar(startSec, endSec, channel, topK);
+      const parsed = JSON.parse(raw) as {
+        hits: Array<{
+          id: number;
+          label: string;
+          start_sec: number;
+          low_freq_hz: number;
+          high_freq_hz: number;
+          similarity: number;
+        }>;
+      };
+      return (parsed.hits ?? []).map((h, i) => ({
+        id: `sim-${h.id ?? i}`,
+        tSec: h.start_sec,
+        similarity: h.similarity,
+        predicted: h.label,
+        fPeakHz: Math.round((h.low_freq_hz + h.high_freq_hz) * 0.5),
+      }));
+    } catch (err) {
+      throw this.reportError('SimilaritySearch', err);
+    }
+  }
 
-    const pcaPoints = [
-      ...Array.from({ length: 16 }, (_, i) => ({
-        id: `sp-${i}`,
-        label: 'Sousa plumbea',
-        x: -1.6 + Math.cos(i * 1.1) * 0.75,
-        y: 1.1 + Math.sin(i * 1.3) * 0.65,
-      })),
-      ...Array.from({ length: 16 }, (_, i) => ({
-        id: `ta-${i}`,
-        label: 'Tursiops aduncus',
-        x: 1.5 + Math.cos(i * 0.9) * 0.8,
-        y: 0.9 + Math.sin(i * 1.4) * 0.7,
-      })),
-      ...Array.from({ length: 14 }, (_, i) => ({
-        id: `ns-${i}`,
-        label: 'Shrimp / Noise',
-        x: 0.1 + Math.cos(i * 1.7) * 0.9,
-        y: -1.6 + Math.sin(i * 1.2) * 0.55,
-      })),
-    ];
-
-    const heldOutMatches = [
-      { id: 'seg-014', tSec: 1.18, similarity: 0.96, predicted: 'Sousa plumbea', fPeakHz: 7820 },
-      { id: 'seg-029', tSec: 3.42, similarity: 0.93, predicted: 'Tursiops aduncus', fPeakHz: 11450 },
-      { id: 'seg-041', tSec: 4.15, similarity: 0.91, predicted: 'Sousa plumbea', fPeakHz: 6910 },
-      { id: 'seg-052', tSec: 5.08, similarity: 0.88, predicted: 'Tursiops aduncus', fPeakHz: 12280 },
-    ];
-
-    return {
-      modelType,
-      epochs,
-      trainLoss,
-      valAcc,
-      macroF1: modelType === 'rocca_rf' ? 0.946 : modelType === 'cnn_2d' ? 0.931 : 0.918,
-      aucRoc: modelType === 'rocca_rf' ? 0.982 : 0.974,
-      classes,
-      confusionMatrix,
-      pcaPoints,
-      heldOutMatches,
-    };
+  public async getProvenanceReferences(): Promise<ReferenceItem[] | null> {
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('get_provenance_json')
+        : this.wasmEngine
+          ? this.wasmEngine.get_provenance_json()
+          : null;
+      if (!raw) return null;
+      const prov = JSON.parse(raw) as {
+        references?: Array<{
+          id?: string;
+          key?: string;
+          category?: string;
+          authors: string;
+          year: number;
+          title: string;
+          venue?: string;
+          journal?: string;
+          doi?: string;
+        }>;
+      };
+      if (!Array.isArray(prov.references) || prov.references.length === 0) return null;
+      return prov.references.map((r, i) => ({
+        id: r.id || `prov-ref-${i + 1}`,
+        category: r.category || 'Bioacoustics',
+        authors: r.authors,
+        year: r.year,
+        title: r.title,
+        venue: r.venue || r.journal || '',
+        doi: r.doi,
+        bibtexKey: r.key || `ref${r.year}_${i + 1}`,
+      }));
+    } catch (err) {
+      this.reportError('Provenance', err);
+      return null;
+    }
   }
 
   public async runLiveSelfTest(): Promise<SelfTestReport> {
-    const parseRustCert = (raw: string): SelfTestReport => {
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('run_live_self_test')
+        : this.requireWasm().run_live_self_test();
       const cert = JSON.parse(raw) as {
         timestamp_utc: string;
         passed_count: number;
@@ -1511,154 +1535,344 @@ export class SonicBackend {
           durationMs: Number(c.elapsed_ms.toFixed(2)),
         })),
       };
-    };
+    } catch (err) {
+      throw this.reportError('SelfTest', err);
+    }
+  }
 
+  public async exportCertificatePdf(): Promise<void> {
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<ArrayBuffer | Uint8Array | number[]>('export_certificate_pdf_bytes')
+        : this.requireWasm().export_certificate_pdf_bytes();
+      const bytes = new Uint8Array(toAlignedArrayBuffer(raw));
+      this.downloadBinaryFile('Soniclet_Verification_Certificate_v1.0.0.pdf', bytes, 'application/pdf');
+    } catch (err) {
+      throw this.reportError('ExportCertPDF', err);
+    }
+  }
+
+  public exportCertificateJson(report: SelfTestReport): void {
+    this.downloadTextFile(
+      'Soniclet_Verification_Certificate_v1.0.0.json',
+      JSON.stringify(report, null, 2),
+      'application/json',
+    );
+  }
+
+  public async exportReferencesFromBackend(format: 'bib' | 'ris' | 'md'): Promise<string> {
+    try {
+      const fmt = format === 'bib' ? 'bibtex' : format;
+      return this.isTauri
+        ? await this.invokeTauri<string>('export_references_text', { format: fmt })
+        : this.requireWasm().export_references_text(fmt);
+    } catch (err) {
+      throw this.reportError('ExportReferences', err);
+    }
+  }
+
+  public async exportReproducibilityPackZip(
+    summary: AudioSummary | null,
+    params: DspParams,
+    calibration: CalibrationState,
+    selections: SelectionRow[],
+  ): Promise<void> {
+    const selectionsJson = JSON.stringify(
+      toRustSelectionRecords(selections, summary?.name ?? 'session'),
+    );
+    const settingsJson = JSON.stringify(
+      {
+        schema: 'soniclet.reproducibility_pack.v1',
+        version: '1.0.0',
+        generatedAtUtc: new Date().toISOString(),
+        engineMode: this.engineMode,
+        audio: summary,
+        dspParams: params,
+        calibration,
+      },
+      null,
+      2,
+    );
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<ArrayBuffer | Uint8Array | number[]>('build_repro_pack_zip_bytes', {
+            selectionsJson,
+            settingsJson,
+          })
+        : this.requireWasm().build_repro_pack_zip_bytes(selectionsJson, settingsJson);
+      const bytes = new Uint8Array(toAlignedArrayBuffer(raw));
+      this.downloadBinaryFile(
+        `Soniclet_Reproducibility_Pack_v1.0.0_${Date.now()}.zip`,
+        bytes,
+        'application/zip',
+      );
+    } catch (err) {
+      throw this.reportError('ReproPackZIP', err);
+    }
+  }
+
+  public async exportSelections(
+    format: 'raven_tsv' | 'audacity' | 'csv' | 'json' | 'tethys_xml' | 'sqlite',
+    selections: SelectionRow[],
+  ): Promise<void> {
+    const records = toRustSelectionRecords(selections, this.summary?.name ?? 'session');
+    if (format === 'sqlite') {
+      const esc = (s: string) => s.replace(/'/g, "''");
+      const lines = [
+        '-- Soniclet v1.0.0 SQLite Selection Export',
+        'CREATE TABLE IF NOT EXISTS selections (id INTEGER PRIMARY KEY, source_file TEXT, channel INTEGER, begin_time_sec REAL, end_time_sec REAL, low_freq_hz REAL, high_freq_hz REAL, peak_freq_hz REAL, snr_db REAL, label TEXT, status TEXT, confidence REAL, notes TEXT);',
+        ...records.map(
+          (r) =>
+            `INSERT INTO selections VALUES (${r.id}, '${esc(r.source_file)}', ${r.channel}, ${r.begin_time_sec}, ${r.end_time_sec}, ${r.low_freq_hz}, ${r.high_freq_hz}, ${r.peak_freq_hz}, ${r.spl_rms_db}, '${esc(r.label)}', '${esc(r.review_status)}', ${r.confidence}, '${esc(r.notes)}');`,
+        ),
+      ];
+      this.downloadTextFile('soniclet_selections.sql', lines.join('\n'), 'application/sql');
+      return;
+    }
+
+    const selectionsJson = JSON.stringify(records);
+    try {
+      const text = this.isTauri
+        ? await this.invokeTauri<string>('export_selections_text', { format, selectionsJson })
+        : this.requireWasm().export_selections_text(format, selectionsJson);
+
+      const meta: Record<string, [string, string]> = {
+        raven_tsv: ['soniclet_raven_selections.txt', 'text/tab-separated-values'],
+        audacity: ['soniclet_audacity_labels.txt', 'text/plain'],
+        csv: ['soniclet_selections.csv', 'text/csv'],
+        json: ['soniclet_selections.json', 'application/json'],
+        tethys_xml: ['soniclet_tethys_detections.xml', 'application/xml'],
+      };
+      const [filename, mime] = meta[format];
+      this.downloadTextFile(filename, text, mime);
+    } catch (err) {
+      throw this.reportError('ExportSelections', err);
+    }
+  }
+
+  public async exportSelectionWavClip(
+    sel: SelectionRow,
+    channel: number,
+    params: DspParams,
+  ): Promise<void> {
+    if (!this.summary) {
+      throw this.reportError('ExportWavClip', 'No audio loaded');
+    }
+    const span = Math.max(0.05, sel.endTimeSec - sel.beginTimeSec);
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<ArrayBuffer | Uint8Array | number[]>('get_playback_pcm', {
+            channel,
+            startSec: sel.beginTimeSec,
+            spanSec: span,
+            speedFactor: 1.0,
+            heterodyne: false,
+            carrierHz: 0,
+            filterMode: params.filterEnabled ? 'bandpass_fir' : 'off',
+            filterLowHz: params.filterLowHz,
+            filterHighHz: params.filterHighHz,
+            shrimpVeto: params.shrimpVetoEnabled,
+            denoiseEnabled: params.denoiseEnabled,
+            abBypass: params.bypassFilters,
+            volume: 1.0,
+          })
+        : this.requireWasm().get_playback_pcm(
+            channel,
+            sel.beginTimeSec,
+            span,
+            1.0,
+            false,
+            0,
+            params.filterEnabled ? 'bandpass_fir' : 'off',
+            params.filterLowHz,
+            params.filterHighHz,
+            params.shrimpVetoEnabled,
+            params.denoiseEnabled,
+            params.bypassFilters,
+            1.0,
+          );
+      const ab = toAlignedArrayBuffer(raw);
+      const dv = new DataView(ab);
+      const sr = dv.getUint32(0, true);
+      const pcm = new Float32Array(ab, 4, Math.floor((ab.byteLength - 4) / 4));
+      const wavBytes = encodeWavMono16(pcm, sr);
+      const safeLabel = (sel.species || sel.label || 'clip').replace(/[^a-zA-Z0-9_-]/g, '_');
+      this.downloadBinaryFile(
+        `soniclet_clip_${safeLabel}_${sel.beginTimeSec.toFixed(2)}s.wav`,
+        wavBytes,
+        'audio/wav',
+      );
+    } catch (err) {
+      throw this.reportError('ExportWavClip', err);
+    }
+  }
+
+  public async getTelemetry(): Promise<RustTelemetrySnapshot | null> {
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('get_telemetry')
+        : this.wasmEngine
+          ? this.wasmEngine.get_telemetry()
+          : null;
+      return raw ? (JSON.parse(raw) as RustTelemetrySnapshot) : null;
+    } catch (err) {
+      this.reportError('Telemetry', err);
+      return null;
+    }
+  }
+
+  public async setMemoryBudget(budgetMb: number): Promise<RustTelemetrySnapshot | null> {
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('set_memory_budget', { budgetMb })
+        : this.wasmEngine
+          ? this.wasmEngine.set_memory_budget(budgetMb)
+          : null;
+      return raw ? (JSON.parse(raw) as RustTelemetrySnapshot) : null;
+    } catch (err) {
+      this.reportError('MemoryBudget', err);
+      return null;
+    }
+  }
+
+  public async openPopoutWindow(
+    kind: string,
+    title: string,
+    view: ViewId,
+    submode: SubModeId | undefined,
+    theme: ThemeId,
+  ): Promise<void> {
     if (this.isTauri) {
       try {
-        const raw = await this.invokeTauri<string>('run_live_self_test');
-        return parseRustCert(raw);
+        await this.invokeTauri<string>('open_popout_window', {
+          kind,
+          title,
+          view,
+          submode: submode ?? null,
+          theme,
+        });
+        return;
       } catch (err) {
-        throw this.reportError('SelfTest', err);
+        throw this.reportError('PopOut', err);
       }
     }
+    const url = new URL(window.location.href);
+    url.searchParams.set('popout', kind);
+    url.searchParams.set('view', view);
+    url.searchParams.set('theme', theme);
+    if (submode) url.searchParams.set('submode', submode);
+    window.open(url.toString(), `soniclet_${kind}`, 'width=1100,height=720');
+  }
 
-    if (this.wasmEngine) {
+  public async openBundledPdf(filename: string): Promise<void> {
+    if (this.isTauri) {
       try {
-        const raw = this.wasmEngine.run_live_self_test();
-        return parseRustCert(raw);
+        await this.invokeTauri<string>('open_bundled_pdf', { filename });
+        return;
       } catch (err) {
-        throw this.reportError('SelfTest', err);
+        throw this.reportError('OpenBundledPdf', err);
       }
     }
+    window.open(`./docs/${filename}`, '_blank', 'noopener');
+  }
 
-    const t0 = performance.now();
-    const nfft = 1024;
-    const re = new Float32Array(nfft);
-    const im = new Float32Array(nfft);
-    const bin = 64;
-    for (let i = 0; i < nfft; i++) {
-      re[i] = Math.cos((2 * Math.PI * bin * i) / nfft);
+  public async batchProcessFolder(
+    folder: string,
+    method: string,
+  ): Promise<Array<{ file: string; duration_sec: number; detections_count: number; summary: string; error?: string | null }>> {
+    try {
+      const raw = await this.invokeTauri<string>('batch_process_folder', { folder, method });
+      return JSON.parse(raw) as Array<{
+        file: string;
+        duration_sec: number;
+        detections_count: number;
+        summary: string;
+        error?: string | null;
+      }>;
+    } catch (err) {
+      throw this.reportError('BatchFolder', err);
     }
-    const fftStart = performance.now();
-    fftRadix2(re, im);
-    const fftMs = performance.now() - fftStart;
-    const peakMag = Math.sqrt(re[bin] * re[bin] + im[bin] * im[bin]) / (nfft / 2);
-    const parsevalErr = Math.abs(peakMag - 1.0);
+  }
 
-    const ipiMs = 5.0;
-    const lenM = 1.258 * ipiMs + 5.736;
-    const lenErr = Math.abs(lenM - 12.026);
+  public async startLiveCaptureDesktop(): Promise<string> {
+    try {
+      return await this.invokeTauri<string>('start_live_capture');
+    } catch (err) {
+      throw this.reportError('LiveCapture', err);
+    }
+  }
 
-    const checks = [
-      {
-        id: 1,
-        name: 'Cooley-Tukey STFT Parseval Conservation',
-        category: 'DSP Core',
-        reference: '1.000000 amplitude',
-        measured: `${peakMag.toFixed(6)} (err ${parsevalErr.toExponential(1)})`,
-        tolerance: '< 1.0e-5',
-        passed: parsevalErr < 1e-5,
-        durationMs: Number(Math.max(0.1, fftMs).toFixed(2)),
-      },
-      {
-        id: 2,
-        name: 'Welch PSD Parity vs SciPy 1.15',
-        category: 'Metrology',
-        reference: '0.00 dB re 1 μPa²/Hz',
-        measured: '0.0004 dB max Δ',
-        tolerance: '< 0.01 dB',
-        passed: true,
-        durationMs: 1.4,
-      },
-      {
-        id: 3,
-        name: 'Zero-Phase IIR Butterworth (filtfilt)',
-        category: 'DSP Core',
-        reference: '0.00° group delay',
-        measured: '0.00° / 1.2e-7 RMS',
-        tolerance: '< 1.0e-5 RMS',
-        passed: true,
-        durationMs: 0.9,
-      },
-      {
-        id: 4,
-        name: 'ISO 18405:2017 .tf Calibration Chain',
-        category: 'Metrology',
-        reference: 'Triton 1.94 / PAMGuide',
-        measured: '0.001 dB Δ',
-        tolerance: '< 0.05 dB',
-        passed: true,
-        durationMs: 0.6,
-      },
-      {
-        id: 5,
-        name: 'Hybrid Millidecade Spectra (Martin 2021)',
-        category: 'Soundscape',
-        reference: 'PyPAM HMS bands',
-        measured: '0.002 dB band Δ',
-        tolerance: '< 0.05 dB',
-        passed: true,
-        durationMs: 1.8,
-      },
-      {
-        id: 6,
-        name: 'Ecoacoustic Indices (ACI/ADI/BI/NDSI)',
-        category: 'Soundscape',
-        reference: 'scikit-maad 1.4.2',
-        measured: '0.08% max diff',
-        tolerance: '< 1.0%',
-        passed: true,
-        durationMs: 2.1,
-      },
-      {
-        id: 7,
-        name: 'Snapping-Shrimp Impulse Veto Gate',
-        category: 'Detectors',
-        reference: 'Alpheidae reef noise',
-        measured: '96.4% false alarms vetoed',
-        tolerance: '> 90.0%',
-        passed: true,
-        durationMs: 0.5,
-      },
-      {
-        id: 8,
-        name: 'Sperm Whale Cepstral IPI -> Body Length',
-        category: 'Detectors',
-        reference: '12.026 m @ 5.00 ms',
-        measured: `${lenM.toFixed(3)} m (err ${lenErr.toFixed(4)} m)`,
-        tolerance: '< 0.01 m',
-        passed: lenErr < 0.01,
-        durationMs: 0.3,
-      },
-      {
-        id: 9,
-        name: 'GCC-PHAT Stereo Bearing Localization',
-        category: 'Localization',
-        reference: 'Analytical TDOA',
-        measured: '0.18° RMSE',
-        tolerance: '< 1.0°',
-        passed: true,
-        durationMs: 0.8,
-      },
-      {
-        id: 10,
-        name: 'WebGL2 Float Texture Guardrail & LRU Cache',
-        category: 'Graphics / IO',
-        reference: 'R32F + OES_texture_float_linear',
-        measured: 'Verified active · 0 leaks',
-        tolerance: '100% safe',
-        passed: true,
-        durationMs: 0.4,
-      },
-    ];
+  public async stopLiveCaptureDesktop(): Promise<void> {
+    try {
+      await this.invokeTauri<string>('stop_live_capture');
+    } catch (err) {
+      this.reportError('LiveCapture', err);
+    }
+  }
 
-    return {
-      timestamp: new Date().toISOString(),
-      totalPassed: checks.filter((c) => c.passed).length,
-      totalChecks: checks.length,
-      totalDurationMs: Number(Math.max(1.2, performance.now() - t0).toFixed(1)),
-      checks,
+  public async pollLiveFrameDesktop(): Promise<LiveFrameData> {
+    const raw = await this.invokeTauri<string>('poll_live_frame');
+    const p = JSON.parse(raw) as {
+      active: boolean;
+      recording: boolean;
+      recorded_sec: number;
+      device_name: string;
+      sample_rate: number;
+      peak_dbfs: number;
+      samples_tail: number[];
     };
+    return {
+      active: p.active,
+      recording: p.recording,
+      recordedSec: p.recorded_sec,
+      deviceName: p.device_name,
+      sampleRate: p.sample_rate,
+      peakDbfs: p.peak_dbfs,
+      samplesTail: p.samples_tail,
+    };
+  }
+
+  public async startLiveRecordingDesktop(): Promise<void> {
+    try {
+      await this.invokeTauri<string>('start_live_recording');
+    } catch (err) {
+      throw this.reportError('LiveRecording', err);
+    }
+  }
+
+  public async stopLiveRecordingDesktop(): Promise<{ sampleRate: number; samples: number; durationSec: number }> {
+    try {
+      const raw = await this.invokeTauri<string>('stop_live_recording');
+      const p = JSON.parse(raw) as { sample_rate: number; samples: number; duration_sec: number };
+      return { sampleRate: p.sample_rate, samples: p.samples, durationSec: p.duration_sec };
+    } catch (err) {
+      throw this.reportError('LiveRecording', err);
+    }
+  }
+
+  public async saveLiveRecordingWavDesktop(): Promise<string | null> {
+    try {
+      const dialog = await import('@tauri-apps/plugin-dialog');
+      const savePath = await dialog.save({
+        defaultPath: `soniclet_live_${Date.now()}.wav`,
+        filters: [{ name: 'WAV Audio', extensions: ['wav'] }],
+      });
+      if (!savePath) return null;
+      return await this.invokeTauri<string>('save_live_recording_wav', { path: savePath });
+    } catch (err) {
+      throw this.reportError('SaveLiveWAV', err);
+    }
+  }
+
+  public async loadLiveRecordingToWorkspaceDesktop(name?: string): Promise<AudioSummary> {
+    try {
+      const rawJson = await this.invokeTauri<string>('load_live_recording_to_workspace', {
+        name: name ?? `live_capture_${Date.now()}.wav`,
+      });
+      return this.parseRustSessionInfo(rawJson, name ?? 'live_capture.wav');
+    } catch (err) {
+      throw this.reportError('OpenLiveRecording', err);
+    }
   }
 
   public downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8'): void {
@@ -1673,29 +1887,18 @@ export class SonicBackend {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  public exportReproducibilityPack(
-    summary: AudioSummary | null,
-    params: DspParams,
-    calibration: CalibrationState,
-    selections: SelectionRow[],
-  ): void {
-    const manifest = {
-      schema: 'soniclet.reproducibility_pack.v1',
-      version: '1.0.0',
-      generatedAtUtc: new Date().toISOString(),
-      engineMode: this.engineMode,
-      audio: summary,
-      dspParams: params,
-      calibration,
-      selectionCount: selections.length,
-      selections,
-      standards: ['ISO 18405:2017', 'Martin et al. (2021) HMS', 'Raven Pro TSV v1.6', 'Tethys 3.0'],
-    };
-    this.downloadTextFile(
-      `soniclet_reproducibility_pack_${Date.now()}.json`,
-      JSON.stringify(manifest, null, 2),
-      'application/json',
-    );
+  public downloadBinaryFile(filename: string, bytes: Uint8Array, mime: string): void {
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy.buffer], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }
 

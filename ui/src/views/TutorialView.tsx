@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
-import { BookOpen, Download, FileText, Search } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { BookOpen, Download, ExternalLink, FileText, Search } from 'lucide-react';
+import { sonicBackend } from '../backend/SonicBackend';
 import { TUTORIAL_CHAPTERS } from '../data/presets';
 
 const PDF_DOCS = [
@@ -8,11 +9,19 @@ const PDF_DOCS = [
   { file: 'Engineering_Chronicle.pdf', label: 'Engineering Chronicle (PDF)' },
 ];
 
-export const TutorialView: React.FC<{ initialPdf?: string }> = ({ initialPdf = 'Tutorial.pdf' }) => {
-  const [mode, setMode] = useState<'guide' | 'pdf'>('guide');
+export const TutorialView: React.FC<{
+  initialPdf?: string;
+  initialMode?: 'guide' | 'pdf';
+}> = ({ initialPdf = 'Tutorial.pdf', initialMode = 'guide' }) => {
+  const [mode, setMode] = useState<'guide' | 'pdf'>(initialMode);
   const [activeChapterId, setActiveChapterId] = useState(TUTORIAL_CHAPTERS[0].id);
   const [query, setQuery] = useState('');
   const [activePdf, setActivePdf] = useState(initialPdf);
+
+  useEffect(() => {
+    setActivePdf(initialPdf);
+    setMode(initialMode);
+  }, [initialPdf, initialMode]);
 
   const filteredChapters = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -31,7 +40,7 @@ export const TutorialView: React.FC<{ initialPdf?: string }> = ({ initialPdf = '
   return (
     <div className="w-full h-full flex flex-col overflow-hidden bg-[var(--bg-app)]">
       {/* Top Bar */}
-      <div className="h-10 shrink-0 px-4 border-b border-[var(--border)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2">
+      <div className="min-h-10 shrink-0 px-4 py-1 border-b border-[var(--border)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -59,7 +68,7 @@ export const TutorialView: React.FC<{ initialPdf?: string }> = ({ initialPdf = '
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
           {PDF_DOCS.map((doc) => (
             <button
               key={doc.file}
@@ -77,6 +86,15 @@ export const TutorialView: React.FC<{ initialPdf?: string }> = ({ initialPdf = '
               {doc.file.replace('.pdf', '').replace(/_/g, ' ')}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => void sonicBackend.openBundledPdf(activePdf)}
+            className="px-2 py-1 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] hover:border-[var(--accent)] text-[11px] text-[var(--text-primary)] flex items-center gap-1"
+            title="Open PDF in System Reader"
+          >
+            <ExternalLink className="w-3 h-3 text-[var(--accent)]" />
+            Open External
+          </button>
           <a
             href={`./docs/${activePdf}`}
             download={activePdf}
@@ -165,6 +183,7 @@ export const TutorialView: React.FC<{ initialPdf?: string }> = ({ initialPdf = '
       ) : (
         <div className="flex-1 min-h-0 flex flex-col">
           <iframe
+            key={activePdf}
             title={activePdf}
             src={`./docs/${activePdf}`}
             className="w-full h-full border-0 bg-[var(--bg-app)]"

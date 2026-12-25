@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import type { WaveformData } from '../types/soniclet';
 
 interface WaveformStripProps {
@@ -6,6 +6,7 @@ interface WaveformStripProps {
   playheadSec: number;
   onSeek: (sec: number) => void;
   height?: number;
+  fullHeight?: boolean;
 }
 
 export const WaveformStrip: React.FC<WaveformStripProps> = ({
@@ -13,10 +14,11 @@ export const WaveformStrip: React.FC<WaveformStripProps> = ({
   playheadSec,
   onSeek,
   height = 54,
+  fullHeight = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  useEffect(() => {
+  const draw = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -33,6 +35,7 @@ export const WaveformStrip: React.FC<WaveformStripProps> = ({
     const bg = styles.getPropertyValue('--canvas-bg').trim() || '#070A0F';
     const accent = styles.getPropertyValue('--accent').trim() || '#38BDF8';
     const border = styles.getPropertyValue('--border').trim() || '#232C3D';
+    const muted = styles.getPropertyValue('--text-muted').trim() || '#94A3B8';
 
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
@@ -53,16 +56,17 @@ export const WaveformStrip: React.FC<WaveformStripProps> = ({
         if (a > peak) peak = a;
       }
 
-      // Peak envelope
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.32)';
+      ctx.save();
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = muted;
       for (let i = 0; i < n; i++) {
         const x = (i / n) * w;
         const yTop = mid - (waveform.max[i] / peak) * (mid - 4);
         const yBot = mid - (waveform.min[i] / peak) * (mid - 4);
         ctx.fillRect(x, yTop, Math.max(1, w / n), Math.max(1, yBot - yTop));
       }
+      ctx.restore();
 
-      // RMS core
       ctx.fillStyle = accent;
       for (let i = 0; i < n; i++) {
         const x = (i / n) * w;
@@ -70,7 +74,6 @@ export const WaveformStrip: React.FC<WaveformStripProps> = ({
         ctx.fillRect(x, mid - rH, Math.max(1, w / n), Math.max(1, rH * 2));
       }
 
-      // Playhead
       const span = Math.max(1e-6, waveform.tEnd - waveform.tStart);
       const px = ((playheadSec - waveform.tStart) / span) * w;
       if (px >= 0 && px <= w) {
@@ -84,10 +87,29 @@ export const WaveformStrip: React.FC<WaveformStripProps> = ({
     }
   }, [waveform, playheadSec]);
 
+  useEffect(() => {
+    draw();
+  }, [draw]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ro = new ResizeObserver(() => draw());
+    ro.observe(canvas);
+    const mo = new MutationObserver(() => draw());
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, [draw]);
+
   return (
     <div
-      className="w-full shrink-0 border-b border-[var(--border)] flex bg-[var(--bg-surface)]"
-      style={{ height }}
+      className={`w-full border-b border-[var(--border)] flex bg-[var(--bg-surface)] ${
+        fullHeight ? 'h-full flex-1 min-h-0' : 'shrink-0'
+      }`}
+      style={fullHeight ? undefined : { height }}
     >
       <div className="w-11 shrink-0 border-r border-[var(--border)] flex items-center justify-center text-[10px] font-mono-num text-[var(--text-muted)]">
         AMP

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Waves } from 'lucide-react';
+import { Download, Loader2, Waves } from 'lucide-react';
 import { sonicBackend } from '../backend/SonicBackend';
 import type {
   AudioSummary,
@@ -11,6 +11,7 @@ import type {
 interface SoundscapeViewProps {
   calibration: CalibrationState;
   summary?: AudioSummary | null;
+  channel?: number;
   selections?: SelectionRow[];
   welchMode?: 'mean' | 'median';
   onChangeWelchMode?: (mode: 'mean' | 'median') => void;
@@ -19,20 +20,23 @@ interface SoundscapeViewProps {
 export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
   calibration,
   summary = null,
+  channel = 0,
   selections = [],
   welchMode = 'mean',
   onChangeWelchMode,
 }) => {
-  const [sc, setSc] = useState<SoundscapeResult>(() =>
-    sonicBackend.computeSoundscape(calibration, welchMode),
-  );
+  const [sc, setSc] = useState<SoundscapeResult | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    if (!summary) {
+      setSc(null);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     void sonicBackend
-      .computeSoundscapeAsync(welchMode, selections, calibration)
+      .computeSoundscapeAsync(channel, welchMode, selections)
       .then((res) => {
         if (!cancelled) {
           setSc(res);
@@ -45,13 +49,37 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [calibration, summary, selections, welchMode]);
+  }, [calibration, summary, channel, selections, welchMode]);
+
+  if (!summary) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center p-6 bg-[var(--bg-app)] text-center gap-2">
+        <Waves className="w-9 h-9 text-[var(--accent)] opacity-80" />
+        <h2 className="text-[14px] font-semibold text-[var(--text-primary)] m-0">
+          Load an Audio Recording for Soundscape &amp; Diel Ecology
+        </h2>
+        <p className="text-[12px] text-[var(--text-muted)] max-w-md m-0">
+          Open a recording or demo clip to compute real ISO 18405 L5–L95 exceedance percentiles,
+          Martin et al. (2021) Hybrid Millidecade Spectra, ACI/ADI/BI/NDSI, and Reef Snap-Rate Ecology.
+        </p>
+      </div>
+    );
+  }
+
+  if (!sc) {
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-[var(--bg-app)] text-[12px] text-[var(--text-muted)] gap-2">
+        <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
+        Computing soundscape percentiles &amp; Hybrid Millidecades in Rust…
+      </div>
+    );
+  }
 
   const allY = [...sc.l95, ...sc.l05, ...sc.hmsMedianDb].filter(Number.isFinite);
   const minDb = allY.length > 0 ? Math.min(...allY) - 4 : -100;
   const maxDb = allY.length > 0 ? Math.max(...allY) + 4 : 0;
   const mapY = (db: number) => 176 - ((db - minDb) / Math.max(1, maxDb - minDb)) * 156;
-  const mapX = (i: number, len: number) => 36 + (i / Math.max(1, len - 1)) * 410;
+  const mapX = (i: number, len: number) => 42 + (i / Math.max(1, len - 1)) * 404;
 
   const polylinePts = (arr: number[]) =>
     arr.map((v, i) => `${mapX(i, arr.length).toFixed(1)},${mapY(v).toFixed(1)}`).join(' ');
@@ -91,9 +119,9 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
             Soundscape Ecology, Hybrid Millidecades &amp; 24-Hour Diel Activity
           </h1>
           <p className="text-[12px] text-[var(--text-muted)] m-0 mt-0.5">
-            ISO 18405 empirical exceedance percentiles (L5–L95), Martin et al. (2021) Hybrid
-            Millidecade Spectra, and scikit-maad ecoacoustic indices.
-            {loading && <span className="ml-2 text-[var(--accent)]">Computing in Rust…</span>}
+            ISO 18405 empirical exceedance percentiles (L05, L10, L50, L90, L95), Martin et al.
+            (2021) HMS, and real ecoacoustic indices for <strong className="text-[var(--text-primary)]">{summary.name}</strong>.
+            {loading && <span className="ml-2 text-[var(--accent)]">Updating…</span>}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -134,13 +162,13 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
         </div>
       </div>
 
-      {/* Ecoacoustic & Fin Whale KPI Cards */}
+      {/* Real Ecoacoustic & Fin Whale KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         {[
           ['20 Hz Fin Index', `${sc.finWhale20HzIndexDb >= 0 ? '+' : ''}${sc.finWhale20HzIndexDb.toFixed(1)} dB`, '15–30 Hz excess (Širović)'],
-          ['ACI', sc.aci.toFixed(1), 'Acoustic Complexity'],
+          ['ACI', sc.aci.toFixed(2), 'Acoustic Complexity'],
           ['ADI', sc.adi.toFixed(2), 'Acoustic Diversity'],
-          ['BI', sc.bi.toFixed(1), 'Bioacoustic Index'],
+          ['BI', sc.bi.toFixed(2), 'Bioacoustic Index'],
           ['NDSI', sc.ndsi.toFixed(2), 'Biophony vs Anthrophony'],
         ].map(([k, v, sub]) => (
           <div key={k} className="p-3 rounded-md bg-[var(--bg-surface)] border border-[var(--border)]">
@@ -153,7 +181,7 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
         ))}
       </div>
 
-      {/* Reef Snap-Rate & Diel Ecology Card (Lillis et al. 2017 / Everest et al. 1948) */}
+      {/* Reef Snap-Rate & Diel Ecology Card */}
       {eco && (
         <div className="p-4 rounded-md bg-[var(--bg-surface)] border border-[var(--border)] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -232,11 +260,11 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
 
       {/* Main Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* L5-L95 Empirical Percentiles */}
+        {/* L05-L95 Empirical Percentiles */}
         <div className="p-3.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border)] space-y-2">
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-semibold text-[var(--text-primary)]">
-              Empirical Spectral Percentiles (L5, L25, L50, L75, L95)
+              Empirical Spectral Percentiles (L05, L10, L50, L90, L95)
             </span>
             <span className="font-mono-num text-[var(--text-muted)]">
               {calibration.enabled ? 'dB re 1 μPa²/Hz' : 'dBFS/Hz'}
@@ -246,21 +274,33 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
             viewBox="0 0 460 195"
             className="w-full h-48 bg-[var(--canvas-bg)] border border-[var(--border)] rounded-xs"
           >
-            <polyline fill="none" stroke="#94A3B8" strokeWidth="1" strokeDasharray="3 3" points={polylinePts(sc.l95)} />
-            <polyline fill="none" stroke="#64748B" strokeWidth="1.2" points={polylinePts(sc.l75)} />
+            {[0, 0.5, 1].map((frac) => {
+              const db = maxDb - frac * (maxDb - minDb);
+              const y = 20 + frac * 156;
+              return (
+                <g key={frac}>
+                  <line x1="42" y1={y} x2="446" y2={y} stroke="var(--border)" strokeDasharray="2 2" />
+                  <text x="36" y={y + 3} textAnchor="end" fill="var(--text-muted)" fontSize="8">
+                    {db.toFixed(0)}
+                  </text>
+                </g>
+              );
+            })}
+            <polyline fill="none" stroke="var(--chart-l95)" strokeWidth="1" strokeDasharray="3 3" points={polylinePts(sc.l95)} />
+            <polyline fill="none" stroke="var(--chart-l90)" strokeWidth="1.2" points={polylinePts(sc.l90)} />
             <polyline fill="none" stroke="var(--accent)" strokeWidth="2.2" points={polylinePts(sc.l50)} />
-            <polyline fill="none" stroke="#34D399" strokeWidth="1.2" points={polylinePts(sc.l25)} />
-            <polyline fill="none" stroke="#FBBF24" strokeWidth="1.2" strokeDasharray="4 2" points={polylinePts(sc.l05)} />
-            <text x="240" y="190" textAnchor="middle" fill="var(--text-muted)" fontSize="9">
-              Log Frequency (10 Hz – Nyquist)
+            <polyline fill="none" stroke="var(--chart-l10)" strokeWidth="1.3" points={polylinePts(sc.l10)} />
+            <polyline fill="none" stroke="var(--chart-l05)" strokeWidth="1.4" strokeDasharray="4 2" points={polylinePts(sc.l05)} />
+            <text x="244" y="190" textAnchor="middle" fill="var(--text-muted)" fontSize="9">
+              Frequency (0 – {(summary.sampleRateHz / 2000).toFixed(1)} kHz)
             </text>
           </svg>
           <div className="flex flex-wrap gap-3 text-[10px] font-mono-num text-[var(--text-muted)]">
-            <span style={{ color: '#FBBF24' }}>--- L05 (Loudest 5%)</span>
-            <span style={{ color: '#34D399' }}>— L25</span>
+            <span style={{ color: 'var(--chart-l05)' }}>--- L05 (Loudest 5%)</span>
+            <span style={{ color: 'var(--chart-l10)' }}>— L10</span>
             <span style={{ color: 'var(--accent)' }}>— L50 (Median)</span>
-            <span style={{ color: '#64748B' }}>— L75</span>
-            <span style={{ color: '#94A3B8' }}>--- L95 (Noise Floor)</span>
+            <span style={{ color: 'var(--chart-l90)' }}>— L90</span>
+            <span style={{ color: 'var(--chart-l95)' }}>--- L95 (Noise Floor)</span>
           </div>
         </div>
 
@@ -290,7 +330,7 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
                     width={barW}
                     height={Math.max(2, 176 - y)}
                     fill="var(--accent)"
-                    fillOpacity={0.78}
+                    fillOpacity={0.82}
                     rx={1.5}
                   />
                   {i % 3 === 0 && (
@@ -311,16 +351,18 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
       <div className="p-4 rounded-md bg-[var(--bg-surface)] border border-[var(--border)] space-y-2">
         <div className="flex items-center justify-between text-[11px]">
           <span className="font-semibold text-[var(--text-primary)]">
-            24-Hour Diel Vocalization Activity &amp; Dawn/Dusk Chorus Pattern
+            24-Hour Diel Vocalization Activity (From Curated &amp; Detected Selections)
           </span>
-          <span className="font-mono-num text-[var(--text-muted)]">UTC 00:00 – 23:00</span>
+          <span className="font-mono-num text-[var(--text-muted)]">
+            {selections.length} selections · UTC 00:00 – 23:00
+          </span>
         </div>
         <svg
           viewBox="0 0 720 150"
           className="w-full h-36 bg-[var(--canvas-bg)] border border-[var(--border)] rounded-xs"
         >
-          <rect x="20" y="8" width="145" height="118" fill="rgba(56,189,248,0.06)" />
-          <rect x="550" y="8" width="150" height="118" fill="rgba(56,189,248,0.06)" />
+          <rect x="20" y="8" width="145" height="118" fill="var(--accent-soft)" fillOpacity={0.35} />
+          <rect x="550" y="8" width="150" height="118" fill="var(--accent-soft)" fillOpacity={0.35} />
           {sc.dielCounts.map((cnt, h) => {
             const x = 24 + h * 28.5;
             const barH = (cnt / maxDiel) * 106;
@@ -330,7 +372,7 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
                   x={x}
                   y={124 - barH}
                   width={20}
-                  height={barH}
+                  height={Math.max(0, barH)}
                   rx={2}
                   fill={h === 6 || h === 19 ? 'var(--ok)' : 'var(--accent)'}
                   fillOpacity={0.85}

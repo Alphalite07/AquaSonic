@@ -14,12 +14,16 @@ export type ViewId =
 
 export type SubModeId =
   | 'studio'
-  | 'triton'
+  | 'ltsa'
   | 'multiline'
-  | 'raven'
-  | 'surface3d'
+  | 'mel'
   | 'wavelet'
-  | 'cepstrogram';
+  | 'cepstrogram'
+  | 'surface3d'
+  | 'waveform'
+  | 'welch'
+  | 'triton'
+  | 'raven';
 
 export type HubTabId = 1 | 2 | 3 | 4;
 
@@ -102,6 +106,7 @@ export interface DspParams {
   heterodyneHz: number;
   playbackSpeed: number;
   volume: number;
+  loopPlayback: boolean;
 }
 
 export interface CalibrationState {
@@ -110,6 +115,7 @@ export interface CalibrationState {
   preampGainDb: number;
   vPeakFullScale: number; // V_peak
   tfFileName: string | null;
+  tfText?: string | null;
   standard: 'ISO 18405:2017' | 'Triton .tf' | 'Uncalibrated (dBFS)';
 }
 
@@ -128,6 +134,8 @@ export interface SelectionRow {
   status: 'unreviewed' | 'accepted' | 'rejected';
   confidence: number;
   source: 'manual' | 'detector' | 'ai';
+  channel?: number;
+  notes?: string;
 }
 
 export interface DetectorHit {
@@ -139,7 +147,60 @@ export interface DetectorHit {
   fHigh: number;
   score: number;
   label: string;
+  peakFreqHz?: number;
+  snrDb?: number;
+  notes?: string;
   bearingDeg?: number;
+}
+
+export interface ClickQaItem {
+  id: string;
+  index: number;
+  peakTimeSec: number;
+  peakFreqKhz: number;
+  snrDb: number;
+  speciesClass: string;
+  sweepRateKhzPerMs: number;
+  trainId: number | null;
+  iciMs: number | null;
+  status: 'unreviewed' | 'accepted' | 'rejected';
+  waveform: number[];
+  spectrumDb: number[];
+}
+
+export interface SpermIpiInfo {
+  ipiMs: number;
+  bodyLengthM: number;
+  confidence: number;
+  clickCount: number;
+}
+
+export interface BearingTrackPoint {
+  timeSec: number;
+  bearingDeg: number;
+  confidence: number;
+  label: string;
+}
+
+export interface Localization2DInfo {
+  xM: number;
+  yM: number;
+  residualMs: number;
+  converged: boolean;
+  iterations: number;
+}
+
+export interface DetectorRunOutput {
+  hits: DetectorHit[];
+  clicks: ClickQaItem[];
+  clickFreqsKhz: number[];
+  vetoedShrimpCount: number;
+  spermIpi: SpermIpiInfo | null;
+  bearings: BearingTrackPoint[];
+  localization2d: Localization2DInfo | null;
+  reefEcology?: ReefSnapEcology;
+  computeMs: number;
+  summary: string;
 }
 
 export interface SpeciesPreset {
@@ -216,12 +277,14 @@ export interface ReefSnapEcology {
 export interface SoundscapeResult {
   freqsHz: number[];
   l05: number[];
-  l25: number[];
+  l10: number[];
   l50: number[];
-  l75: number[];
+  l90: number[];
   l95: number[];
   hmsBandsHz: number[];
   hmsMedianDb: number[];
+  welchFreqsHz: number[];
+  welchPsdDb: number[];
   finWhale20HzIndexDb: number;
   aci: number;
   adi: number;
@@ -229,40 +292,23 @@ export interface SoundscapeResult {
   ndsi: number;
   dielHours: number[];
   dielCounts: number[];
-  dielSplashDb: number[];
   reefEcology?: ReefSnapEcology;
-  welchMode?: 'mean' | 'median';
-}
-
-export interface ClickQaResult {
-  totalClicks: number;
-  vetoedShrimp: number;
-  retainedCetacean: number;
-  meanPeakFreqKhz: number;
-  medianIciMs: number;
-  iciHistogramBinsMs: number[];
-  iciHistogramCounts: number[];
-  meanSpectrumFreqKhz: number[];
-  meanSpectrumDb: number[];
-  waveformStack: number[][];
-  concatSpectra: number[][];
-  spermIpiMs: number;
-  spermBodyLengthM: number;
-  spermConfidence: number;
-  bearings: { tSec: number; bearingDeg: number; amplitude: number; clickClass: string }[];
+  welchMode: 'mean' | 'median';
+  computeMs: number;
 }
 
 export interface AiTrainResult {
-  modelType: 'agile_mlp' | 'cnn_2d' | 'rocca_rf';
+  modelType: 'agile_mlp' | 'spec_cnn' | 'rocca_rf';
   epochs: number[];
   trainLoss: number[];
   valAcc: number[];
   macroF1: number;
-  aucRoc: number;
+  accuracy: number;
   classes: string[];
   confusionMatrix: number[][];
-  pcaPoints: { x: number; y: number; label: string; id: string }[];
+  pcaPoints: { x: number; y: number; label: string; id: string; tSec: number; cluster: number }[];
   heldOutMatches: { id: string; tSec: number; similarity: number; predicted: string; fPeakHz: number }[];
+  computeMs: number;
 }
 
 export interface ReferenceItem {
@@ -274,4 +320,61 @@ export interface ReferenceItem {
   venue: string;
   doi?: string;
   bibtexKey: string;
+}
+
+export interface RustFlowNode {
+  id: number;
+  title: string;
+  kind: string | Record<string, Record<string, unknown>>;
+  pos: [number, number];
+  enabled: boolean;
+}
+
+export interface RustFlowEdge {
+  from_node: number;
+  to_node: number;
+}
+
+export interface RustFlowGraph {
+  name: string;
+  nodes: RustFlowNode[];
+  edges: RustFlowEdge[];
+  next_id: number;
+}
+
+export interface RustNodeRunReport {
+  node_id: number;
+  title: string;
+  elapsed_ms: number;
+  items_produced: number;
+  status: string;
+}
+
+export interface FlowchartRunOutput {
+  nodeReports: RustNodeRunReport[];
+  detections: DetectorHit[];
+  bearingsCount: number;
+  clicksCount: number;
+  computeMs: number;
+}
+
+export interface LiveFrameData {
+  active: boolean;
+  recording: boolean;
+  recordedSec: number;
+  deviceName: string;
+  sampleRate: number;
+  peakDbfs: number;
+  samplesTail: number[];
+}
+
+export interface PopoutSyncPayload {
+  summary: AudioSummary | null;
+  viewStartSec: number;
+  viewEndSec: number;
+  channel: number;
+  params: DspParams;
+  calibration: CalibrationState;
+  selections: SelectionRow[];
+  theme: ThemeId;
 }

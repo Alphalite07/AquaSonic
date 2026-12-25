@@ -503,9 +503,11 @@ const RAW_REFS: [string, string, number, string, string, string?][] = [
   ['Regional', 'Wenz, G. M.', 1962, 'Acoustic ambient noise in the ocean: Spectra and sources', 'J. Acoust. Soc. Am., 34(12), 1936–1956', '10.1121/1.1909155'],
   ['Regional', 'Hildebrand, J. A.', 2009, 'Anthropogenic and natural sources of ambient noise in the ocean', 'Marine Ecology Progress Series, 395, 5–20', '10.3354/meps08353'],
   ['Regional', 'Duarte, C. M., Chapuis, L., Collin, S. P., Costa, D. P., Devassy, R. P., Eguiluz, V. M., Erbe, C., Gordon, T. A. C., Halpern, B. S., Harding, H. R., Havlik, M. N., Meekan, M., Merchant, N. D., Miksis-Olds, J. L., Parsons, M., Predragovic, M., Radford, A. N., Radford, C. A., Simpson, S. D., Slabbekoorn, H., Staaterman, E., Van Opzeeland, I. C., Winderen, J., Zhang, X., & Juanes, F.', 2021, 'The soundscape of the Anthropocene ocean', 'Science, 371(6529), eaba4658', '10.1126/science.aba4658'],
+  ['Detection', 'Everest, F. A., Young, R. W., & Johnson, M. W.', 1948, 'Acoustical characteristics of noise produced by snapping shrimp', 'J. Acoust. Soc. Am., 20(2), 137–142', '10.1121/1.1906355'],
+  ['Ecoacoustics', 'Lillis, A., Perelman, J. N., Panyi, A., & Mooney, T. A.', 2017, 'Sound production patterns of big-clawed snapping shrimp (Alpheus spp.) are influenced by time-of-day and social context', 'J. Acoust. Soc. Am., 142(5), 3311–3320', '10.1121/1.5012751'],
 ];
 
-export const REFERENCES_65: ReferenceItem[] = RAW_REFS.map((r, i) => {
+export const REFERENCES_69: ReferenceItem[] = RAW_REFS.map((r, i) => {
   const firstAuthor = r[1].split(',')[0].replace(/[^A-Za-z0-9]/g, '').toLowerCase();
   return {
     id: `ref-${i + 1}`,
@@ -518,6 +520,8 @@ export const REFERENCES_65: ReferenceItem[] = RAW_REFS.map((r, i) => {
     bibtexKey: `${firstAuthor}${r[2]}_${i + 1}`,
   };
 });
+
+export const REFERENCES_65: ReferenceItem[] = REFERENCES_69;
 
 export function formatApa(ref: ReferenceItem): string {
   return `${ref.authors} (${ref.year}). ${ref.title}. ${ref.venue}.${ref.doi ? ` https://doi.org/${ref.doi}` : ''}`;

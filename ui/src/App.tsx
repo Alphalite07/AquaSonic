@@ -10,10 +10,13 @@ import {
   ExternalLink,
   FolderKanban,
   GitBranch,
+  HelpCircle,
   Layers,
   PanelLeft,
+  Pause,
   Play,
   Radio,
+  Repeat,
   Settings,
   ShieldCheck,
   Square,
@@ -28,6 +31,7 @@ import { DiagnosticsDrawer } from './components/DiagnosticsDrawer';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { SelectionDrawer } from './components/SelectionDrawer';
 import { SettingsModal } from './components/SettingsModal';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { DEMO_CLIPS, REGIONAL_PRESET_PACKS } from './data/presets';
 import type {
   AudioSummary,
@@ -36,6 +40,7 @@ import type {
   DiagnosticEntry,
   DspParams,
   HubTabId,
+  PopoutSyncPayload,
   SelectionRow,
   SelfTestReport,
   SpeciesPreset,
@@ -81,6 +86,7 @@ const DEFAULT_DSP: DspParams = {
   heterodyneHz: 4000,
   playbackSpeed: 1.0,
   volume: 0.85,
+  loopPlayback: false,
 };
 
 const DEFAULT_CAL: CalibrationState = {
@@ -89,8 +95,11 @@ const DEFAULT_CAL: CalibrationState = {
   preampGainDb: 20.0,
   vPeakFullScale: 1.0,
   tfFileName: null,
-  standard: 'ISO 18405:2017',
+  tfText: null,
+  standard: 'Uncalibrated (dBFS)',
 };
+
+const SPEED_OPTIONS = [0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.0, 4.0, 8.0, 16.0, 20.0];
 
 const RAIL_ITEMS: { id: ViewId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'workspace', label: 'Workspace', icon: AudioWaveform },
@@ -114,10 +123,12 @@ export const App: React.FC = () => {
   const [submode, setSubmode] = useState<SubModeId>(launchCfg.submode ?? 'studio');
   const [hubTab, setHubTab] = useState<HubTabId>(launchCfg.hubtab ?? 1);
   const [tutorialPdf, setTutorialPdf] = useState('Tutorial.pdf');
+  const [tutorialMode, setTutorialMode] = useState<'guide' | 'pdf'>('guide');
 
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [selectionDrawerOpen, setSelectionDrawerOpen] = useState(false);
   const [diagDrawerOpen, setDiagDrawerOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
@@ -130,14 +141,19 @@ export const App: React.FC = () => {
   );
 
   const [summary, setSummary] = useState<AudioSummary | null>(null);
+  const [activeChannel, setActiveChannel] = useState(0);
   const [params, setParams] = useState<DspParams>(DEFAULT_DSP);
   const [calibration, setCalibration] = useState<CalibrationState>(DEFAULT_CAL);
+  const [calVersion, setCalVersion] = useState(0);
   const [tile, setTile] = useState<SpectrogramTile | null>(null);
+  const [ltsaTile, setLtsaTile] = useState<SpectrogramTile | null>(null);
   const [waveform, setWaveform] = useState<WaveformData | null>(null);
   const [viewStartSec, setViewStartSec] = useState(0);
   const [viewEndSec, setViewEndSec] = useState(6);
   const [playheadSec, setPlayheadSec] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [detectorBusy, setDetectorBusy] = useState(false);
 
   // Selections with Undo / Redo history
   const [selections, setSelections] = useState<SelectionRow[]>([]);
@@ -149,8 +165,8 @@ export const App: React.FC = () => {
   const [selfTest, setSelfTest] = useState<SelfTestReport | null>(null);
   const [ramLimitMb, setRamLimitMb] = useState(4096);
   const [telemetry, setTelemetry] = useState<TelemetryState>({
-    dspMs: 1.4,
-    cacheUsedMb: 42,
+    dspMs: 0,
+    cacheUsedMb: 0,
     cacheLimitMb: 4096,
     engineMode: sonicBackend.engineMode,
     fps: 120,
@@ -167,6 +183,7 @@ export const App: React.FC = () => {
   const [errorBanner, setErrorBanner] = useState<{ source: string; message: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const workspaceInputRef = useRef<HTMLInputElement | null>(null);
   const autoRangeFileIdRef = useRef<string | null>(null);
 
   const logDiag = useCallback(
@@ -200,6 +217,53 @@ export const App: React.FC = () => {
       sonicBackend.onError = undefined;
     };
   }, [logDiag]);
+
+  // Multi-monitor Pop-Out live sync via BroadcastChannel
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const ch = new BroadcastChannel('soniclet-sync-v1');
+    if (launchCfg.popout) {
+      ch.onmessage = (ev: MessageEvent<PopoutSyncPayload>) => {
+        const d = ev.data;
+        if (!d) return;
+        setTheme(d.theme);
+        setParams(d.params);
+        setCalibration(d.calibration);
+        setSelections(d.selections);
+        setActiveChannel(d.channel);
+        setViewStartSec(d.viewStartSec);
+        setViewEndSec(d.viewEndSec);
+        if (d.summary) setSummary(d.summary);
+      };
+      ch.postMessage({ requestSync: true });
+      return () => ch.close();
+    }
+    ch.onmessage = (ev: MessageEvent<{ requestSync?: boolean }>) => {
+      if (ev.data?.requestSync) {
+        ch.postMessage({
+          summary,
+          viewStartSec,
+          viewEndSec,
+          channel: activeChannel,
+          params,
+          calibration,
+          selections,
+          theme,
+        } satisfies PopoutSyncPayload);
+      }
+    };
+    ch.postMessage({
+      summary,
+      viewStartSec,
+      viewEndSec,
+      channel: activeChannel,
+      params,
+      calibration,
+      selections,
+      theme,
+    } satisfies PopoutSyncPayload);
+    return () => ch.close();
+  }, [launchCfg.popout, summary, viewStartSec, viewEndSec, activeChannel, params, calibration, selections, theme]);
 
   // Auto-hide Context Inspector on wide views (Flowchart, Proof Hub, Tutorial, Welcome)
   const effectiveInspectorOpen =
@@ -243,11 +307,13 @@ export const App: React.FC = () => {
   const applyLoadedSummary = useCallback(
     (s: AudioSummary, switchView = true, note?: string) => {
       setSummary(s);
+      setActiveChannel(0);
       const initialEnd = Math.min(s.durationSec, 30.0);
       setViewStartSec(0);
       setViewEndSec(Math.max(0.05, initialEnd));
       setPlayheadSec(0);
       setIsPlaying(false);
+      setIsPaused(false);
       setHits([]);
       autoRangeFileIdRef.current = s.id;
       setErrorBanner(null);
@@ -260,6 +326,21 @@ export const App: React.FC = () => {
     [logDiag],
   );
 
+  const handleCloseFile = useCallback(async () => {
+    await sonicBackend.closeAudio();
+    setSummary(null);
+    setActiveChannel(0);
+    setTile(null);
+    setLtsaTile(null);
+    setWaveform(null);
+    setHits([]);
+    setIsPlaying(false);
+    setIsPaused(false);
+    setPlayheadSec(0);
+    setView('welcome');
+    logDiag('Closed active recording and freed audio/tile caches.');
+  }, [logDiag]);
+
   const handleLoadDemo = useCallback(
     async (demoIndex: 1 | 2 | 3, switchView = true) => {
       try {
@@ -269,11 +350,11 @@ export const App: React.FC = () => {
           switchView,
           `Loaded demo clip #${demoIndex}: ${s.name} (${s.sampleRateHz} Hz, ${s.channels}ch, ${s.durationSec.toFixed(2)}s)`,
         );
-      } catch {
-        // Already surfaced via sonicBackend.onError -> Diagnostics + errorBanner
+      } catch (err) {
+        logDiag(`Demo load failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 'Demo');
       }
     },
-    [applyLoadedSummary],
+    [applyLoadedSummary, logDiag],
   );
 
   const handleOpenLocalFile = useCallback(
@@ -281,11 +362,11 @@ export const App: React.FC = () => {
       try {
         const s = await sonicBackend.loadLocalFile(file);
         applyLoadedSummary(s, true);
-      } catch {
-        // Already surfaced via sonicBackend.onError -> Diagnostics + errorBanner
+      } catch (err) {
+        logDiag(`Local file load failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 'IO');
       }
     },
-    [applyLoadedSummary],
+    [applyLoadedSummary, logDiag],
   );
 
   const handleOpenAudioPath = useCallback(
@@ -293,11 +374,11 @@ export const App: React.FC = () => {
       try {
         const s = await sonicBackend.openAudioPath(path);
         applyLoadedSummary(s, true, `Opened native file: ${s.name} (${s.sampleRateHz} Hz, ${s.durationSec.toFixed(2)}s)`);
-      } catch {
-        // Already surfaced via sonicBackend.onError -> Diagnostics + errorBanner
+      } catch (err) {
+        logDiag(`Native file load failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 'IO');
       }
     },
-    [applyLoadedSummary],
+    [applyLoadedSummary, logDiag],
   );
 
   const handleOpenNativeDialog = useCallback(async () => {
@@ -306,10 +387,115 @@ export const App: React.FC = () => {
       if (s) {
         applyLoadedSummary(s, true, `Opened native file: ${s.name} (${s.sampleRateHz} Hz, ${s.durationSec.toFixed(2)}s)`);
       }
-    } catch {
-      // Already surfaced via sonicBackend.onError -> Diagnostics + errorBanner
+    } catch (err) {
+      logDiag(`File dialog failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 'IO');
     }
-  }, [applyLoadedSummary]);
+  }, [applyLoadedSummary, logDiag]);
+
+  const triggerOpenFile = useCallback(() => {
+    if (sonicBackend.isTauri) {
+      void handleOpenNativeDialog();
+    } else {
+      fileInputRef.current?.click();
+    }
+  }, [handleOpenNativeDialog]);
+
+  const handleChangeCalibration = useCallback(
+    (patch: Partial<CalibrationState>) => {
+      setCalibration((prev) => {
+        const next: CalibrationState = {
+          ...prev,
+          ...patch,
+          standard:
+            patch.enabled === false
+              ? 'Uncalibrated (dBFS)'
+              : patch.standard ?? (prev.tfFileName ? 'Triton .tf' : 'ISO 18405:2017'),
+        };
+        void sonicBackend
+          .setCalibration(next)
+          .then(() => {
+            setCalVersion((v) => v + 1);
+            logDiag(
+              next.enabled
+                ? `Calibration applied: ${next.standard} (Sens ${next.hydrophoneSensDb} dB, Gain ${next.preampGainDb} dB, V_pk ${next.vPeakFullScale} V)`
+                : 'Calibration set to Uncalibrated (dBFS)',
+              'info',
+              'Metrology',
+            );
+          })
+          .catch((err) => {
+            logDiag(`Calibration update failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 'Metrology');
+          });
+        return next;
+      });
+    },
+    [logDiag],
+  );
+
+  const handleLoadTfFile = useCallback(
+    (name: string, text: string) => {
+      void sonicBackend
+        .loadTfFile(name, text)
+        .then((info) => {
+          setCalibration((prev) => ({
+            ...prev,
+            enabled: true,
+            tfFileName: name,
+            tfText: text,
+            standard: 'Triton .tf',
+          }));
+          setCalVersion((v) => v + 1);
+          logDiag(
+            `Loaded Triton .tf '${name}' (${info.pointCount} pts, ${info.minHz.toFixed(0)}–${info.maxHz.toFixed(0)} Hz)`,
+            'info',
+            'Metrology',
+          );
+        })
+        .catch((err) => {
+          logDiag(`Failed to parse .tf '${name}': ${err instanceof Error ? err.message : String(err)}`, 'error', 'Metrology');
+        });
+    },
+    [logDiag],
+  );
+
+  const handleClearTfFile = useCallback(() => {
+    void sonicBackend
+      .clearCalibration()
+      .then(() => {
+        setCalibration(DEFAULT_CAL);
+        setCalVersion((v) => v + 1);
+        logDiag('Unloaded calibration curve; reverted to Uncalibrated (dBFS)', 'info', 'Metrology');
+      })
+      .catch((err) => {
+        logDiag(`Clear calibration failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 'Metrology');
+      });
+  }, [logDiag]);
+
+  const handleChangeRamLimitMb = useCallback(
+    (mb: number) => {
+      setRamLimitMb(mb);
+      void sonicBackend.setMemoryBudget(mb).then((snap) => {
+        if (snap) {
+          setTelemetry((t) => ({
+            ...t,
+            cacheUsedMb: Number(snap.cache_used_mb.toFixed(1)),
+            cacheLimitMb: snap.total_budget_mb,
+          }));
+        }
+        logDiag(`LRU cache budget updated to ${mb} MB`, 'info', 'Memory');
+      });
+    },
+    [logDiag],
+  );
+
+  const handleResetDefaults = useCallback(() => {
+    setTheme('obsidian');
+    setParams(DEFAULT_DSP);
+    setCalibration(DEFAULT_CAL);
+    handleChangeRamLimitMb(4096);
+    void sonicBackend.clearCalibration().then(() => setCalVersion((v) => v + 1));
+    logDiag('Reset all Studio Settings (Theme, DSP, Calibration, RAM Budget) to defaults.', 'info', 'Settings');
+  }, [handleChangeRamLimitMb, logDiag]);
 
   const handleRunSelfTest = useCallback(async () => {
     try {
@@ -318,8 +504,8 @@ export const App: React.FC = () => {
       setView('proof');
       setHubTab(1);
       logDiag(`Live 10-Check Self-Test: ${report.totalPassed}/${report.totalChecks} PASS in ${report.totalDurationMs} ms`);
-    } catch {
-      // Already surfaced via sonicBackend.onError -> Diagnostics + errorBanner
+    } catch (err) {
+      logDiag(`Self-test failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 'SelfTest');
     }
   }, [logDiag]);
 
@@ -355,35 +541,54 @@ export const App: React.FC = () => {
       setTelemetry((t) => ({ ...t, engineMode: sonicBackend.engineMode }));
       if (launchCfg.demo) {
         await handleLoadDemo(launchCfg.demo, !launchCfg.view);
-      } else if (!launchCfg.welcome && launchCfg.view && launchCfg.view !== 'welcome') {
+      } else if (!launchCfg.welcome && launchCfg.view && launchCfg.view !== 'welcome' && !launchCfg.popout) {
         await handleLoadDemo(1, false);
       }
       if (launchCfg.autorun) {
         try {
           const rep = await sonicBackend.runLiveSelfTest();
           setSelfTest(rep);
-        } catch {
-          // Reported via sonicBackend.onError
+        } catch (err) {
+          logDiag(`Autorun self-test failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 'SelfTest');
         }
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Recompute spectrogram tile & waveform whenever audio, viewport, or DSP settings change
+  // Recompute spectrogram tile, optional LTSA tile (for Triton 4-Panel), & waveform
   useEffect(() => {
     if (!summary) return;
     let cancelled = false;
     const dspMode =
-      submode === 'wavelet' ? 'wavelet' : submode === 'cepstrogram' ? 'cepstrogram' : 'stft';
-    void Promise.all([
-      sonicBackend.computeSpectrogramTile(viewStartSec, viewEndSec, params, calibration, dspMode),
-      sonicBackend.getWaveformAsync(viewStartSec, viewEndSec, 600),
-    ])
-      .then(([nextTile, nextWaveform]) => {
+      submode === 'wavelet'
+        ? 'wavelet'
+        : submode === 'cepstrogram'
+          ? 'cepstrogram'
+          : submode === 'ltsa'
+            ? 'ltsa'
+            : submode === 'mel'
+              ? 'mel'
+              : 'stft';
+
+    const jobs: [
+      Promise<SpectrogramTile>,
+      Promise<WaveformData>,
+      Promise<SpectrogramTile | null>,
+    ] = [
+      sonicBackend.computeSpectrogramTile(activeChannel, viewStartSec, viewEndSec, params, dspMode),
+      sonicBackend.getWaveformAsync(activeChannel, viewStartSec, viewEndSec, 600),
+      submode === 'triton'
+        ? sonicBackend.computeSpectrogramTile(activeChannel, 0, summary.durationSec, params, 'ltsa')
+        : Promise.resolve(null),
+    ];
+
+    void Promise.all(jobs)
+      .then(async ([nextTile, nextWaveform, nextLtsa]) => {
         if (cancelled) return;
         setTile(nextTile);
         setWaveform(nextWaveform);
+        if (nextLtsa) setLtsaTile(nextLtsa);
 
         // Auto-calibrate minDb / maxDb from 5th and 99th percentiles once per newly loaded file
         if (autoRangeFileIdRef.current === summary.id && nextTile.data.length > 0) {
@@ -404,24 +609,27 @@ export const App: React.FC = () => {
           }
         }
 
-        setTelemetry((t) => ({
-          ...t,
-          dspMs: Number(nextTile.computeMs.toFixed(1)),
-          cacheUsedMb: Math.min(
-            ramLimitMb,
-            Math.round(38 + (nextTile.data.byteLength / (1024 * 1024)) * 12),
-          ),
-          cacheLimitMb: ramLimitMb,
-        }));
+        const snap = await sonicBackend.getTelemetry();
+        if (!cancelled) {
+          setTelemetry((t) => ({
+            ...t,
+            dspMs: Number(nextTile.computeMs.toFixed(1)),
+            cacheUsedMb: snap ? Number(snap.cache_used_mb.toFixed(1)) : t.cacheUsedMb,
+            cacheLimitMb: snap ? snap.total_budget_mb : ramLimitMb,
+          }));
+        }
       })
-      .catch(() => {
-        // Error already reported via sonicBackend.onError -> Diagnostics + errorBanner
+      .catch((err) => {
+        if (!cancelled) {
+          logDiag(`Tile compute failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 'DSP');
+        }
       });
     return () => {
       cancelled = true;
     };
   }, [
     summary,
+    activeChannel,
     viewStartSec,
     viewEndSec,
     params.nfft,
@@ -435,12 +643,10 @@ export const App: React.FC = () => {
     params.shrimpVetoEnabled,
     params.denoiseEnabled,
     params.denoiseStrength,
-    calibration.enabled,
-    calibration.hydrophoneSensDb,
-    calibration.preampGainDb,
-    calibration.vPeakFullScale,
+    calVersion,
     submode,
     ramLimitMb,
+    logDiag,
   ]);
 
   // Playhead animation loop
@@ -463,18 +669,60 @@ export const App: React.FC = () => {
   const togglePlay = useCallback(() => {
     if (!summary) return;
     if (isPlaying) {
-      sonicBackend.stopPlayback();
+      const pos = sonicBackend.pausePlayback();
+      setPlayheadSec(pos);
       setIsPlaying(false);
-    } else {
-      const startAt = playheadSec >= summary.durationSec - 0.05 ? 0 : playheadSec;
-      sonicBackend.startPlayback(startAt, params, () => setIsPlaying(false));
+      setIsPaused(true);
+    } else if (isPaused) {
+      sonicBackend.resumePlayback();
       setIsPlaying(true);
+      setIsPaused(false);
+    } else {
+      const startAt =
+        playheadSec >= viewEndSec - 0.05 || playheadSec < viewStartSec
+          ? viewStartSec
+          : playheadSec;
+      sonicBackend.startPlayback(
+        startAt,
+        viewEndSec,
+        activeChannel,
+        params,
+        params.loopPlayback,
+        () => {
+          setIsPlaying(false);
+          setIsPaused(false);
+        },
+      );
+      setIsPlaying(true);
+      setIsPaused(false);
     }
-  }, [summary, isPlaying, playheadSec, params]);
+  }, [summary, isPlaying, isPaused, playheadSec, viewStartSec, viewEndSec, activeChannel, params]);
+
+  const handlePlayRange = useCallback(
+    (startSec: number, endSec: number) => {
+      if (!summary) return;
+      setPlayheadSec(startSec);
+      sonicBackend.startPlayback(
+        startSec,
+        endSec,
+        activeChannel,
+        params,
+        false,
+        () => {
+          setIsPlaying(false);
+          setIsPaused(false);
+        },
+      );
+      setIsPlaying(true);
+      setIsPaused(false);
+    },
+    [summary, activeChannel, params],
+  );
 
   const handleStop = useCallback(() => {
     sonicBackend.stopPlayback();
     setIsPlaying(false);
+    setIsPaused(false);
     setPlayheadSec(viewStartSec);
   }, [viewStartSec]);
 
@@ -494,66 +742,111 @@ export const App: React.FC = () => {
     [summary, logDiag],
   );
 
-  const handleRunQuickDetector = useCallback(() => {
-    const det = activeSpecies?.recommended_detector ?? 'WhistleMoan + ROCCA';
-    void sonicBackend
-      .runDetectorsAsync(det, viewStartSec, viewEndSec, params)
-      .then(({ hits: nextHits, summary: detSummary }) => {
-        setHits(nextHits);
-        const asRows: SelectionRow[] = nextHits.map((h) => ({
-          id: h.id,
-          beginTimeSec: Number(h.tStart.toFixed(3)),
-          endTimeSec: Number(h.tEnd.toFixed(3)),
-          lowFreqHz: Math.round(h.fLow),
-          highFreqHz: Math.round(h.fHigh),
-          peakFreqHz: Math.round((h.fLow + h.fHigh) * 0.5),
-          deltaTimeMs: Math.round((h.tEnd - h.tStart) * 1000),
-          deltaFreqHz: Math.round(h.fHigh - h.fLow),
-          snrDb: 12.8,
-          label: h.detector,
-          species: h.label,
-          status: 'unreviewed',
-          confidence: h.score,
-          source: 'detector',
-        }));
-        if (asRows.length > 0) {
-          pushSelectionHistory([...selections, ...asRows]);
-        }
-        logDiag(detSummary || `Detector "${det}" produced ${nextHits.length} candidate events.`);
-      })
-      .catch(() => {
-        // Error surfaced via sonicBackend.onError -> Diagnostics + errorBanner
-      });
-  }, [activeSpecies, viewStartSec, viewEndSec, params, pushSelectionHistory, selections, logDiag]);
+  const handleRunDetector = useCallback(
+    (detectorMethod?: string, snrDb = 6.0) => {
+      if (!summary) {
+        setErrorBanner({ source: 'Detector', message: 'Load an audio file before running a detector.' });
+        return;
+      }
+      const det = detectorMethod ?? activeSpecies?.recommended_detector ?? 'WhistleMoan + ROCCA';
+      setDetectorBusy(true);
+      void sonicBackend
+        .runDetectorsAsync(det, activeChannel, viewStartSec, viewEndSec, params, snrDb)
+        .then((res) => {
+          setHits(res.hits);
+          const asRows: SelectionRow[] = res.hits.map((h) => ({
+            id: h.id,
+            beginTimeSec: Number(h.tStart.toFixed(3)),
+            endTimeSec: Number(h.tEnd.toFixed(3)),
+            lowFreqHz: Math.round(h.fLow),
+            highFreqHz: Math.round(h.fHigh),
+            peakFreqHz: Math.round(h.peakFreqHz ?? (h.fLow + h.fHigh) * 0.5),
+            deltaTimeMs: Math.round((h.tEnd - h.tStart) * 1000),
+            deltaFreqHz: Math.round(h.fHigh - h.fLow),
+            snrDb: h.snrDb ?? 0,
+            label: h.detector,
+            species: h.label,
+            status: 'unreviewed',
+            confidence: h.score,
+            source: 'detector',
+            channel: activeChannel,
+            notes: h.notes ?? '',
+          }));
+          if (asRows.length > 0) {
+            pushSelectionHistory([...selections, ...asRows]);
+          }
+          logDiag(res.summary);
+        })
+        .catch((err) => {
+          logDiag(`Detector failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 'Detector');
+        })
+        .finally(() => {
+          setDetectorBusy(false);
+        });
+    },
+    [summary, activeSpecies, activeChannel, viewStartSec, viewEndSec, params, pushSelectionHistory, selections, logDiag],
+  );
 
-  const handleExportRaven = useCallback(() => {
-    const header =
-      'Selection\tView\tChannel\tBegin Time (s)\tEnd Time (s)\tLow Freq (Hz)\tHigh Freq (Hz)\tPeak Freq (Hz)\tAnnotation\n';
-    const body = selections
-      .map(
-        (s, i) =>
-          `${i + 1}\tSpectrogram 1\t1\t${s.beginTimeSec.toFixed(3)}\t${s.endTimeSec.toFixed(3)}\t${s.lowFreqHz}\t${s.highFreqHz}\t${s.peakFreqHz}\t${s.species}`,
-      )
-      .join('\n');
-    sonicBackend.downloadTextFile('soniclet_raven_selections.txt', header + body, 'text/tab-separated-values');
-  }, [selections]);
+  const handleAddSelection = useCallback(
+    (sel: Omit<SelectionRow, 'id'>) => {
+      const id = `sel-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const row: SelectionRow = { ...sel, id, channel: activeChannel };
+      pushSelectionHistory([...selections, row]);
+      setSelectedRowId(id);
+      if (summary) {
+        void sonicBackend
+          .computeSelectionMetrics(activeChannel, row.beginTimeSec, row.endTimeSec, row.lowFreqHz, row.highFreqHz)
+          .then(({ peakFreqHz, snrDb }) => {
+            setSelections((prev) =>
+              prev.map((s) => (s.id === id ? { ...s, peakFreqHz, snrDb } : s)),
+            );
+          })
+          .catch((err) => {
+            logDiag(`Selection metrics failed: ${err instanceof Error ? err.message : String(err)}`, 'warn', 'Metrics');
+          });
+      }
+    },
+    [activeChannel, pushSelectionHistory, selections, summary, logDiag],
+  );
 
-  const handleExportCsv = useCallback(() => {
-    const header = 'Selection,Begin_s,End_s,Low_Hz,High_Hz,Species,Status,Confidence\n';
-    const body = selections
-      .map(
-        (s, i) =>
-          `${i + 1},${s.beginTimeSec},${s.endTimeSec},${s.lowFreqHz},${s.highFreqHz},"${s.species}",${s.status},${s.confidence}`,
-      )
-      .join('\n');
-    sonicBackend.downloadTextFile('soniclet_selections.csv', header + body, 'text/csv');
-  }, [selections]);
+  const handleUpdateSelection = useCallback(
+    (id: string, patch: Partial<SelectionRow>) => {
+      pushSelectionHistory(
+        selections.map((s) => {
+          if (s.id !== id) return s;
+          const next = { ...s, ...patch };
+          next.deltaTimeMs = Math.max(1, Math.round((next.endTimeSec - next.beginTimeSec) * 1000));
+          next.deltaFreqHz = Math.max(1, Math.round(next.highFreqHz - next.lowFreqHz));
+          return next;
+        }),
+      );
+    },
+    [pushSelectionHistory, selections],
+  );
+
+  const handleJumpToTime = useCallback(
+    (tSec: number, spanSec?: number) => {
+      if (!summary) return;
+      const span = Math.min(summary.durationSec, Math.max(0.5, spanSec ?? Math.min(4, viewEndSec - viewStartSec)));
+      const s = Math.max(0, Math.min(summary.durationSec - span, tSec - span * 0.5));
+      const e = Math.min(summary.durationSec, s + span);
+      setViewStartSec(s);
+      setViewEndSec(e);
+      setPlayheadSec(tSec);
+      setView('workspace');
+    },
+    [summary, viewStartSec, viewEndSec],
+  );
 
   const handleSaveWorkspaceJson = useCallback(() => {
     const ws = {
       schema: 'soniclet.workspace.v1',
+      version: '1.0.0',
       theme,
       packId,
+      activeChannel,
+      viewStartSec,
+      viewEndSec,
       params,
       calibration,
       selections,
@@ -564,14 +857,67 @@ export const App: React.FC = () => {
       'application/json',
     );
     logDiag('Saved workspace snapshot to session.soniclet.json');
-  }, [theme, packId, params, calibration, selections, logDiag]);
+  }, [theme, packId, activeChannel, viewStartSec, viewEndSec, params, calibration, selections, logDiag]);
 
-  // Global keyboard shortcuts: Ctrl+B, Ctrl+K, Ctrl+Z, Ctrl+Y, Space, Y/N triage
+  const handleLoadWorkspaceFile = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const ws = JSON.parse(text) as {
+          theme?: ThemeId;
+          packId?: string;
+          activeChannel?: number;
+          viewStartSec?: number;
+          viewEndSec?: number;
+          params?: Partial<DspParams>;
+          calibration?: Partial<CalibrationState>;
+          selections?: SelectionRow[];
+        };
+        if (ws.theme) setTheme(ws.theme);
+        if (ws.packId) setPackId(ws.packId);
+        if (typeof ws.activeChannel === 'number') setActiveChannel(ws.activeChannel);
+        if (typeof ws.viewStartSec === 'number' && typeof ws.viewEndSec === 'number' && ws.viewEndSec > ws.viewStartSec) {
+          setViewStartSec(ws.viewStartSec);
+          setViewEndSec(ws.viewEndSec);
+        }
+        if (ws.params) setParams((p) => ({ ...p, ...ws.params }));
+        if (ws.calibration) {
+          const nextCal: CalibrationState = { ...DEFAULT_CAL, ...ws.calibration };
+          setCalibration(nextCal);
+          await sonicBackend.setCalibration(nextCal);
+          setCalVersion((v) => v + 1);
+        }
+        if (Array.isArray(ws.selections)) {
+          pushSelectionHistory(ws.selections);
+        }
+        logDiag(`Restored workspace from ${file.name} (${ws.selections?.length ?? 0} selections)`);
+      } catch (err) {
+        sonicBackend.reportError('LoadWorkspace', err);
+      }
+    },
+    [pushSelectionHistory, logDiag],
+  );
+
+  // Global keyboard shortcuts with bulletproof input/textarea/select/contentEditable guard
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inInput =
-        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+        Boolean(target) &&
+        (target!.tagName === 'INPUT' ||
+          target!.tagName === 'TEXTAREA' ||
+          target!.tagName === 'SELECT' ||
+          target!.isContentEditable);
+
+      if (e.key === 'Escape') {
+        setPaletteOpen(false);
+        setSettingsOpen(false);
+        setShortcutsOpen(false);
+        setFileMenuOpen(false);
+        setAudioPopOpen(false);
+        setPopoutMenuOpen(false);
+        return;
+      }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -583,17 +929,50 @@ export const App: React.FC = () => {
         setInspectorOpen((v) => !v);
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        triggerOpenFile();
+        return;
+      }
       if (inInput) return;
 
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && e.shiftKey) {
+        if (view !== 'flowchart') {
+          e.preventDefault();
+          handleRedo();
+        }
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        handleUndo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        handleRedo();
-      } else if (e.code === 'Space' && view === 'workspace') {
+        if (view !== 'flowchart') {
+          e.preventDefault();
+          handleUndo();
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        if (view !== 'flowchart') {
+          e.preventDefault();
+          handleRedo();
+        }
+        return;
+      }
+      if (e.code === 'Space' && view === 'workspace') {
         e.preventDefault();
         togglePlay();
+      } else if ((e.key === 'b' || e.key === 'B') && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setParams((p) => ({ ...p, bypassFilters: !p.bypassFilters }));
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedRowId && view !== 'flowchart') {
+        e.preventDefault();
+        pushSelectionHistory(selections.filter((s) => s.id !== selectedRowId));
+        setSelectedRowId(null);
       } else if ((e.key === 'y' || e.key === 'Y') && selectedRowId) {
         pushSelectionHistory(
           selections.map((s) => (s.id === selectedRowId ? { ...s, status: 'accepted' } : s)),
@@ -602,11 +981,30 @@ export const App: React.FC = () => {
         pushSelectionHistory(
           selections.map((s) => (s.id === selectedRowId ? { ...s, status: 'rejected' } : s)),
         );
+      } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && view === 'workspace' && summary) {
+        e.preventDefault();
+        const span = viewEndSec - viewStartSec;
+        const delta = span * 0.25 * (e.key === 'ArrowRight' ? 1 : -1);
+        const nextStart = Math.max(0, Math.min(summary.durationSec - span, viewStartSec + delta));
+        setViewStartSec(nextStart);
+        setViewEndSec(Math.min(summary.durationSec, nextStart + span));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo, togglePlay, view, selectedRowId, selections, pushSelectionHistory]);
+  }, [
+    handleUndo,
+    handleRedo,
+    togglePlay,
+    triggerOpenFile,
+    view,
+    selectedRowId,
+    selections,
+    pushSelectionHistory,
+    summary,
+    viewStartSec,
+    viewEndSec,
+  ]);
 
   // Command Palette items
   const commandItems: CommandItem[] = useMemo(
@@ -638,7 +1036,14 @@ export const App: React.FC = () => {
         group: 'Detector',
         label: 'Run Active Regional Detector',
         hint: activeSpecies?.recommended_detector,
-        action: handleRunQuickDetector,
+        action: () => handleRunDetector(),
+      },
+      {
+        id: 'ab-toggle',
+        group: 'DSP',
+        label: 'Toggle A/B Filter & Denoise Bypass',
+        hint: 'B',
+        action: () => setParams((p) => ({ ...p, bypassFilters: !p.bypassFilters })),
       },
       {
         id: 'selftest',
@@ -650,8 +1055,25 @@ export const App: React.FC = () => {
         id: 'repro',
         group: 'Export',
         label: 'Export Journal Reproducibility Pack (.zip)',
-        action: () => sonicBackend.exportReproducibilityPack(summary, params, calibration, selections),
+        action: () => void sonicBackend.exportReproducibilityPackZip(summary, params, calibration, selections),
       },
+      {
+        id: 'shortcuts',
+        group: 'Help',
+        label: 'Open Keyboard Shortcuts Reference',
+        hint: '?',
+        action: () => setShortcutsOpen(true),
+      },
+      ...(summary
+        ? [
+            {
+              id: 'close-file',
+              group: 'File',
+              label: 'Close Active Recording',
+              action: () => void handleCloseFile(),
+            },
+          ]
+        : []),
       ...(['obsidian', 'ocean', 'daylight', 'night'] as ThemeId[]).map((t) => ({
         id: `theme-${t}`,
         group: 'Theme',
@@ -659,15 +1081,23 @@ export const App: React.FC = () => {
         action: () => setTheme(t),
       })),
     ],
-    [activeSpecies, handleLoadDemo, handleRunQuickDetector, handleRunSelfTest, summary, params, calibration, selections],
+    [
+      activeSpecies,
+      handleLoadDemo,
+      handleRunDetector,
+      handleRunSelfTest,
+      handleCloseFile,
+      summary,
+      params,
+      calibration,
+      selections,
+    ],
   );
 
-  const openPopoutWindow = (kind: string) => {
-    const url = new URL(window.location.href);
-    url.searchParams.set('popout', kind);
-    url.searchParams.set('view', kind === 'surface3d' ? 'workspace' : kind);
-    if (kind === 'surface3d') url.searchParams.set('submode', 'surface3d');
-    window.open(url.toString(), `soniclet_${kind}`, 'width=1100,height=720');
+  const openPopout = (kind: string, label: string) => {
+    const targetView: ViewId = kind === 'surface3d' ? 'workspace' : (kind as ViewId);
+    const targetSub: SubModeId | undefined = kind === 'surface3d' ? 'surface3d' : undefined;
+    void sonicBackend.openPopoutWindow(kind, `Soniclet — ${label}`, targetView, targetSub, theme);
     setPopoutMenuOpen(false);
   };
 
@@ -688,7 +1118,7 @@ export const App: React.FC = () => {
         if (popoutMenuOpen) setPopoutMenuOpen(false);
       }}
     >
-      {/* Hidden local file input */}
+      {/* Hidden local audio & workspace file inputs */}
       <input
         ref={fileInputRef}
         type="file"
@@ -696,13 +1126,25 @@ export const App: React.FC = () => {
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
+          e.target.value = '';
           if (f) void handleOpenLocalFile(f);
+        }}
+      />
+      <input
+        ref={workspaceInputRef}
+        type="file"
+        accept=".json,.soniclet.json"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void handleLoadWorkspaceFile(f);
         }}
       />
 
       {/* 38 px Quiet Top Studio Bar */}
       <header className="h-[38px] shrink-0 px-2 border-b border-[var(--border)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 select-none z-30">
-        {/* Left Cluster: Logo + Sidebar Toggle + File Menu + Active File Pill + Regional Preset */}
+        {/* Left Cluster: Logo + Sidebar Toggle + File Menu + Active File Pill + Channel + Regional Preset */}
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
@@ -740,18 +1182,31 @@ export const App: React.FC = () => {
               <ChevronDown className="w-3 h-3 text-[var(--text-muted)]" />
             </button>
             {fileMenuOpen && (
-              <div className="absolute left-0 mt-1 w-60 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-xl py-1 text-[11.5px] z-50">
+              <div className="absolute left-0 mt-1 w-64 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-xl py-1 text-[11.5px] z-50">
                 <button
                   type="button"
                   onClick={() => {
                     setFileMenuOpen(false);
-                    if (sonicBackend.isTauri) void handleOpenNativeDialog();
-                    else fileInputRef.current?.click();
+                    triggerOpenFile();
                   }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex justify-between"
                 >
-                  Open Audio / LTSA...
+                  <span>Open Audio / LTSA...</span>
+                  <span className="text-[10px] font-mono-num text-[var(--text-muted)]">Ctrl+O</span>
                 </button>
+                {summary && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      void handleCloseFile();
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] text-[var(--err)]"
+                  >
+                    Close Active Recording
+                  </button>
+                )}
+                <div className="my-1 border-t border-[var(--border)]" />
                 <div className="px-3 py-1 text-[10px] uppercase text-[var(--text-muted)]">
                   Load Real Demo Clip
                 </div>
@@ -783,7 +1238,17 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setFileMenuOpen(false);
-                    sonicBackend.exportReproducibilityPack(summary, params, calibration, selections);
+                    workspaceInputRef.current?.click();
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
+                >
+                  Load Workspace (.soniclet.json)...
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFileMenuOpen(false);
+                    void sonicBackend.exportReproducibilityPackZip(summary, params, calibration, selections);
                   }}
                   className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] text-[var(--accent)]"
                 >
@@ -793,14 +1258,40 @@ export const App: React.FC = () => {
             )}
           </div>
 
-          {/* Active File Pill */}
+          {/* Active File Pill + Close Button */}
           {summary && (
             <span
-              className="hidden lg:inline-flex items-center px-2 py-0.5 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] text-[11px] font-mono-num text-[var(--text-secondary)] max-w-[190px] truncate"
+              className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] text-[11px] font-mono-num text-[var(--text-secondary)] max-w-[190px]"
               title={summary.name}
             >
-              {summary.name}
+              <span className="truncate">{summary.name}</span>
+              <button
+                type="button"
+                onClick={() => void handleCloseFile()}
+                aria-label="Close active recording"
+                title="Close Recording"
+                className="p-0.5 rounded-xs hover:bg-[var(--bg-hover)] hover:text-[var(--err)] text-[var(--text-muted)] shrink-0"
+              >
+                <X className="w-3 h-3" />
+              </button>
             </span>
+          )}
+
+          {/* Multi-Channel Selector */}
+          {summary && summary.channels > 1 && (
+            <select
+              value={activeChannel}
+              onChange={(e) => setActiveChannel(Number(e.target.value))}
+              aria-label="Active Audio Channel"
+              title="Switch Active Channel"
+              className="bg-[var(--bg-elevated)] border border-[var(--border)] rounded-sm px-1.5 py-0.5 font-mono-num text-[11px] text-[var(--accent)] outline-none cursor-pointer"
+            >
+              {Array.from({ length: summary.channels }, (_, ch) => (
+                <option key={ch} value={ch}>
+                  Ch {ch + 1}
+                </option>
+              ))}
+            </select>
           )}
 
           {/* Regional Preset Selector Pill */}
@@ -823,16 +1314,21 @@ export const App: React.FC = () => {
           </select>
         </div>
 
-        {/* Center Cluster: Compact Transport + A/B Bypass + Audio Popover + Timecode */}
+        {/* Center Cluster: Compact Transport + Loop + Speed + A/B Bypass + Audio Popover + Timecode */}
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={togglePlay}
             disabled={!summary}
             className="p-1.5 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] hover:border-[var(--accent)] disabled:opacity-40 text-[var(--text-primary)]"
-            title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+            title={isPlaying ? 'Pause (Space)' : isPaused ? 'Resume (Space)' : 'Play Window (Space)'}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
           >
-            <Play className={`w-3.5 h-3.5 ${isPlaying ? 'text-[var(--accent)]' : ''}`} />
+            {isPlaying ? (
+              <Pause className="w-3.5 h-3.5 text-[var(--accent)]" />
+            ) : (
+              <Play className="w-3.5 h-3.5" />
+            )}
           </button>
           <button
             type="button"
@@ -840,19 +1336,35 @@ export const App: React.FC = () => {
             disabled={!summary}
             className="p-1.5 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] hover:border-[var(--accent)] disabled:opacity-40 text-[var(--text-primary)]"
             title="Stop"
+            aria-label="Stop"
           >
             <Square className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setParams((p) => ({ ...p, loopPlayback: !p.loopPlayback }))}
+            disabled={!summary}
+            className={`p-1.5 rounded-sm border disabled:opacity-40 transition-colors ${
+              params.loopPlayback
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border)] bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            }`}
+            title="Toggle Loop Playback"
+            aria-label="Loop Playback"
+          >
+            <Repeat className="w-3.5 h-3.5" />
           </button>
 
           <select
             value={params.playbackSpeed}
             onChange={(e) => setParams((p) => ({ ...p, playbackSpeed: Number(e.target.value) }))}
             className="bg-[var(--bg-elevated)] border border-[var(--border)] rounded-sm px-1.5 py-0.5 font-mono-num text-[11px] text-[var(--text-secondary)] outline-none"
-            title="Playback Speed"
+            title="Playback Speed (0.05x – 20x)"
+            aria-label="Playback Speed"
           >
-            {[0.25, 0.5, 1.0, 1.5, 2.0].map((spd) => (
+            {SPEED_OPTIONS.map((spd) => (
               <option key={spd} value={spd}>
-                {spd.toFixed(2)}x
+                {spd < 1 ? spd.toFixed(2) : spd % 1 === 0 ? `${spd.toFixed(0)}` : spd.toFixed(1)}x
               </option>
             ))}
           </select>
@@ -863,10 +1375,10 @@ export const App: React.FC = () => {
             onClick={() => setParams((p) => ({ ...p, bypassFilters: !p.bypassFilters }))}
             className={`px-2 py-0.5 rounded-sm border text-[11px] font-mono-num transition-colors ${
               params.bypassFilters
-                ? 'border-[var(--warn)] bg-[var(--warn)]/15 text-[var(--warn)]'
+                ? 'border-[var(--warn)] bg-[var(--warn-soft)] text-[var(--warn)]'
                 : 'border-[var(--border)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
-            title="A/B Bypass Zero-Phase Filter, Shrimp Veto & Denoise"
+            title="A/B Bypass Zero-Phase Filter, Shrimp Veto & Denoise (B)"
           >
             {params.bypassFilters ? 'A/B RAW' : 'A/B FX'}
           </button>
@@ -921,7 +1433,7 @@ export const App: React.FC = () => {
                       type="range"
                       className="studio-slider"
                       min={1000}
-                      max={40000}
+                      max={90000}
                       step={500}
                       value={params.heterodyneHz}
                       onChange={(e) => setParams((p) => ({ ...p, heterodyneHz: Number(e.target.value) }))}
@@ -937,10 +1449,10 @@ export const App: React.FC = () => {
           </span>
         </div>
 
-        {/* Right Cluster: Telemetry Pill + Pop Out + Command Palette */}
+        {/* Right Cluster: Telemetry Pill + Pop Out + Shortcuts (?) + Command Palette */}
         <div className="flex items-center gap-1.5 shrink-0">
           <div className="hidden xl:flex items-center px-2 py-0.5 rounded-sm bg-[var(--bg-app)] border border-[var(--border)] font-mono-num text-[10.5px] text-[var(--text-muted)]">
-            DSP {telemetry.dspMs.toFixed(1)} ms · Cache {telemetry.cacheUsedMb} MB /{' '}
+            DSP {telemetry.dspMs.toFixed(1)} ms · Cache {telemetry.cacheUsedMb.toFixed(0)} MB /{' '}
             {(telemetry.cacheLimitMb / 1024).toFixed(0)} GB
           </div>
 
@@ -965,7 +1477,7 @@ export const App: React.FC = () => {
                   <button
                     key={k}
                     type="button"
-                    onClick={() => openPopoutWindow(k)}
+                    onClick={() => openPopout(k, label)}
                     className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
                   >
                     {label}
@@ -974,6 +1486,16 @@ export const App: React.FC = () => {
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            className="p-1.5 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] hover:border-[var(--accent)] text-[var(--text-secondary)]"
+            title="Keyboard Shortcuts (?)"
+            aria-label="Keyboard Shortcuts"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+          </button>
 
           <button
             type="button"
@@ -986,15 +1508,20 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Visible Dismissible Error Banner (Zero-Swallow-Error Policy) */}
+      {/* Theme-Safe Visible Dismissible Error Banner */}
       {errorBanner && (
         <div
           role="alert"
-          className="shrink-0 px-3 py-1.5 bg-red-950/90 border-b border-red-500/50 text-red-100 text-[11.5px] flex items-center justify-between gap-3 z-20"
+          className="shrink-0 px-3 py-1.5 border-b text-[11.5px] flex items-center justify-between gap-3 z-20"
+          style={{
+            background: 'var(--err-soft)',
+            borderColor: 'var(--err)',
+            color: 'var(--text-primary)',
+          }}
         >
           <div className="flex items-center gap-2 min-w-0">
-            <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
-            <span className="font-mono-num font-semibold text-red-300 shrink-0">
+            <AlertCircle className="w-4 h-4 shrink-0" style={{ color: 'var(--err)' }} />
+            <span className="font-mono-num font-semibold shrink-0" style={{ color: 'var(--err)' }}>
               [{errorBanner.source}]
             </span>
             <span className="truncate" title={errorBanner.message}>
@@ -1008,7 +1535,7 @@ export const App: React.FC = () => {
                 setDiagDrawerOpen(true);
                 setSelectionDrawerOpen(false);
               }}
-              className="px-2 py-0.5 rounded-xs bg-red-900/80 hover:bg-red-800 border border-red-400/40 text-[10.5px] text-red-100"
+              className="px-2 py-0.5 rounded-xs bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[10.5px] text-[var(--text-primary)]"
             >
               Open Diagnostics
             </button>
@@ -1016,7 +1543,7 @@ export const App: React.FC = () => {
               type="button"
               onClick={() => setErrorBanner(null)}
               aria-label="Dismiss error"
-              className="p-0.5 rounded-xs hover:bg-red-800/70 text-red-200"
+              className="p-0.5 rounded-xs hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -1037,13 +1564,7 @@ export const App: React.FC = () => {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => {
-                      if (item.id === 'workspace' && !summary) {
-                        void handleLoadDemo(1, true);
-                      } else {
-                        setView(item.id);
-                      }
-                    }}
+                    onClick={() => setView(item.id)}
                     title={item.label}
                     aria-label={item.label}
                     className={`w-9 h-9 rounded-md flex items-center justify-center relative transition-colors ${
@@ -1082,7 +1603,9 @@ export const App: React.FC = () => {
           activePack={activePack}
           activeSpecies={activeSpecies}
           onChangeParams={(patch) => setParams((p) => ({ ...p, ...patch }))}
-          onChangeCalibration={(patch) => setCalibration((c) => ({ ...c, ...patch }))}
+          onChangeCalibration={handleChangeCalibration}
+          onLoadTfFile={handleLoadTfFile}
+          onClearTfFile={handleClearTfFile}
           onApplySpecies={handleApplySpecies}
         />
 
@@ -1103,13 +1626,18 @@ export const App: React.FC = () => {
                 submode={submode}
                 summary={summary}
                 tile={tile}
+                ltsaTile={ltsaTile}
                 waveform={waveform}
                 params={params}
+                calibration={calibration}
+                channel={activeChannel}
                 viewStartSec={viewStartSec}
                 viewEndSec={viewEndSec}
                 playheadSec={playheadSec}
                 selections={selections}
+                selectedRowId={selectedRowId}
                 hits={hits}
+                detectorBusy={detectorBusy}
                 onChangeSubmode={setSubmode}
                 onChangeParams={(patch) => setParams((p) => ({ ...p, ...patch }))}
                 onChangeViewRange={(s, e) => {
@@ -1119,37 +1647,109 @@ export const App: React.FC = () => {
                 onSeek={(sec) => {
                   setPlayheadSec(sec);
                   if (isPlaying && summary) {
-                    sonicBackend.startPlayback(sec, params, () => setIsPlaying(false));
+                    sonicBackend.startPlayback(
+                      sec,
+                      viewEndSec,
+                      activeChannel,
+                      params,
+                      params.loopPlayback,
+                      () => {
+                        setIsPlaying(false);
+                        setIsPaused(false);
+                      },
+                    );
                   }
                 }}
-                onAddSelection={(sel) => {
-                  const row: SelectionRow = { ...sel, id: `sel-${Date.now()}` };
-                  pushSelectionHistory([...selections, row]);
-                  setSelectedRowId(row.id);
+                onAddSelection={handleAddSelection}
+                onSelectSelection={setSelectedRowId}
+                onTriageSelection={(id, status) =>
+                  pushSelectionHistory(selections.map((s) => (s.id === id ? { ...s, status } : s)))
+                }
+                onDeleteSelection={(id) => {
+                  pushSelectionHistory(selections.filter((s) => s.id !== id));
+                  if (selectedRowId === id) setSelectedRowId(null);
                 }}
-                onRunQuickDetector={handleRunQuickDetector}
-                onExportRaven={handleExportRaven}
+                onUpdateSelection={handleUpdateSelection}
+                onPlaySelection={(sel) => handlePlayRange(sel.beginTimeSec, sel.endTimeSec)}
+                onRunDetector={handleRunDetector}
+                onExportRaven={() => void sonicBackend.exportSelections('raven_tsv', selections)}
+                onLoadDemo={(idx) => void handleLoadDemo(idx)}
+                onOpenFile={triggerOpenFile}
               />
             )}
-            {view === 'flowchart' && <FlowchartView onLog={(m) => logDiag(m, 'info', 'Flowchart')} />}
+            {view === 'flowchart' && (
+              <FlowchartView
+                summary={summary}
+                channel={activeChannel}
+                viewStartSec={viewStartSec}
+                viewEndSec={viewEndSec}
+                onAddDetections={(detHits) => {
+                  setHits(detHits);
+                  const rows: SelectionRow[] = detHits.map((h) => ({
+                    id: h.id,
+                    beginTimeSec: Number(h.tStart.toFixed(3)),
+                    endTimeSec: Number(h.tEnd.toFixed(3)),
+                    lowFreqHz: Math.round(h.fLow),
+                    highFreqHz: Math.round(h.fHigh),
+                    peakFreqHz: Math.round(h.peakFreqHz ?? (h.fLow + h.fHigh) * 0.5),
+                    deltaTimeMs: Math.round((h.tEnd - h.tStart) * 1000),
+                    deltaFreqHz: Math.round(h.fHigh - h.fLow),
+                    snrDb: h.snrDb ?? 0,
+                    label: h.detector,
+                    species: h.label,
+                    status: 'unreviewed',
+                    confidence: h.score,
+                    source: 'detector',
+                    channel: activeChannel,
+                    notes: h.notes ?? '',
+                  }));
+                  if (rows.length > 0) pushSelectionHistory([...selections, ...rows]);
+                }}
+                onLog={(m, lvl) => logDiag(m, lvl ?? 'info', 'Flowchart')}
+              />
+            )}
             {view === 'clickqa' && (
               <ClickQaView
+                summary={summary}
+                channel={activeChannel}
+                params={params}
                 shrimpVetoEnabled={params.shrimpVetoEnabled}
                 onToggleShrimpVeto={(v) => setParams((p) => ({ ...p, shrimpVetoEnabled: v }))}
+                onPlayRange={handlePlayRange}
+                onPushSelections={(rows) => pushSelectionHistory([...selections, ...rows])}
+                onLog={(m) => logDiag(m, 'info', 'ClickQA')}
               />
             )}
             {view === 'soundscape' && (
               <SoundscapeView
                 calibration={calibration}
                 summary={summary}
+                channel={activeChannel}
                 selections={selections}
                 welchMode={params.welchMode}
                 onChangeWelchMode={(mode) => setParams((p) => ({ ...p, welchMode: mode }))}
               />
             )}
-            {view === 'ai' && <AiStudioView onLog={(m) => logDiag(m, 'info', 'AI Studio')} />}
-            {view === 'live' && <LiveCaptureView />}
-            {view === 'batch' && <BatchQueueView onLog={(m) => logDiag(m, 'info', 'Batch')} />}
+            {view === 'ai' && (
+              <AiStudioView
+                summary={summary}
+                channel={activeChannel}
+                selections={selections}
+                onJumpToTime={handleJumpToTime}
+                onAddSelections={(rows) => pushSelectionHistory([...selections, ...rows])}
+                onLog={(m) => logDiag(m, 'info', 'AI Studio')}
+              />
+            )}
+            {view === 'live' && (
+              <LiveCaptureView
+                onOpenRecordedFile={(f) => void handleOpenLocalFile(f)}
+                onSummaryLoaded={(s) => applyLoadedSummary(s, true, `Opened live recording: ${s.name}`)}
+                onLog={(m, lvl) => logDiag(m, lvl ?? 'info', 'LiveCapture')}
+              />
+            )}
+            {view === 'batch' && (
+              <BatchQueueView onLog={(m, lvl) => logDiag(m, lvl ?? 'info', 'Batch')} />
+            )}
             {view === 'proof' && (
               <ProofHubView
                 hubTab={hubTab}
@@ -1157,15 +1757,18 @@ export const App: React.FC = () => {
                 onChangeHubTab={setHubTab}
                 onRunSelfTest={() => void handleRunSelfTest()}
                 onExportReproPack={() =>
-                  sonicBackend.exportReproducibilityPack(summary, params, calibration, selections)
+                  void sonicBackend.exportReproducibilityPackZip(summary, params, calibration, selections)
                 }
                 onOpenDocInTutorial={(docFile) => {
                   setTutorialPdf(docFile);
+                  setTutorialMode('pdf');
                   setView('tutorial');
                 }}
               />
             )}
-            {view === 'tutorial' && <TutorialView initialPdf={tutorialPdf} />}
+            {view === 'tutorial' && (
+              <TutorialView initialPdf={tutorialPdf} initialMode={tutorialMode} />
+            )}
           </main>
 
           <SelectionDrawer
@@ -1174,15 +1777,40 @@ export const App: React.FC = () => {
             selectedId={selectedRowId}
             canUndo={undoStack.length > 0}
             canRedo={redoStack.length > 0}
+            hasAudio={Boolean(summary)}
             onSelect={setSelectedRowId}
+            onJump={(sel) =>
+              handleJumpToTime(
+                (sel.beginTimeSec + sel.endTimeSec) * 0.5,
+                Math.max(1.0, (sel.endTimeSec - sel.beginTimeSec) * 4),
+              )
+            }
+            onPlay={(sel) => handlePlayRange(sel.beginTimeSec, sel.endTimeSec)}
+            onUpdate={handleUpdateSelection}
             onTriage={(id, status) =>
               pushSelectionHistory(selections.map((s) => (s.id === id ? { ...s, status } : s)))
             }
-            onDelete={(id) => pushSelectionHistory(selections.filter((s) => s.id !== id))}
+            onDelete={(id) => {
+              pushSelectionHistory(selections.filter((s) => s.id !== id));
+              if (selectedRowId === id) setSelectedRowId(null);
+            }}
+            onDeleteMany={(ids) => {
+              const set = new Set(ids);
+              pushSelectionHistory(selections.filter((s) => !set.has(s.id)));
+              if (selectedRowId && set.has(selectedRowId)) setSelectedRowId(null);
+            }}
+            onClearAll={() => {
+              pushSelectionHistory([]);
+              setSelectedRowId(null);
+            }}
+            onImportSelections={(rows) => {
+              pushSelectionHistory([...selections, ...rows]);
+              logDiag(`Imported ${rows.length} selections`, 'info', 'Selections');
+            }}
             onUndo={handleUndo}
             onRedo={handleRedo}
-            onExportRaven={handleExportRaven}
-            onExportCsv={handleExportCsv}
+            onExportFormat={(fmt) => void sonicBackend.exportSelections(fmt, selections)}
+            onExportWavClip={(sel) => void sonicBackend.exportSelectionWavClip(sel, activeChannel, params)}
             onClose={() => setSelectionDrawerOpen(false)}
           />
 
@@ -1200,7 +1828,7 @@ export const App: React.FC = () => {
         <div className="flex items-center gap-3 truncate">
           <span>
             {summary
-              ? `${summary.format} · ${(summary.sampleRateHz / 1000).toFixed(1)} kHz · ${summary.channels}ch · ${summary.durationSec.toFixed(2)}s`
+              ? `${summary.format} · ${(summary.sampleRateHz / 1000).toFixed(1)} kHz · ${summary.channels}ch (Ch ${activeChannel + 1}) · ${summary.durationSec.toFixed(2)}s`
               : 'No recording loaded · Ready'}
           </span>
           <span className="hidden md:inline">
@@ -1259,9 +1887,12 @@ export const App: React.FC = () => {
         theme={theme}
         ramLimitMb={ramLimitMb}
         onChangeTheme={setTheme}
-        onChangeRamLimitMb={setRamLimitMb}
+        onChangeRamLimitMb={handleChangeRamLimitMb}
+        onResetDefaults={handleResetDefaults}
         onClose={() => setSettingsOpen(false)}
       />
+
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
 };

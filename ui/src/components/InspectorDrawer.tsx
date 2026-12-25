@@ -25,6 +25,8 @@ interface InspectorDrawerProps {
   activeSpecies: SpeciesPreset | null;
   onChangeParams: (patch: Partial<DspParams>) => void;
   onChangeCalibration: (patch: Partial<CalibrationState>) => void;
+  onLoadTfFile?: (name: string, text: string) => void;
+  onClearTfFile?: () => void;
   onApplySpecies: (preset: SpeciesPreset) => void;
 }
 
@@ -73,6 +75,8 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   activeSpecies,
   onChangeParams,
   onChangeCalibration,
+  onLoadTfFile,
+  onClearTfFile,
   onApplySpecies,
 }) => {
   const [showConverter, setShowConverter] = useState(false);
@@ -455,9 +459,9 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             <label className="text-[10px] text-[var(--text-muted)]">
-              Sens (dB re V/μPa)
+              Sens (dB)
               <input
                 type="number"
                 step={0.5}
@@ -476,27 +480,73 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
                 className="mt-0.5 w-full bg-[var(--bg-elevated)] border border-[var(--border)] rounded-sm px-1.5 py-0.5 font-mono-num text-[11px] text-[var(--text-primary)]"
               />
             </label>
+            <label className="text-[10px] text-[var(--text-muted)]">
+              V_peak (V)
+              <input
+                type="number"
+                step={0.1}
+                min={0.01}
+                value={calibration.vPeakFullScale}
+                onChange={(e) =>
+                  onChangeCalibration({ vPeakFullScale: Math.max(0.01, Number(e.target.value)) })
+                }
+                className="mt-0.5 w-full bg-[var(--bg-elevated)] border border-[var(--border)] rounded-sm px-1.5 py-0.5 font-mono-num text-[11px] text-[var(--text-primary)]"
+              />
+            </label>
           </div>
 
-          <label className="flex items-center justify-center gap-1.5 py-1 px-2 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[11px] text-[var(--text-secondary)] cursor-pointer">
-            <Upload className="w-3 h-3" />
-            {calibration.tfFileName ? `.tf: ${calibration.tfFileName}` : 'Load Triton .tf Curve'}
-            <input
-              type="file"
-              accept=".tf,.txt,.csv"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) {
-                  onChangeCalibration({
-                    enabled: true,
-                    tfFileName: f.name,
-                    standard: 'Triton .tf',
-                  });
-                }
-              }}
-            />
-          </label>
+          <div className="flex items-center gap-1.5">
+            <label className="flex-1 flex items-center justify-center gap-1.5 py-1 px-2 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[11px] text-[var(--text-secondary)] cursor-pointer truncate">
+              <Upload className="w-3 h-3 shrink-0" />
+              <span className="truncate">
+                {calibration.tfFileName ? `.tf: ${calibration.tfFileName}` : 'Load Triton .tf Curve'}
+              </span>
+              <input
+                type="file"
+                accept=".tf,.txt,.csv"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) {
+                    void f.text().then((text) => {
+                      if (onLoadTfFile) {
+                        onLoadTfFile(f.name, text);
+                      } else {
+                        onChangeCalibration({
+                          enabled: true,
+                          tfFileName: f.name,
+                          tfText: text,
+                          standard: 'Triton .tf',
+                        });
+                      }
+                    });
+                  }
+                }}
+              />
+            </label>
+            {(calibration.tfFileName || calibration.enabled) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onClearTfFile) {
+                    onClearTfFile();
+                  } else {
+                    onChangeCalibration({
+                      enabled: false,
+                      tfFileName: null,
+                      tfText: null,
+                      standard: 'Uncalibrated (dBFS)',
+                    });
+                  }
+                }}
+                className="px-2 py-1 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] hover:border-[var(--err)] hover:text-[var(--err)] text-[11px] text-[var(--text-muted)] shrink-0"
+                title="Unload .tf curve & reset to Uncalibrated (dBFS)"
+              >
+                Unload
+              </button>
+            )}
+          </div>
 
           <button
             type="button"

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Copy,
@@ -7,6 +7,7 @@ import {
   Play,
   Search,
   ShieldCheck,
+  XCircle,
 } from 'lucide-react';
 import { sonicBackend } from '../backend/SonicBackend';
 import {
@@ -15,9 +16,9 @@ import {
   formatBibtex,
   formatRis,
   REAL_WORLD_DATASETS,
-  REFERENCES_65,
+  REFERENCES_69,
 } from '../data/presets';
-import type { HubTabId, SelfTestReport } from '../types/soniclet';
+import type { HubTabId, ReferenceItem, SelfTestReport } from '../types/soniclet';
 
 interface ProofHubViewProps {
   hubTab: HubTabId;
@@ -34,7 +35,7 @@ const METROLOGY_PILLARS = [
   ['Hybrid Millidecade Spectra', 'Martin et al. (2021) 1 Hz + millidecade bands matching PyPAM & NOAA NCEI within 0.002 dB.'],
   ['Coastal Shrimp Impulse Veto', 'Alpheidae snapping-shrimp rejection preserving narrowband cetacean contours on tropical reefs.'],
   ['Hardware 120 FPS WebGL2', 'Zero-recompute GPU colormaps with mandatory OES_texture_float_linear guardrail and LRU paging.'],
-  ['1-Click Reproducibility Pack', 'SHA-256 provenance manifest, Raven TSV, calibration state, and 65+ BibTeX references.'],
+  ['1-Click Reproducibility Pack', 'SHA-256 provenance manifest, Raven TSV, calibration state, and 69 BibTeX references.'],
 ];
 
 const SPEEDUP_BARS = [
@@ -54,19 +55,28 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
   onExportReproPack,
   onOpenDocInTutorial,
 }) => {
+  const [references, setReferences] = useState<ReferenceItem[]>(REFERENCES_69);
   const [refQuery, setRefQuery] = useState('');
   const [refCat, setRefCat] = useState('All');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [docsOpen, setDocsOpen] = useState(false);
 
+  useEffect(() => {
+    void sonicBackend.getProvenanceReferences().then((provRefs) => {
+      if (provRefs && provRefs.length >= 69) {
+        setReferences(provRefs);
+      }
+    });
+  }, []);
+
   const categories = useMemo(
-    () => ['All', ...Array.from(new Set(REFERENCES_65.map((r) => r.category)))],
-    [],
+    () => ['All', ...Array.from(new Set(references.map((r) => r.category)))],
+    [references],
   );
 
   const filteredRefs = useMemo(() => {
     const q = refQuery.trim().toLowerCase();
-    return REFERENCES_65.filter((r) => {
+    return references.filter((r) => {
       if (refCat !== 'All' && r.category !== refCat) return false;
       if (!q) return true;
       return (
@@ -76,12 +86,22 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
         String(r.year).includes(q)
       );
     });
-  }, [refQuery, refCat]);
+  }, [references, refQuery, refCat]);
 
   const copyText = (id: string, text: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1400);
+    if (!navigator.clipboard) {
+      sonicBackend.reportError('Clipboard', 'Clipboard API is unavailable in this context.');
+      return;
+    }
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setCopiedId(id);
+        setTimeout(() => setCopiedId(null), 1400);
+      })
+      .catch((err) => {
+        sonicBackend.reportError('Clipboard', err);
+      });
   };
 
   const exportRefs = (fmt: 'bib' | 'ris' | 'md') => {
@@ -108,7 +128,10 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
   };
 
   return (
-    <div className="w-full h-full flex flex-col overflow-hidden bg-[var(--bg-app)]">
+    <div
+      className="w-full h-full flex flex-col overflow-hidden bg-[var(--bg-app)]"
+      onClick={() => docsOpen && setDocsOpen(false)}
+    >
       {/* Header & Sub-Tab Strip */}
       <div className="shrink-0 px-4 pt-3 pb-2 border-b border-[var(--border)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1 overflow-x-auto">
@@ -117,7 +140,7 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
               [1, '1. Why Gold Standard & Self-Test'],
               [2, '2. Validation Results & Methodology'],
               [3, '3. Real-World Datasets'],
-              [4, `4. References & Credits (${REFERENCES_65.length})`],
+              [4, `4. References & Credits (${references.length})`],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -136,7 +159,7 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 relative">
-          <div className="relative">
+          <div className="relative" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               onClick={() => setDocsOpen(!docsOpen)}
@@ -183,7 +206,7 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {hubTab === 1 && (
           <>
-            {/* Live 10-Check Self-Test Header */}
+            {/* Live 10-Check Self-Test Header + Certificate Export */}
             <div className="p-4 rounded-md bg-[var(--bg-surface)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <ShieldCheck className="w-6 h-6 text-[var(--ok)] shrink-0" />
@@ -198,14 +221,34 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={onRunSelfTest}
-                className="px-3 py-1.5 rounded-sm bg-[var(--accent)] text-[var(--accent-text)] text-[11px] font-semibold flex items-center gap-1.5"
-              >
-                <Play className="w-3.5 h-3.5" />
-                Run Live 10-Check Self-Test
-              </button>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={onRunSelfTest}
+                  className="px-3 py-1.5 rounded-sm bg-[var(--accent)] text-[var(--accent-text)] text-[11px] font-semibold flex items-center gap-1.5"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  Run Live 10-Check Self-Test
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void sonicBackend.exportCertificatePdf()}
+                  className="px-2.5 py-1.5 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] hover:border-[var(--accent)] text-[11px] flex items-center gap-1"
+                >
+                  <Download className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  Certificate (PDF)
+                </button>
+                {selfTest && (
+                  <button
+                    type="button"
+                    onClick={() => sonicBackend.exportCertificateJson(selfTest)}
+                    className="px-2.5 py-1.5 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] hover:border-[var(--accent)] text-[11px] flex items-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    Certificate (JSON)
+                  </button>
+                )}
+              </div>
             </div>
 
             {selfTest && (
@@ -230,9 +273,15 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
                         <td className="py-1.5 px-3 font-mono-num text-[var(--text-secondary)]">{c.measured}</td>
                         <td className="py-1.5 px-3 font-mono-num text-[var(--text-muted)]">{c.tolerance}</td>
                         <td className="py-1.5 px-3 text-right">
-                          <span className="inline-flex items-center gap-1 font-mono-num text-[var(--ok)]">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> PASS
-                          </span>
+                          {c.passed ? (
+                            <span className="inline-flex items-center gap-1 font-mono-num text-[var(--ok)]">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> PASS
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 font-mono-num text-[var(--err)]">
+                              <XCircle className="w-3.5 h-3.5" /> FAIL
+                            </span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -278,7 +327,7 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
                 </div>
                 <svg viewBox="0 0 420 165" className="w-full h-40 bg-[var(--canvas-bg)] border border-[var(--border)] rounded-xs">
                   <line x1="28" y1="82" x2="404" y2="82" stroke="var(--border-strong)" strokeDasharray="3 3" />
-                  <rect x="28" y="42" width="376" height="80" fill="rgba(52,211,153,0.08)" />
+                  <rect x="28" y="42" width="376" height="80" fill="var(--ok-soft)" />
                   <polyline
                     fill="none"
                     stroke="var(--ok)"
@@ -392,7 +441,7 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
                   <input
                     value={refQuery}
                     onChange={(e) => setRefQuery(e.target.value)}
-                    placeholder="Filter 65+ references by author, title, year..."
+                    placeholder={`Filter ${references.length} references by author, title, year...`}
                     className="w-full pl-8 pr-2.5 py-1.5 rounded-sm bg-[var(--bg-surface)] border border-[var(--border)] text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>

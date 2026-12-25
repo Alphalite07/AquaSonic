@@ -43,6 +43,42 @@ impl SonicletWasmEngine {
             .map_err(|e| JsValue::from_str(&e))
     }
 
+    pub fn close_audio(&mut self) -> Result<String, JsValue> {
+        self.inner
+            .close_audio()
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    pub fn set_calibration(
+        &mut self,
+        enabled: bool,
+        sensitivity_db: f64,
+        preamp_gain_db: f64,
+        adc_v_peak: f64,
+        medium: Option<String>,
+    ) -> Result<String, JsValue> {
+        self.inner
+            .set_calibration(enabled, sensitivity_db, preamp_gain_db, adc_v_peak, medium)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    pub fn load_tf_text(
+        &mut self,
+        name: String,
+        text: String,
+        medium: Option<String>,
+    ) -> Result<String, JsValue> {
+        self.inner
+            .load_tf_text(name, text, medium)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    pub fn clear_calibration(&mut self) -> Result<String, JsValue> {
+        self.inner
+            .clear_calibration()
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn compute_spectrogram_tile(
         &mut self,
@@ -113,6 +149,7 @@ impl SonicletWasmEngine {
         shrimp_veto: bool,
         denoise_enabled: bool,
         ab_bypass: bool,
+        volume: Option<f32>,
     ) -> Result<Uint8Array, JsValue> {
         let bytes = self
             .inner
@@ -129,6 +166,7 @@ impl SonicletWasmEngine {
                 shrimp_veto,
                 denoise_enabled,
                 ab_bypass,
+                volume,
             )
             .map_err(|e| JsValue::from_str(&e))?;
         Ok(Uint8Array::from(bytes.as_slice()))

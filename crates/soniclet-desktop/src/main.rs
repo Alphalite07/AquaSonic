@@ -18,6 +18,7 @@ use tauri_plugin_opener::OpenerExt;
 struct AppState {
     engine: Mutex<SonicletEngine>,
     audio: AudioWorker,
+    last_recording: Mutex<Option<(Vec<f64>, u32)>>,
 }
 
 impl AppState {
@@ -29,6 +30,7 @@ impl AppState {
                 std::env::consts::ARCH
             ))),
             audio: AudioWorker::spawn(),
+            last_recording: Mutex::new(None),
         }
     }
 }
@@ -134,6 +136,45 @@ fn get_waveform_window(
 }
 
 #[tauri::command]
+fn close_audio(state: State<'_, AppState>) -> Result<String, String> {
+    let _ = state.audio.stop_playback();
+    lock_engine(&state)?.close_audio()
+}
+
+#[tauri::command]
+fn set_calibration(
+    state: State<'_, AppState>,
+    enabled: bool,
+    sensitivity_db: f64,
+    preamp_gain_db: f64,
+    adc_v_peak: f64,
+    medium: Option<String>,
+) -> Result<String, String> {
+    lock_engine(&state)?.set_calibration(
+        enabled,
+        sensitivity_db,
+        preamp_gain_db,
+        adc_v_peak,
+        medium,
+    )
+}
+
+#[tauri::command]
+fn load_tf_text(
+    state: State<'_, AppState>,
+    name: String,
+    text: String,
+    medium: Option<String>,
+) -> Result<String, String> {
+    lock_engine(&state)?.load_tf_text(name, text, medium)
+}
+
+#[tauri::command]
+fn clear_calibration(state: State<'_, AppState>) -> Result<String, String> {
+    lock_engine(&state)?.clear_calibration()
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 fn compute_spectrogram_tile(
     state: State<'_, AppState>,
@@ -200,6 +241,7 @@ fn get_playback_pcm(
     shrimp_veto: bool,
     denoise_enabled: bool,
     ab_bypass: bool,
+    volume: Option<f32>,
 ) -> Result<Response, String> {
     let bytes = lock_engine(&state)?.get_playback_pcm(
         channel,
@@ -214,6 +256,7 @@ fn get_playback_pcm(
         shrimp_veto,
         denoise_enabled,
         ab_bypass,
+        volume,
     )?;
     Ok(Response::new(bytes))
 }
@@ -444,6 +487,9 @@ fn open_popout_window(
     app: tauri::AppHandle,
     kind: String,
     title: String,
+    view: Option<String>,
+    submode: Option<String>,
+    theme: Option<String>,
 ) -> Result<String, String> {
     let safe_kind: String = kind
         .chars()
@@ -459,7 +505,27 @@ fn open_popout_window(
         return Ok(label);
     }
 
-    let url = WebviewUrl::App(PathBuf::from(format!("index.html?popout={safe_kind}")));
+    let mut qs = format!("index.html?popout={safe_kind}");
+    if let Some(v) = view {
+        let sv: String = v.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if !sv.is_empty() {
+            qs.push_str(&format!("&view={sv}"));
+        }
+    }
+    if let Some(sm) = submode {
+        let ssm: String = sm.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if !ssm.is_empty() {
+            qs.push_str(&format!("&submode={ssm}"));
+        }
+    }
+    if let Some(th) = theme {
+        let sth: String = th.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if !sth.is_empty() {
+            qs.push_str(&format!("&theme={sth}"));
+        }
+    }
+
+    let url = WebviewUrl::App(PathBuf::from(qs));
     WebviewWindowBuilder::new(&app, &label, url)
         .title(if title.trim().is_empty() {
             format!("Soniclet — {safe_kind}")
@@ -486,19 +552,33 @@ fn open_bundled_pdf(app: tauri::AppHandle, filename: String) -> Result<String, S
     }
 
     let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cur = exe.parent().map(Path::to_path_buf);
+        for _ in 0..4 {
+            if let Some(dir) = cur {
+                candidates.push(dir.join("docs").join(clean));
+                candidates.push(dir.join("ui").join("public").join("docs").join(clean));
+                candidates.push(dir.join(clean));
+                cur = dir.parent().map(Path::to_path_buf);
+            } else {
+                break;
+            }
+        }
+    }
     if let Ok(res_dir) = app.path().resource_dir() {
         candidates.push(res_dir.join("docs").join(clean));
         candidates.push(res_dir.join(clean));
     }
     if let Ok(cwd) = std::env::current_dir() {
         candidates.push(cwd.join("docs").join(clean));
+        candidates.push(cwd.join("ui").join("public").join("docs").join(clean));
         candidates.push(cwd.join(clean));
     }
 
     let found = candidates
         .into_iter()
         .find(|p| p.is_file())
-        .ok_or_else(|| format!("Bundled PDF '{clean}' not found"))?;
+        .ok_or_else(|| format!("Bundled PDF '{clean}' not found in executable, resource, or docs directories"))?;
     let path_str = found.to_string_lossy().to_string();
     app.opener()
         .open_path(&path_str, None::<&str>)
@@ -681,6 +761,80 @@ fn poll_live_frame(state: State<'_, AppState>) -> Result<String, String> {
     serde_json::to_string(&snap).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn start_live_recording(state: State<'_, AppState>) -> Result<String, String> {
+    state.audio.start_live_recording()?;
+    Ok("recording".into())
+}
+
+#[tauri::command]
+fn stop_live_recording(state: State<'_, AppState>) -> Result<String, String> {
+    let (samples, sr) = state.audio.stop_live_recording_and_take()?;
+    let dur_sec = samples.len() as f64 / sr.max(1) as f64;
+    let count = samples.len();
+    *state
+        .last_recording
+        .lock()
+        .map_err(|_| "Recording lock poisoned".to_string())? = Some((samples, sr));
+    serde_json::to_string(&serde_json::json!({
+        "sample_rate": sr,
+        "samples": count,
+        "duration_sec": dur_sec,
+    }))
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_live_recording_wav(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    let guard = state
+        .last_recording
+        .lock()
+        .map_err(|_| "Recording lock poisoned".to_string())?;
+    let (samples, sr) = guard
+        .as_ref()
+        .ok_or_else(|| "No recorded audio buffer available to save".to_string())?;
+    state
+        .audio
+        .save_recorded_wav(PathBuf::from(&path), samples.clone(), *sr)?;
+    Ok(path)
+}
+
+#[tauri::command]
+fn load_live_recording_to_workspace(
+    state: State<'_, AppState>,
+    name: Option<String>,
+) -> Result<String, String> {
+    let guard = state
+        .last_recording
+        .lock()
+        .map_err(|_| "Recording lock poisoned".to_string())?;
+    let (samples, sr) = guard
+        .as_ref()
+        .ok_or_else(|| "No recorded audio buffer available".to_string())?;
+    // Encode as in-memory 16-bit PCM WAV bytes and open in engine
+    let n = samples.len();
+    let data_bytes = (n * 2) as u32;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&sr.to_le_bytes());
+    wav.extend_from_slice(&(sr * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for &v in samples {
+        let q = (v.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+        wav.extend_from_slice(&q.to_le_bytes());
+    }
+    let clip_name = name.unwrap_or_else(|| "live_capture.wav".into());
+    lock_engine(&state)?.open_audio_bytes(clip_name, wav)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -692,6 +846,10 @@ fn main() {
             open_audio_path,
             load_demo_clip,
             get_waveform_window,
+            close_audio,
+            set_calibration,
+            load_tf_text,
+            clear_calibration,
             compute_spectrogram_tile,
             compute_transform_tile,
             get_playback_pcm,
@@ -723,6 +881,10 @@ fn main() {
             start_live_capture,
             stop_live_capture,
             poll_live_frame,
+            start_live_recording,
+            stop_live_recording,
+            save_live_recording_wav,
+            load_live_recording_to_workspace,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Soniclet desktop application");

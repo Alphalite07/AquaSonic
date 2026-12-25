@@ -90,7 +90,9 @@ export class Surface3DWebGL {
   private gl: WebGL2RenderingContext | null = null;
   private program: WebGLProgram | null = null;
   private meshVao: WebGLVertexArrayObject | null = null;
+  private meshVbo: WebGLBuffer | null = null;
   private cageVao: WebGLVertexArrayObject | null = null;
+  private cageVbo: WebGLBuffer | null = null;
   private solidIdxBuf: WebGLBuffer | null = null;
   private wireIdxBuf: WebGLBuffer | null = null;
   private waterfallIdxBuf: WebGLBuffer | null = null;
@@ -149,6 +151,7 @@ export class Surface3DWebGL {
     this.bindAttribs(gl, prog);
     gl.bindVertexArray(null);
     this.cageVao = vao;
+    this.cageVbo = vbo;
     this.cageCount = cageVerts.length / 9;
   }
 
@@ -237,6 +240,11 @@ export class Surface3DWebGL {
     }
 
     if (this.meshVao) gl.deleteVertexArray(this.meshVao);
+    if (this.meshVbo) gl.deleteBuffer(this.meshVbo);
+    if (this.solidIdxBuf) gl.deleteBuffer(this.solidIdxBuf);
+    if (this.wireIdxBuf) gl.deleteBuffer(this.wireIdxBuf);
+    if (this.waterfallIdxBuf) gl.deleteBuffer(this.waterfallIdxBuf);
+
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     const vbo = gl.createBuffer();
@@ -245,6 +253,7 @@ export class Surface3DWebGL {
     this.bindAttribs(gl, this.program);
     gl.bindVertexArray(null);
     this.meshVao = vao;
+    this.meshVbo = vbo;
 
     this.solidIdxBuf = gl.createBuffer();
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.solidIdxBuf);
@@ -262,7 +271,7 @@ export class Surface3DWebGL {
     this.waterfallCount = waterfallIdx.length;
   }
 
-  public render(mode: Surface3DMode): void {
+  public render(mode: Surface3DMode, clearRgb: [number, number, number] = [0.03, 0.045, 0.068]): void {
     if (!this.gl || !this.program) return;
     const gl = this.gl;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -275,7 +284,7 @@ export class Surface3DWebGL {
 
     gl.viewport(0, 0, w, h);
     gl.enable(gl.DEPTH_TEST);
-    gl.clearColor(0.03, 0.045, 0.068, 1.0);
+    gl.clearColor(clearRgb[0], clearRgb[1], clearRgb[2], 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     const proj = mat4Perspective(Math.PI / 4, w / h, 0.1, 30.0);
@@ -317,7 +326,12 @@ export class Surface3DWebGL {
   public dispose(): void {
     if (!this.gl) return;
     if (this.meshVao) this.gl.deleteVertexArray(this.meshVao);
+    if (this.meshVbo) this.gl.deleteBuffer(this.meshVbo);
     if (this.cageVao) this.gl.deleteVertexArray(this.cageVao);
+    if (this.cageVbo) this.gl.deleteBuffer(this.cageVbo);
+    if (this.solidIdxBuf) this.gl.deleteBuffer(this.solidIdxBuf);
+    if (this.wireIdxBuf) this.gl.deleteBuffer(this.wireIdxBuf);
+    if (this.waterfallIdxBuf) this.gl.deleteBuffer(this.waterfallIdxBuf);
     if (this.program) this.gl.deleteProgram(this.program);
     this.gl = null;
   }

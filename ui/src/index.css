@@ -16,9 +16,17 @@
   --accent-soft: rgba(56, 189, 248, 0.14);
   --accent-text: #06131E;
   --ok: #34D399;
+  --ok-soft: rgba(52, 211, 153, 0.14);
   --warn: #FBBF24;
+  --warn-soft: rgba(251, 191, 36, 0.14);
   --err: #F87171;
+  --err-soft: rgba(248, 113, 113, 0.16);
   --canvas-bg: #070A0F;
+  --minimap-mask: rgba(10, 13, 18, 0.65);
+  --chart-l05: #FBBF24;
+  --chart-l10: #34D399;
+  --chart-l90: #94A3B8;
+  --chart-l95: #64748B;
 }
 
 [data-theme="ocean"] {
@@ -35,9 +43,17 @@
   --accent-soft: rgba(45, 212, 191, 0.15);
   --accent-text: #042026;
   --ok: #34D399;
+  --ok-soft: rgba(52, 211, 153, 0.14);
   --warn: #FBBF24;
+  --warn-soft: rgba(251, 191, 36, 0.14);
   --err: #FB7185;
+  --err-soft: rgba(251, 113, 133, 0.16);
   --canvas-bg: #040D16;
+  --minimap-mask: rgba(7, 19, 30, 0.68);
+  --chart-l05: #FBBF24;
+  --chart-l10: #34D399;
+  --chart-l90: #7FA7C7;
+  --chart-l95: #4E789B;
 }
 
 [data-theme="daylight"] {
@@ -54,9 +70,17 @@
   --accent-soft: rgba(2, 132, 199, 0.12);
   --accent-text: #FFFFFF;
   --ok: #059669;
-  --warn: #D97706;
+  --ok-soft: rgba(5, 150, 105, 0.12);
+  --warn: #B45309;
+  --warn-soft: rgba(217, 119, 6, 0.12);
   --err: #DC2626;
+  --err-soft: rgba(220, 38, 38, 0.12);
   --canvas-bg: #F1F5F9;
+  --minimap-mask: rgba(226, 232, 240, 0.65);
+  --chart-l05: #B45309;
+  --chart-l10: #059669;
+  --chart-l90: #475569;
+  --chart-l95: #64748B;
 }
 
 [data-theme="night"] {
@@ -73,9 +97,17 @@
   --accent-soft: rgba(245, 158, 11, 0.16);
   --accent-text: #1A0A04;
   --ok: #D97706;
+  --ok-soft: rgba(217, 119, 6, 0.16);
   --warn: #F59E0B;
+  --warn-soft: rgba(245, 158, 11, 0.16);
   --err: #EF4444;
+  --err-soft: rgba(239, 68, 68, 0.18);
   --canvas-bg: #070404;
+  --minimap-mask: rgba(11, 7, 7, 0.72);
+  --chart-l05: #FBBF24;
+  --chart-l10: #F59E0B;
+  --chart-l90: #B88A8A;
+  --chart-l95: #7A5454;
 }
 
 * {
@@ -158,6 +190,7 @@ input[type='range'].studio-slider::-webkit-slider-thumb:hover {
   background: var(--bg-surface) !important;
   border-bottom: 1px solid var(--border) !important;
   fill: var(--text-secondary) !important;
+  color: var(--text-secondary) !important;
 }
 .react-flow__controls-button:hover {
   background: var(--bg-hover) !important;
@@ -165,4 +198,15 @@ input[type='range'].studio-slider::-webkit-slider-thumb:hover {
 .react-flow__minimap {
   background: var(--bg-surface) !important;
   border: 1px solid var(--border) !important;
+}
+.react-flow__edge-path {
+  stroke: var(--border-strong);
+  stroke-width: 2;
+}
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--accent) !important;
+  stroke-width: 3 !important;
+}
+.react-flow__attribution {
+  display: none !important;
 }

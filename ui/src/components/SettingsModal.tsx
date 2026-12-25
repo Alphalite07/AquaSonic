@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Calculator, Cpu, Keyboard, Palette, X } from 'lucide-react';
+import { Calculator, Cpu, Keyboard, Palette, RotateCcw, X } from 'lucide-react';
 import type { ThemeId } from '../types/soniclet';
+import { STUDIO_SHORTCUTS } from './ShortcutsModal';
 
 interface SettingsModalProps {
   open: boolean;
@@ -8,6 +9,7 @@ interface SettingsModalProps {
   ramLimitMb: number;
   onChangeTheme: (t: ThemeId) => void;
   onChangeRamLimitMb: (mb: number) => void;
+  onResetDefaults: () => void;
   onClose: () => void;
 }
 
@@ -38,22 +40,13 @@ const THEMES: { id: ThemeId; name: string; desc: string; swatch: [string, string
   },
 ];
 
-const SHORTCUTS = [
-  ['Ctrl+B', 'Toggle Context Inspector Drawer'],
-  ['Ctrl+K / ⌘K', 'Open Command Palette'],
-  ['Space', 'Play / Stop Audio Transport'],
-  ['Ctrl+Z / Ctrl+Y', 'Undo / Redo Selection Table'],
-  ['Y / N', 'Accept / Reject Selected Annotation (Active Learning)'],
-  ['Wheel', 'Zoom Time Axis at Cursor'],
-  ['Right-Click', 'Spectrogram Context Menu & 300-DPI Export'],
-];
-
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   theme,
   ramLimitMb,
   onChangeTheme,
   onChangeRamLimitMb,
+  onResetDefaults,
   onClose,
 }) => {
   const [vpp, setVpp] = useState('2.0');
@@ -72,18 +65,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div
         className="w-full max-w-2xl max-h-[86vh] rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label="Studio Settings"
       >
         <div className="h-11 px-4 border-b border-[var(--border)] flex items-center justify-between">
           <span className="text-[13px] font-semibold text-[var(--text-primary)]">
-            Studio Settings & Preferences
+            Studio Settings &amp; Preferences
           </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onResetDefaults}
+              className="px-2.5 py-1 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] hover:border-[var(--warn)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1"
+              title="Reset Theme, DSP, Calibration & RAM Cache Budget to Defaults"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Reset to Defaults
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close settings"
+              className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-5">
@@ -115,7 +122,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {t.swatch.map((hex) => (
                           <span
                             key={hex}
-                            className="w-3 h-3 rounded-full border border-white/20"
+                            className="w-3 h-3 rounded-full border border-[var(--border-strong)]"
                             style={{ background: hex }}
                           />
                         ))}
@@ -172,7 +179,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     step={0.1}
                     value={vpp}
                     onChange={(e) => setVpp(e.target.value)}
-                    className="w-24 bg-[var(--bg-app)] border border-[var(--border)] rounded-sm px-2 py-1 font-mono-num text-[12px]"
+                    className="w-24 bg-[var(--bg-app)] border border-[var(--border)] rounded-sm px-2 py-1 font-mono-num text-[12px] text-[var(--text-primary)]"
                   />
                   <span className="font-mono-num text-[12px] text-[var(--accent)]">
                     = {vPeak.toFixed(3)} V_peak
@@ -189,7 +196,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     step={0.01}
                     value={mvPa}
                     onChange={(e) => setMvPa(e.target.value)}
-                    className="w-24 bg-[var(--bg-app)] border border-[var(--border)] rounded-sm px-2 py-1 font-mono-num text-[12px]"
+                    className="w-24 bg-[var(--bg-app)] border border-[var(--border)] rounded-sm px-2 py-1 font-mono-num text-[12px] text-[var(--text-primary)]"
                   />
                   <span className="font-mono-num text-[12px] text-[var(--accent)]">
                     = {sensDb.toFixed(2)} dB
@@ -206,13 +213,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               Keyboard Shortcuts
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              {SHORTCUTS.map(([keys, desc]) => (
+              {STUDIO_SHORTCUTS.map(([keys, desc]) => (
                 <div
                   key={keys}
-                  className="flex items-center justify-between px-2.5 py-1.5 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] text-[11px]"
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] text-[11px]"
                 >
                   <span className="text-[var(--text-secondary)]">{desc}</span>
-                  <kbd className="px-1.5 py-0.5 rounded-xs bg-[var(--bg-app)] border border-[var(--border-strong)] font-mono-num text-[10px] text-[var(--text-primary)]">
+                  <kbd className="px-1.5 py-0.5 rounded-xs bg-[var(--bg-app)] border border-[var(--border-strong)] font-mono-num text-[10px] text-[var(--text-primary)] shrink-0">
                     {keys}
                   </kbd>
                 </div>

@@ -1,5 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, RotateCcw, Sparkles, Waves, ZoomIn } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Download,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  Waves,
+  X,
+  ZoomIn,
+} from 'lucide-react';
 import type { DetectorHit, DspParams, SelectionRow, SpectrogramTile } from '../types/soniclet';
 import {
   exportPublicationFigure,
@@ -15,6 +25,7 @@ interface SpectrogramCanvasProps {
   viewEndSec: number;
   playheadSec: number;
   selections: SelectionRow[];
+  selectedRowId?: string | null;
   hits: DetectorHit[];
   title: string;
   showMinimap?: boolean;
@@ -25,6 +36,10 @@ interface SpectrogramCanvasProps {
   onChangeViewRange: (start: number, end: number) => void;
   onSeek: (sec: number) => void;
   onAddSelection: (sel: Omit<SelectionRow, 'id'>) => void;
+  onSelectSelection?: (id: string) => void;
+  onTriageSelection?: (id: string, status: 'accepted' | 'rejected') => void;
+  onDeleteSelection?: (id: string) => void;
+  onPlaySelection?: (sel: SelectionRow) => void;
   onRunQuickDetector?: () => void;
 }
 
@@ -36,6 +51,7 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
   viewEndSec,
   playheadSec,
   selections,
+  selectedRowId,
   hits,
   title,
   showMinimap = true,
@@ -46,17 +62,28 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
   onChangeViewRange,
   onSeek,
   onAddSelection,
+  onSelectSelection,
+  onTriageSelection,
+  onDeleteSelection,
+  onPlaySelection,
   onRunQuickDetector,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<SpectrogramWebGL | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const colorbarRef = useRef<HTMLDivElement | null>(null);
+  const minimapTrackRef = useRef<HTMLDivElement | null>(null);
 
   const [hover, setHover] = useState<{ x: number; y: number; t: number; f: number; db: number } | null>(null);
   const [dragBox, setDragBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; selection?: SelectionRow } | null>(null);
   const [draggingHandle, setDraggingHandle] = useState<'min' | 'max' | null>(null);
+  const [minimapDrag, setMinimapDrag] = useState<'move' | 'left' | 'right' | null>(null);
+
+  // Dynamic colorbar scale accommodating both uncalibrated dBFS (-140..40) and calibrated ISO 18405 SPL (up to +160)
+  const barMinDb = useMemo(() => Math.min(-120, Math.floor((params.minDb - 20) / 10) * 10), [params.minDb]);
+  const barMaxDb = useMemo(() => Math.max(40, Math.ceil((params.maxDb + 20) / 10) * 10), [params.maxDb]);
+  const barSpanDb = Math.max(40, barMaxDb - barMinDb);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -81,32 +108,8 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
         logFreq: params.logFreq,
       });
     }
-  }, [tile]);
+  }, [tile, params.minDb, params.maxDb, params.brightness, params.contrast, params.colormap, params.logFreq]);
 
-  useEffect(() => {
-    if (!rendererRef.current || !tile) return;
-    const raf = requestAnimationFrame(() => {
-      rendererRef.current?.render({
-        minDb: params.minDb,
-        maxDb: params.maxDb,
-        brightness: params.brightness,
-        contrast: params.contrast,
-        colormap: params.colormap,
-        logFreq: params.logFreq,
-      });
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [
-    tile,
-    params.minDb,
-    params.maxDb,
-    params.brightness,
-    params.contrast,
-    params.colormap,
-    params.logFreq,
-  ]);
-
-  // Resize observer so WebGL2 canvas stays razor-sharp
   useEffect(() => {
     const el = canvasRef.current;
     if (!el) return;
@@ -126,7 +129,50 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
     return () => ro.disconnect();
   }, [tile, params]);
 
-  // Colorbar gradient CSS string
+  // Cancel drag box cleanly with Esc or window mouseup
+  useEffect(() => {
+    if (!dragBox) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setDragBox(null);
+    };
+    const onWinUp = () => setDragBox(null);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mouseup', onWinUp);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mouseup', onWinUp);
+    };
+  }, [dragBox]);
+
+  // Overview Minimap interactive drag (pan / resize handles)
+  useEffect(() => {
+    if (!minimapDrag || totalDurationSec <= 0) return;
+    const onMove = (ev: MouseEvent) => {
+      const track = minimapTrackRef.current;
+      if (!track) return;
+      const rect = track.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+      const t = frac * totalDurationSec;
+      const minSpan = Math.min(totalDurationSec, 0.25);
+      if (minimapDrag === 'move') {
+        const span = viewEndSec - viewStartSec;
+        const s = Math.max(0, Math.min(totalDurationSec - span, t - span * 0.5));
+        onChangeViewRange(s, Math.min(totalDurationSec, s + span));
+      } else if (minimapDrag === 'left') {
+        onChangeViewRange(Math.max(0, Math.min(viewEndSec - minSpan, t)), viewEndSec);
+      } else if (minimapDrag === 'right') {
+        onChangeViewRange(viewStartSec, Math.min(totalDurationSec, Math.max(viewStartSec + minSpan, t)));
+      }
+    };
+    const onUp = () => setMinimapDrag(null);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [minimapDrag, totalDurationSec, viewStartSec, viewEndSec, onChangeViewRange]);
+
   const colorbarGradient = useMemo(() => {
     const stops: string[] = [];
     for (let i = 0; i <= 10; i++) {
@@ -140,24 +186,63 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
   const fMin = tile?.fMin ?? 0;
   const fMax = tile?.fMax ?? 24000;
 
-  const yNormToFreq = (yNormFromBottom: number): number => {
-    if (params.logFreq && yAxisUnit === 'Hz') {
-      const lo = Math.max(10, fMin);
-      const hi = Math.max(lo + 10, fMax);
-      return lo * Math.pow(hi / lo, Math.max(0, Math.min(1, yNormFromBottom)));
-    }
-    return fMin + Math.max(0, Math.min(1, yNormFromBottom)) * (fMax - fMin);
-  };
+  const yNormToFreq = useCallback(
+    (yNormFromBottom: number): number => {
+      if (params.logFreq && yAxisUnit === 'Hz') {
+        const lo = Math.max(10, fMin);
+        const hi = Math.max(lo + 10, fMax);
+        return lo * Math.pow(hi / lo, Math.max(0, Math.min(1, yNormFromBottom)));
+      }
+      return fMin + Math.max(0, Math.min(1, yNormFromBottom)) * (fMax - fMin);
+    },
+    [params.logFreq, yAxisUnit, fMin, fMax],
+  );
 
-  const freqToYNormFromTop = (freq: number): number => {
-    if (params.logFreq && yAxisUnit === 'Hz') {
-      const lo = Math.max(10, fMin);
-      const hi = Math.max(lo + 10, fMax);
-      const ratio = Math.log(Math.max(lo, freq) / lo) / Math.log(hi / lo);
+  const freqToYNormFromTop = useCallback(
+    (freq: number): number => {
+      if (params.logFreq && yAxisUnit === 'Hz') {
+        const lo = Math.max(10, fMin);
+        const hi = Math.max(lo + 10, fMax);
+        const ratio = Math.log(Math.max(lo, freq) / lo) / Math.log(hi / lo);
+        return 1 - Math.max(0, Math.min(1, ratio));
+      }
+      const ratio = (freq - fMin) / Math.max(1, fMax - fMin);
       return 1 - Math.max(0, Math.min(1, ratio));
+    },
+    [params.logFreq, yAxisUnit, fMin, fMax],
+  );
+
+  const measureBoxFromTile = (t0: number, t1: number, fLo: number, fHi: number) => {
+    if (!tile || tile.cols === 0 || tile.rows === 0) {
+      return { peakFreqHz: Math.round((fLo + fHi) * 0.5), snrDb: 0 };
     }
-    const ratio = (freq - fMin) / Math.max(1, fMax - fMin);
-    return 1 - Math.max(0, Math.min(1, ratio));
+    const spanT = Math.max(1e-6, tile.tEnd - tile.tStart);
+    const spanF = Math.max(1, tile.fMax - tile.fMin);
+    const c0 = Math.max(0, Math.min(tile.cols - 1, Math.floor(((t0 - tile.tStart) / spanT) * tile.cols)));
+    const c1 = Math.max(c0, Math.min(tile.cols - 1, Math.ceil(((t1 - tile.tStart) / spanT) * tile.cols)));
+    const r0 = Math.max(0, Math.min(tile.rows - 1, Math.floor(((fLo - tile.fMin) / spanF) * tile.rows)));
+    const r1 = Math.max(r0, Math.min(tile.rows - 1, Math.ceil(((fHi - tile.fMin) / spanF) * tile.rows)));
+    let maxDb = -Infinity;
+    let peakRow = Math.floor((r0 + r1) * 0.5);
+    let sum = 0;
+    let cnt = 0;
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const v = tile.data[r * tile.cols + c];
+        if (Number.isFinite(v)) {
+          sum += v;
+          cnt++;
+          if (v > maxDb) {
+            maxDb = v;
+            peakRow = r;
+          }
+        }
+      }
+    }
+    const meanDb = cnt > 0 ? sum / cnt : maxDb;
+    const peakFreqHz = Math.round(tile.fMin + (peakRow / Math.max(1, tile.rows - 1)) * spanF);
+    const snrDb = Number.isFinite(maxDb - meanDb) ? Number((maxDb - meanDb).toFixed(1)) : 0;
+    return { peakFreqHz, snrDb };
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -171,7 +256,10 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
     let db = params.minDb;
     if (tile) {
       const col = Math.min(tile.cols - 1, Math.max(0, Math.floor(xNorm * tile.cols)));
-      const row = Math.min(tile.rows - 1, Math.max(0, Math.floor(((f - fMin) / Math.max(1, fMax - fMin)) * tile.rows)));
+      const row = Math.min(
+        tile.rows - 1,
+        Math.max(0, Math.floor(((f - fMin) / Math.max(1, fMax - fMin)) * tile.rows)),
+      );
       db = tile.data[row * tile.cols + col] ?? params.minDb;
     }
     setHover({ x, y, t, f, db });
@@ -191,6 +279,7 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
 
   const handleMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!dragBox) return;
+    e.stopPropagation();
     const rect = e.currentTarget.getBoundingClientRect();
     const dx = Math.abs(dragBox.x1 - dragBox.x0);
     const dy = Math.abs(dragBox.y1 - dragBox.y0);
@@ -206,15 +295,16 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
       const t1 = viewStartSec + xB * (viewEndSec - viewStartSec);
       const fHi = yNormToFreq(1 - yTop);
       const fLo = yNormToFreq(1 - yBot);
+      const measured = measureBoxFromTile(t0, t1, fLo, fHi);
       onAddSelection({
         beginTimeSec: Number(t0.toFixed(3)),
         endTimeSec: Number(t1.toFixed(3)),
         lowFreqHz: Math.round(fLo),
         highFreqHz: Math.round(fHi),
-        peakFreqHz: Math.round((fLo + fHi) * 0.5),
-        deltaTimeMs: Math.round((t1 - t0) * 1000),
-        deltaFreqHz: Math.round(fHi - fLo),
-        snrDb: 14.2,
+        peakFreqHz: measured.peakFreqHz,
+        deltaTimeMs: Math.max(1, Math.round((t1 - t0) * 1000)),
+        deltaFreqHz: Math.max(1, Math.round(fHi - fLo)),
+        snrDb: measured.snrDb,
         label: 'Manual Selection',
         species: 'Unassigned',
         status: 'unreviewed',
@@ -245,7 +335,7 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
     onChangeViewRange(nextStart, nextEnd);
   };
 
-  // Draggable colorbar Min/Max dB handles
+  // Draggable colorbar Min/Max dB handles (supports both uncalibrated & calibrated ranges)
   useEffect(() => {
     if (!draggingHandle) return;
     const onMove = (ev: MouseEvent) => {
@@ -253,11 +343,11 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
       if (!bar) return;
       const rect = bar.getBoundingClientRect();
       const fracFromBottom = 1 - Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
-      const dbVal = Math.round(-120 + fracFromBottom * 160);
+      const dbVal = Math.round(barMinDb + fracFromBottom * barSpanDb);
       if (draggingHandle === 'min') {
-        onChangeParams({ minDb: Math.min(params.maxDb - 10, Math.max(-120, dbVal)) });
+        onChangeParams({ minDb: Math.min(params.maxDb - 10, Math.max(-140, dbVal)) });
       } else {
-        onChangeParams({ maxDb: Math.max(params.minDb + 10, Math.min(40, dbVal)) });
+        onChangeParams({ maxDb: Math.max(params.minDb + 10, Math.min(160, dbVal)) });
       }
     };
     const onUp = () => setDraggingHandle(null);
@@ -267,7 +357,7 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [draggingHandle, params.minDb, params.maxDb, onChangeParams]);
+  }, [draggingHandle, barMinDb, barSpanDb, params.minDb, params.maxDb, onChangeParams]);
 
   const yTicks = useMemo(() => {
     const count = compact ? 4 : 6;
@@ -284,7 +374,7 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
               : `${Math.round(val)}`,
       };
     });
-  }, [fMin, fMax, params.logFreq, compact, yAxisUnit]);
+  }, [yNormToFreq, compact, yAxisUnit]);
 
   const xTicks = useMemo(() => {
     const count = compact ? 5 : 8;
@@ -298,8 +388,8 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
   const playheadPct =
     ((playheadSec - viewStartSec) / Math.max(1e-6, viewEndSec - viewStartSec)) * 100;
 
-  const minHandleTopPct = (1 - (params.minDb + 120) / 160) * 100;
-  const maxHandleTopPct = (1 - (params.maxDb + 120) / 160) * 100;
+  const minHandleTopPct = (1 - (params.minDb - barMinDb) / barSpanDb) * 100;
+  const maxHandleTopPct = (1 - (params.maxDb - barMinDb) / barSpanDb) * 100;
 
   const formatFreq = (hz: number) =>
     yAxisUnit === 'ms'
@@ -310,38 +400,61 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
 
   return (
     <div
-      ref={containerRef}
       className="flex flex-col w-full h-full min-h-0 select-none bg-[var(--canvas-bg)]"
       onClick={() => ctxMenu && setCtxMenu(null)}
     >
-      {/* Overview Minimap Scrubber */}
+      {/* Overview Minimap Scrubber with Exact Track Coordinates & Drag Handles */}
       {showMinimap && totalDurationSec > 0 && (
-        <div
-          className="h-5 shrink-0 border-b border-[var(--border)] bg-[var(--bg-surface)] px-10 flex items-center relative cursor-pointer"
-          onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-            const span = viewEndSec - viewStartSec;
-            const center = frac * totalDurationSec;
-            const s = Math.max(0, Math.min(totalDurationSec - span, center - span / 2));
-            onChangeViewRange(s, Math.min(totalDurationSec, s + span));
-          }}
-          title="Overview Minimap Scrubber — click to jump viewport"
-        >
-          <div className="w-full h-2.5 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] relative overflow-hidden">
+        <div className="h-5 shrink-0 border-b border-[var(--border)] bg-[var(--bg-surface)] flex items-center">
+          <div className="w-11 shrink-0 text-center text-[9px] font-mono-num text-[var(--text-muted)]">
+            MAP
+          </div>
+          <div
+            ref={minimapTrackRef}
+            className="flex-1 h-2.5 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] relative cursor-pointer"
+            onMouseDown={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+              const span = viewEndSec - viewStartSec;
+              const center = frac * totalDurationSec;
+              const s = Math.max(0, Math.min(totalDurationSec - span, center - span / 2));
+              onChangeViewRange(s, Math.min(totalDurationSec, s + span));
+              setMinimapDrag('move');
+            }}
+            title="Click or drag viewport box/handles to pan & zoom"
+          >
             <div
-              className="absolute top-0 bottom-0 bg-[var(--accent-soft)] border-x border-[var(--accent)]"
+              className="absolute top-0 bottom-0 bg-[var(--accent-soft)] border-x border-[var(--accent)] cursor-grab active:cursor-grabbing"
               style={{
                 left: `${(viewStartSec / totalDurationSec) * 100}%`,
                 width: `${Math.max(2, ((viewEndSec - viewStartSec) / totalDurationSec) * 100)}%`,
               }}
-            />
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                setMinimapDrag('move');
+              }}
+            >
+              <div
+                className="absolute -left-1 top-0 bottom-0 w-2 cursor-ew-resize"
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  setMinimapDrag('left');
+                }}
+              />
+              <div
+                className="absolute -right-1 top-0 bottom-0 w-2 cursor-ew-resize"
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  setMinimapDrag('right');
+                }}
+              />
+            </div>
             <div
-              className="absolute top-0 bottom-0 w-px bg-[var(--accent)]"
+              className="absolute top-0 bottom-0 w-px bg-[var(--accent)] pointer-events-none"
               style={{ left: `${(playheadSec / totalDurationSec) * 100}%` }}
             />
           </div>
-          <span className="ml-2 text-[10px] font-mono-num text-[var(--text-muted)] shrink-0">
+          <span className="px-2 text-[10px] font-mono-num text-[var(--text-muted)] shrink-0">
             {viewStartSec.toFixed(1)}–{viewEndSec.toFixed(1)}s / {totalDurationSec.toFixed(1)}s
           </span>
         </div>
@@ -364,6 +477,7 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
 
         {/* WebGL2 Canvas + Interactive Overlays */}
         <div
+          ref={overlayRef}
           className="flex-1 min-w-0 relative overflow-hidden cursor-crosshair"
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setHover(null)}
@@ -377,13 +491,14 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
         >
           <canvas ref={canvasRef} className="w-full h-full block" />
 
-          {/* Selection Boxes Overlay */}
+          {/* Selection Boxes Overlay (Clickable + Right-Clickable) */}
           {selections.map((sel) => {
             const left = ((sel.beginTimeSec - viewStartSec) / Math.max(1e-6, viewEndSec - viewStartSec)) * 100;
             const width = ((sel.endTimeSec - sel.beginTimeSec) / Math.max(1e-6, viewEndSec - viewStartSec)) * 100;
             const top = freqToYNormFromTop(sel.highFreqHz) * 100;
             const bottom = freqToYNormFromTop(sel.lowFreqHz) * 100;
             if (left + width < 0 || left > 100) return null;
+            const isSelected = sel.id === selectedRowId;
             const strokeColor =
               sel.status === 'accepted'
                 ? 'var(--ok)'
@@ -393,18 +508,31 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
             return (
               <div
                 key={sel.id}
-                className="absolute pointer-events-none"
+                onMouseDown={(e) => {
+                  if (e.button === 0 && onSelectSelection) {
+                    e.stopPropagation();
+                    onSelectSelection(sel.id);
+                  }
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSelectSelection?.(sel.id);
+                  setCtxMenu({ x: e.clientX, y: e.clientY, selection: sel });
+                }}
+                className="absolute cursor-pointer"
                 style={{
                   left: `${left}%`,
-                  width: `${Math.max(0.4, width)}%`,
+                  width: `${Math.max(0.6, width)}%`,
                   top: `${top}%`,
-                  height: `${Math.max(1, bottom - top)}%`,
-                  border: `1.5px solid ${strokeColor}`,
-                  background: 'rgba(56, 189, 248, 0.08)',
+                  height: `${Math.max(1.5, bottom - top)}%`,
+                  border: `${isSelected ? 2 : 1.5}px solid ${strokeColor}`,
+                  background: isSelected ? 'var(--accent-soft)' : 'transparent',
                 }}
+                title={`${sel.species !== 'Unassigned' ? sel.species : sel.label} (${sel.beginTimeSec.toFixed(2)}–${sel.endTimeSec.toFixed(2)}s)`}
               >
                 <span
-                  className="absolute -top-4 left-0 text-[10px] font-mono-num px-1 rounded-sm whitespace-nowrap"
+                  className="absolute -top-4 left-0 text-[10px] font-mono-num px-1 rounded-xs whitespace-nowrap pointer-events-none"
                   style={{ background: 'var(--bg-surface)', color: strokeColor, border: '1px solid var(--border)' }}
                 >
                   {sel.species !== 'Unassigned' ? sel.species : sel.label}
@@ -442,12 +570,12 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
             />
           )}
 
-          {/* Harmonic Overtone Cursor (1x-5x) */}
+          {/* Theme-Safe Harmonic Overtone Cursor (1x-5x) */}
           {hover && params.harmonics > 0 && yAxisUnit === 'Hz' && (
             <>
               <div
-                className="absolute top-0 bottom-0 w-px bg-white/25 pointer-events-none"
-                style={{ left: hover.x }}
+                className="absolute top-0 bottom-0 w-px pointer-events-none"
+                style={{ left: hover.x, background: 'var(--accent)', opacity: 0.45 }}
               />
               {Array.from({ length: params.harmonics }, (_, idx) => {
                 const mult = idx + 1;
@@ -457,10 +585,10 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
                 return (
                   <div
                     key={mult}
-                    className="absolute left-0 right-0 border-t border-dashed border-white/40 pointer-events-none"
-                    style={{ top: `${topPct}%` }}
+                    className="absolute left-0 right-0 border-t border-dashed pointer-events-none"
+                    style={{ top: `${topPct}%`, borderColor: 'var(--accent)', opacity: 0.75 }}
                   >
-                    <span className="absolute right-1.5 -top-3.5 text-[9px] font-mono-num text-white/80 bg-black/50 px-1 rounded-xs">
+                    <span className="absolute right-1.5 -top-3.5 text-[9px] font-mono-num text-[var(--text-primary)] bg-[var(--bg-surface)]/90 border border-[var(--border)] px-1 rounded-xs">
                       {mult}x · {formatFreq(fh)}
                     </span>
                   </div>
@@ -489,7 +617,7 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
                 const dfHz = Math.abs(fA - fB);
                 return (
                   <div className="absolute -top-6 left-0 px-1.5 py-0.5 rounded-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[10px] font-mono-num text-[var(--text-primary)] whitespace-nowrap shadow-sm">
-                    Δt {dtMs.toFixed(1)} ms | Δf {dfHz.toFixed(0)} {yAxisUnit}
+                    Δt {dtMs.toFixed(1)} ms | Δf {dfHz.toFixed(0)} {yAxisUnit} (Esc to cancel)
                   </div>
                 );
               })()}
@@ -498,7 +626,7 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
 
           {/* Live Cursor Readout Pill */}
           {hover && !dragBox && (
-            <div className="absolute top-2 left-2 px-2 py-0.5 rounded-sm bg-[var(--bg-surface)]/90 border border-[var(--border)] text-[11px] font-mono-num text-[var(--text-secondary)] pointer-events-none">
+            <div className="absolute top-2 left-2 px-2 py-0.5 rounded-sm bg-[var(--bg-surface)]/95 border border-[var(--border)] text-[11px] font-mono-num text-[var(--text-secondary)] pointer-events-none">
               {hover.t.toFixed(3)} s · {formatFreq(hover.f)} · {hover.db.toFixed(1)} dB
             </div>
           )}
@@ -544,26 +672,93 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
         )}
       </div>
 
-      {/* X-Axis Ticks */}
-      <div className="h-5 shrink-0 border-t border-[var(--border)] bg-[var(--bg-surface)] flex items-center pl-11 pr-12 relative">
-        {xTicks.map((tk, i) => (
-          <span
-            key={i}
-            className="absolute text-[10px] font-mono-num text-[var(--text-muted)] -translate-x-1/2 pointer-events-none"
-            style={{ left: `calc(44px + ${tk.frac * 100}% * 0.88)` }}
-          >
-            {tk.label}
-          </span>
-        ))}
+      {/* Pixel-Exact X-Axis Ticks aligned directly beneath WebGL Canvas */}
+      <div className="h-5 shrink-0 border-t border-[var(--border)] bg-[var(--bg-surface)] flex items-center">
+        <div className="w-11 shrink-0" />
+        <div className="flex-1 min-w-0 relative h-full">
+          {xTicks.map((tk, i) => (
+            <span
+              key={i}
+              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 text-[10px] font-mono-num text-[var(--text-muted)] pointer-events-none"
+              style={{ left: `${Math.max(3, Math.min(97, tk.frac * 100))}%` }}
+            >
+              {tk.label}
+            </span>
+          ))}
+        </div>
+        {showColorbar && <div className="w-12 shrink-0" />}
       </div>
 
-      {/* Right-Click Context Menu */}
+      {/* Right-Click Context Menu (Spectrogram & Selection-Aware) */}
       {ctxMenu && (
         <div
-          className="fixed z-50 w-52 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-xl py-1 text-[12px]"
-          style={{ left: Math.min(window.innerWidth - 220, ctxMenu.x), top: Math.min(window.innerHeight - 220, ctxMenu.y) }}
+          className="fixed z-50 w-56 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-xl py-1 text-[12px]"
+          style={{
+            left: Math.min(window.innerWidth - 230, ctxMenu.x),
+            top: Math.min(window.innerHeight - 280, ctxMenu.y),
+          }}
           onClick={(e) => e.stopPropagation()}
         >
+          {ctxMenu.selection && (
+            <>
+              <div className="px-3 py-1 text-[10px] uppercase font-mono-num text-[var(--accent)] truncate">
+                Selection: {ctxMenu.selection.species !== 'Unassigned' ? ctxMenu.selection.species : ctxMenu.selection.label}
+              </div>
+              {onPlaySelection && (
+                <button
+                  type="button"
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] flex items-center gap-2 text-[var(--text-primary)]"
+                  onClick={() => {
+                    onPlaySelection(ctxMenu.selection!);
+                    setCtxMenu(null);
+                  }}
+                >
+                  <Play className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  Play Selection
+                </button>
+              )}
+              {onTriageSelection && (
+                <>
+                  <button
+                    type="button"
+                    className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] flex items-center gap-2 text-[var(--ok)]"
+                    onClick={() => {
+                      onTriageSelection(ctxMenu.selection!.id, 'accepted');
+                      setCtxMenu(null);
+                    }}
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    Confirm Selection (Y)
+                  </button>
+                  <button
+                    type="button"
+                    className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] flex items-center gap-2 text-[var(--err)]"
+                    onClick={() => {
+                      onTriageSelection(ctxMenu.selection!.id, 'rejected');
+                      setCtxMenu(null);
+                    }}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Reject Selection (N)
+                  </button>
+                </>
+              )}
+              {onDeleteSelection && (
+                <button
+                  type="button"
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] flex items-center gap-2 text-[var(--err)]"
+                  onClick={() => {
+                    onDeleteSelection(ctxMenu.selection!.id);
+                    setCtxMenu(null);
+                  }}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete Selection (Del)
+                </button>
+              )}
+              <div className="my-1 border-t border-[var(--border)]" />
+            </>
+          )}
           <button
             type="button"
             className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] flex items-center gap-2 text-[var(--text-primary)]"
@@ -609,7 +804,7 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
               }}
             >
               <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
-              Run Regional Detector
+              Run Active Detector
             </button>
           )}
           <div className="my-1 border-t border-[var(--border)]" />

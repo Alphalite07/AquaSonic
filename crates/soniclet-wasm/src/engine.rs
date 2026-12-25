@@ -9,20 +9,22 @@ use soniclet_ai::{
 use soniclet_audio::{encode_playback_pcm_bytes, select_playback_samples, PlaybackSettings};
 use soniclet_cache::{ActiveFilterSpec, MemoryBudgetConfig, MemoryPreset, PagedAudioEngine, WaveformMipmap};
 use soniclet_core::{
-    list_regional_presets, load_gold_standard_provenance, CalibrationMode, DiagnosticEntry,
-    DiagnosticLog, SampleRepresentation, SelfTestCertificate, Subsystem,
-    GOLD_STANDARD_PROVENANCE_JSON,
+    list_regional_presets, load_gold_standard_provenance, AcousticMedium, CalibrationMode,
+    DiagnosticEntry, DiagnosticLog, SampleRepresentation, SelfTestCertificate,
+    SensorCalibrationChain, Subsystem, TransferFunction, GOLD_STANDARD_PROVENANCE_JSON,
 };
 use soniclet_detect::{
-    classify_clicks_pamguard, compute_reef_snap_ecology, detect_and_mask_impulses,
-    estimate_sperm_whale_ipi, estimate_tdoa_bearing, extract_rocca_50_features,
-    identify_click_trains, predict_whistle, run_airgun_detector, run_bled, run_fin_whale_index,
-    run_fish_chorus_detector, run_gpl_detector, run_right_whale_upsweep_detector,
-    run_ship_detector, run_spice_click_detector, run_vad_segmenter, run_whistle_and_moan,
+    beamform_scan_response, classify_clicks_pamguard, compute_reef_snap_ecology,
+    detect_and_mask_impulses, estimate_sperm_whale_ipi, estimate_tdoa_bearing,
+    extract_rocca_50_features, identify_click_trains, localize_2d_tdoa, predict_whistle,
+    run_airgun_detector, run_bled, run_fin_whale_index, run_fish_chorus_detector,
+    run_gpl_detector, run_right_whale_upsweep_detector, run_ship_detector,
+    run_spice_click_detector, run_template_match, run_vad_segmenter, run_whistle_and_moan,
     train_rocca_rf, AirgunConfig, BledConfig, ClassifiedClick, DetectionEvent, FinWhaleConfig,
     FinWhaleIndexResult, FishChorusConfig, FishChorusResult, GplConfig, Localization2D,
     PamGuardClickPreset, ReefSnapEcology, RoccaFeatures, RoccaRfConfig, ShipDetectorConfig,
-    SpermIpiResult, SpiceClickConfig, VadConfig, VetoConfig, WhistleMoanConfig,
+    SpermIpiResult, SpiceClickConfig, TemplateMatchConfig, VadConfig, VetoConfig,
+    WhistleMoanConfig,
 };
 use soniclet_dsp::{
     compute_cepstrogram, compute_decidecade_bands, compute_ecoacoustic_indices,
@@ -137,6 +139,14 @@ pub struct BearingPoint {
 pub struct DetectorRunResponse {
     pub detections: Vec<DetectionEvent>,
     pub classified_clicks: Vec<ClassifiedClick>,
+    #[serde(default)]
+    pub click_waveforms: Vec<Vec<f32>>,
+    #[serde(default)]
+    pub click_spectra_db: Vec<Vec<f32>>,
+    #[serde(default)]
+    pub click_freqs_khz: Vec<f64>,
+    #[serde(default)]
+    pub vetoed_shrimp_count: usize,
     pub sperm_ipi: Option<SpermIpiResult>,
     pub fish_chorus: Option<FishChorusResult>,
     pub reef_ecology: Option<ReefSnapEcology>,
@@ -159,6 +169,7 @@ pub struct SoundscapeDielResponse {
     pub percentiles: SoundscapePercentiles,
     pub hms_bins: Vec<HybridMillidecadeBin>,
     pub fin_whale: FinWhaleIndexResult,
+    pub ecoacoustic: EcoacousticIndices,
     pub diel: DielSummary,
     pub reef_ecology: ReefSnapEcology,
     pub welch_mode: String,
@@ -300,18 +311,15 @@ impl SonicletEngine {
 
     pub fn get_waveform_window(
         &self,
-        _channel: usize,
+        channel: usize,
         start_sec: f64,
         end_sec: f64,
         bins: usize,
     ) -> Result<String, String> {
         let pager = self.require_pager()?;
-        let mipmap = self
-            .mipmap
-            .as_ref()
-            .ok_or_else(|| "No waveform mipmap available".to_string())?;
         let meta = &pager.source.meta;
         let sr = meta.sample_rate as f64;
+        let ch = channel.min(meta.num_channels.saturating_sub(1) as usize);
         let t0 = start_sec.clamp(0.0, meta.duration_sec.max(0.0));
         let t1 = end_sec.clamp(t0, meta.duration_sec.max(t0));
         let start_frame = (t0 * sr).floor() as u64;
@@ -319,15 +327,152 @@ impl SonicletEngine {
             .max(start_frame.saturating_add(1))
             .min(meta.total_frames);
         let n_bins = bins.clamp(16, 4096);
-        let buckets = mipmap.query_envelope(start_frame, end_frame, n_bins);
+
+        if ch == 0 {
+            let mipmap = self
+                .mipmap
+                .as_ref()
+                .ok_or_else(|| "No waveform mipmap available".to_string())?;
+            let buckets = mipmap.query_envelope(start_frame, end_frame, n_bins);
+            let resp = WaveformWindowResponse {
+                t_start: sanitize_f64(t0),
+                t_end: sanitize_f64(t1),
+                min: buckets.iter().map(|b| sanitize_f32(b.min)).collect(),
+                max: buckets.iter().map(|b| sanitize_f32(b.max)).collect(),
+                rms: buckets.iter().map(|b| sanitize_f32(b.rms)).collect(),
+            };
+            return to_safe_json(&resp);
+        }
+
+        // Multi-channel non-zero channel: compute envelope directly from cached pager window
+        let total = (end_frame.saturating_sub(start_frame) as usize)
+            .min(self.memory_cfg.max_viewport_frames())
+            .max(1);
+        let samples = pager
+            .read_cached_window(ch, start_frame, total)
+            .map_err(|e| format!("Channel {ch} waveform read failed: {e}"))?;
+        let mut min_v = Vec::with_capacity(n_bins);
+        let mut max_v = Vec::with_capacity(n_bins);
+        let mut rms_v = Vec::with_capacity(n_bins);
+        let n = samples.len();
+        for b in 0..n_bins {
+            let a = (b * n) / n_bins;
+            let z = (((b + 1) * n) / n_bins).max(a + 1).min(n);
+            if a >= z {
+                min_v.push(0.0);
+                max_v.push(0.0);
+                rms_v.push(0.0);
+                continue;
+            }
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            let mut acc = 0.0;
+            for &s in &samples[a..z] {
+                let v = sanitize_f64(s);
+                if v < lo {
+                    lo = v;
+                }
+                if v > hi {
+                    hi = v;
+                }
+                acc += v * v;
+            }
+            let cnt = (z - a) as f64;
+            min_v.push(sanitize_f32(lo as f32));
+            max_v.push(sanitize_f32(hi as f32));
+            rms_v.push(sanitize_f32((acc / cnt).sqrt() as f32));
+        }
         let resp = WaveformWindowResponse {
             t_start: sanitize_f64(t0),
             t_end: sanitize_f64(t1),
-            min: buckets.iter().map(|b| sanitize_f32(b.min)).collect(),
-            max: buckets.iter().map(|b| sanitize_f32(b.max)).collect(),
-            rms: buckets.iter().map(|b| sanitize_f32(b.rms)).collect(),
+            min: min_v,
+            max: max_v,
+            rms: rms_v,
         };
         to_safe_json(&resp)
+    }
+
+    pub fn close_audio(&mut self) -> Result<String, String> {
+        self.pager = None;
+        self.mipmap = None;
+        self.similarity_index = SimilarityIndex::new();
+        self.session_name.clear();
+        self.log.info(Subsystem::System, "Closed active audio session and freed caches");
+        Ok("closed".into())
+    }
+
+    pub fn set_calibration(
+        &mut self,
+        enabled: bool,
+        sensitivity_db: f64,
+        preamp_gain_db: f64,
+        adc_v_peak: f64,
+        medium: Option<String>,
+    ) -> Result<String, String> {
+        if !enabled {
+            self.calibration = CalibrationMode::Uncalibrated;
+            self.log.info(Subsystem::System, "Calibration disabled (Uncalibrated dBFS)");
+            return to_safe_json(&serde_json::json!({ "mode": "uncalibrated" }));
+        }
+        let med = match medium.as_deref().unwrap_or("water").trim().to_ascii_lowercase().as_str() {
+            "air" => AcousticMedium::Air,
+            _ => AcousticMedium::Water,
+        };
+        let chain = SensorCalibrationChain {
+            medium: med,
+            sensitivity_db_re_v_per_upa: sanitize_f64(sensitivity_db),
+            preamp_gain_db: sanitize_f64(preamp_gain_db),
+            adc_v_peak: sanitize_f64(adc_v_peak).max(1e-6),
+        };
+        self.calibration = CalibrationMode::SensorChain(chain);
+        self.log.info(
+            Subsystem::System,
+            format!(
+                "ISO 18405 calibration active: sens {:.1} dB, gain {:.1} dB, V_pk {:.3} V",
+                chain.sensitivity_db_re_v_per_upa, chain.preamp_gain_db, chain.adc_v_peak
+            ),
+        );
+        to_safe_json(&serde_json::json!({
+            "mode": "sensor_chain",
+            "sensitivity_db": chain.sensitivity_db_re_v_per_upa,
+            "preamp_gain_db": chain.preamp_gain_db,
+            "adc_v_peak": chain.adc_v_peak,
+        }))
+    }
+
+    pub fn load_tf_text(
+        &mut self,
+        name: String,
+        text: String,
+        medium: Option<String>,
+    ) -> Result<String, String> {
+        let tf = TransferFunction::from_str_table(name.clone(), &text)
+            .map_err(|e| format!("Failed to parse Triton .tf file '{name}': {e}"))?;
+        let count = tf.freqs_hz.len();
+        let min_hz = tf.freqs_hz.first().copied().unwrap_or(0.0);
+        let max_hz = tf.freqs_hz.last().copied().unwrap_or(0.0);
+        let med = match medium.as_deref().unwrap_or("water").trim().to_ascii_lowercase().as_str() {
+            "air" => AcousticMedium::Air,
+            _ => AcousticMedium::Water,
+        };
+        self.calibration = CalibrationMode::TritonTf { tf, medium: med };
+        self.log.info(
+            Subsystem::System,
+            format!("Loaded Triton .tf curve '{name}' ({count} pts, {min_hz:.1}-{max_hz:.1} Hz)"),
+        );
+        to_safe_json(&serde_json::json!({
+            "mode": "triton_tf",
+            "name": name,
+            "point_count": count,
+            "min_hz": min_hz,
+            "max_hz": max_hz,
+        }))
+    }
+
+    pub fn clear_calibration(&mut self) -> Result<String, String> {
+        self.calibration = CalibrationMode::Uncalibrated;
+        self.log.info(Subsystem::System, "Cleared calibration to Uncalibrated (dBFS)");
+        to_safe_json(&serde_json::json!({ "mode": "uncalibrated" }))
     }
 
     pub fn open_audio_bytes(&mut self, name: String, bytes: Vec<u8>) -> Result<String, String> {
@@ -801,6 +946,7 @@ impl SonicletEngine {
         shrimp_veto: bool,
         denoise_enabled: bool,
         ab_bypass: bool,
+        volume: Option<f32>,
     ) -> Result<Vec<u8>, String> {
         let (raw, sr, _, _) = self.read_processed_window(
             channel, start_sec, span_sec, "none", 0.0, 0.0, false, false, 1.5, true,
@@ -829,7 +975,7 @@ impl SonicletEngine {
             speed_factor,
             heterodyne_enabled: heterodyne,
             heterodyne_carrier_hz: carrier_hz,
-            volume: 0.9,
+            volume: volume.unwrap_or(0.9).clamp(0.0, 1.5),
             ab_bypass,
         };
         Ok(encode_playback_pcm_bytes(chosen, sr, 48_000.0, settings))
@@ -874,11 +1020,22 @@ impl SonicletEngine {
 
         let mut detections: Vec<DetectionEvent> = Vec::new();
         let mut classified_clicks: Vec<ClassifiedClick> = Vec::new();
+        let mut click_waveforms: Vec<Vec<f32>> = Vec::new();
+        let mut click_spectra_db: Vec<Vec<f32>> = Vec::new();
+        let mut click_freqs_khz: Vec<f64> = Vec::new();
+        let mut vetoed_shrimp_count: usize = 0;
         let mut sperm_ipi: Option<SpermIpiResult> = None;
         let mut fish_chorus: Option<FishChorusResult> = None;
         let mut reef_ecology: Option<ReefSnapEcology> = None;
         let mut bearings_deg: Vec<BearingPoint> = Vec::new();
-        let localization_2d: Option<Localization2D> = None;
+        let mut localization_2d: Option<Localization2D> = None;
+        if shrimp_veto && samples.len() >= 64 {
+            let (raw_unvetoed, _, _, _) = self.read_processed_window(
+                channel, start_sec, span_sec, "none", lo, hi, false, false, 1.5, true,
+            )?;
+            let veto_info = detect_and_mask_impulses(&raw_unvetoed, sr, &VetoConfig::default());
+            vetoed_shrimp_count = veto_info.impulses_blanked;
+        }
         let start_utc_hour = pager
             .source
             .meta
@@ -1210,10 +1367,175 @@ impl SonicletEngine {
                 reef_ecology = Some(eco);
                 sum
             }
+            "xcorr" | "template_match" => {
+                let spec = compute_spectrogram(&samples, sr, &spec_cfg, &self.calibration, repr)
+                    .map_err(|e| format!("XCorr spectrogram failed: {e}"))?;
+                let k_lo = spec
+                    .freqs_hz
+                    .iter()
+                    .position(|&f| f >= lo)
+                    .unwrap_or(0);
+                let k_hi = spec
+                    .freqs_hz
+                    .iter()
+                    .rposition(|&f| f <= hi)
+                    .unwrap_or(spec.nfreq.saturating_sub(1))
+                    .max(k_lo);
+                let tpl_bins = (k_hi - k_lo + 1).max(1);
+                let tpl_cols = (spec.ntime / 8).clamp(3, 24).min(spec.ntime);
+                if spec.ntime >= tpl_cols && tpl_bins > 0 {
+                    let mut best_c0 = 0usize;
+                    let mut best_e = f64::NEG_INFINITY;
+                    for c0 in 0..=(spec.ntime - tpl_cols) {
+                        let mut e = 0.0;
+                        for c in 0..tpl_cols {
+                            let base = (c0 + c) * spec.nfreq + k_lo;
+                            for b in 0..tpl_bins {
+                                e += spec.psd_db_f32[base + b] as f64;
+                            }
+                        }
+                        if e > best_e {
+                            best_e = e;
+                            best_c0 = c0;
+                        }
+                    }
+                    let mut tpl = Vec::with_capacity(tpl_cols * tpl_bins);
+                    for c in 0..tpl_cols {
+                        let base = (best_c0 + c) * spec.nfreq + k_lo;
+                        tpl.extend_from_slice(&spec.psd_db_f32[base..base + tpl_bins]);
+                    }
+                    let min_score = (snr_db / 15.0).clamp(0.45, 0.92);
+                    detections = run_template_match(
+                        &spec,
+                        k_lo,
+                        tpl_cols,
+                        tpl_bins,
+                        &tpl,
+                        &TemplateMatchConfig {
+                            min_score,
+                            min_separation_sec: 0.25,
+                            label: "XCorr_Template".into(),
+                        },
+                    );
+                }
+                format!(
+                    "Spectrogram XCorr matched {} occurrences in {:.0}-{:.0} Hz",
+                    detections.len(),
+                    lo,
+                    hi
+                )
+            }
+            "beamformer" | "localize_2d" => {
+                if num_ch < 2 {
+                    "2D Beamformer / Localizer requires >= 2 channels".to_string()
+                } else {
+                    let mut ch_bufs: Vec<Vec<f64>> = vec![samples.clone()];
+                    for c_idx in 1..(num_ch as usize).min(4) {
+                        let (s_c, _, _, _) = self.read_processed_window(
+                            c_idx, start_sec, span_sec, "none", lo, hi, shrimp_veto, denoise_enabled, 1.5, false,
+                        )?;
+                        ch_bufs.push(s_c);
+                    }
+                    let min_len = ch_bufs.iter().map(|v| v.len()).min().unwrap_or(0);
+                    let slices: Vec<&[f64]> = ch_bufs.iter().map(|v| &v[..min_len]).collect();
+                    let spacing_m = 1.5;
+                    let hydro_x: Vec<f64> = (0..slices.len()).map(|i| i as f64 * spacing_m).collect();
+                    let scan = beamform_scan_response(&slices, sr, &hydro_x, 1500.0, 5.0);
+                    if let Some((best_deg, best_db)) = scan
+                        .iter()
+                        .copied()
+                        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+                    {
+                        bearings_deg.push(BearingPoint {
+                            time_sec: t_offset,
+                            bearing_deg: best_deg,
+                            confidence: 0.9,
+                            label: format!("Beamformer ({best_db:.1} dB)"),
+                        });
+                    }
+                    if ch_bufs.len() >= 3 {
+                        let mut tdoas = Vec::new();
+                        for c_idx in 1..ch_bufs.len() {
+                            if let Some(b) = estimate_tdoa_bearing(
+                                slices[0],
+                                slices[c_idx],
+                                sr,
+                                spacing_m,
+                                1500.0,
+                            ) {
+                                tdoas.push(b.tdoa_sec);
+                            }
+                        }
+                        if tdoas.len() == ch_bufs.len() - 1 {
+                            let coords: Vec<[f64; 2]> = (0..ch_bufs.len())
+                                .map(|i| {
+                                    let ang = (i as f64) * std::f64::consts::TAU / (ch_bufs.len() as f64);
+                                    [spacing_m * ang.cos(), spacing_m * ang.sin()]
+                                })
+                                .collect();
+                            localization_2d = localize_2d_tdoa(&coords, &tdoas, 1500.0);
+                        }
+                    }
+                    format!(
+                        "Delay-and-Sum Beamformer scanned {} angles ({}ch){}",
+                        scan.len(),
+                        slices.len(),
+                        if let Some(loc) = localization_2d {
+                            format!(", 2D pos ({:.1}m, {:.1}m)", loc.x_m, loc.y_m)
+                        } else {
+                            String::new()
+                        }
+                    )
+                }
+            }
             other => {
                 return Err(format!("Unknown detector method '{other}'"));
             }
         };
+
+        // Extract aligned click waveforms & spectra for DetEdit QA when clicks were detected
+        if !classified_clicks.is_empty() {
+            let max_clicks = classified_clicks.len().min(64);
+            let half_win = ((0.0005 * sr).round() as usize).clamp(16, 128);
+            let win_n = half_win * 2;
+            let nfft_c = win_n.next_power_of_two().clamp(64, 512);
+            let nfreq_c = nfft_c / 2 + 1;
+            let step_f = (nfreq_c / 32).max(1);
+            for r in (0..nfreq_c).step_by(step_f) {
+                click_freqs_khz.push((r as f64 * sr / nfft_c as f64) / 1000.0);
+            }
+            let c_cfg = SpectrogramConfig {
+                nfft: nfft_c,
+                overlap_pct: 0.0,
+                window: WindowKind::HannSymmetric,
+                detrend_mean: true,
+                window_len: None,
+            };
+            for cc in classified_clicks.iter().take(max_clicks) {
+                let center = (cc.click.peak_time_sec * sr).round() as usize;
+                let s0 = center.saturating_sub(half_win);
+                let s1 = (s0 + win_n).min(samples.len());
+                let mut snip = vec![0.0_f64; win_n];
+                let copy_len = s1.saturating_sub(s0).min(win_n);
+                if copy_len > 0 {
+                    snip[..copy_len].copy_from_slice(&samples[s0..s0 + copy_len]);
+                }
+                let peak = snip.iter().map(|v| v.abs()).fold(1e-9_f64, f64::max);
+                let mut wf48 = Vec::with_capacity(48);
+                for k in 0..48 {
+                    let idx = (k * win_n) / 48;
+                    wf48.push(sanitize_f32((snip[idx] / peak) as f32));
+                }
+                click_waveforms.push(wf48);
+                if let Ok(sp) = compute_spectrogram(&snip, sr, &c_cfg, &self.calibration, repr) {
+                    let mut row_db = Vec::with_capacity(click_freqs_khz.len());
+                    for r in (0..nfreq_c).step_by(step_f) {
+                        row_db.push(sanitize_f32(sp.psd_db_f32.get(r).copied().unwrap_or(-100.0)));
+                    }
+                    click_spectra_db.push(row_db);
+                }
+            }
+        }
 
         // Shift detection timestamps by window offset t_offset
         for d in &mut detections {
@@ -1230,6 +1552,10 @@ impl SonicletEngine {
         let resp = DetectorRunResponse {
             detections,
             classified_clicks,
+            click_waveforms,
+            click_spectra_db,
+            click_freqs_khz,
+            vetoed_shrimp_count,
             sperm_ipi,
             fish_chorus,
             reef_ecology,
@@ -1361,6 +1687,15 @@ impl SonicletEngine {
             WelchAveraging::Mean => compute_hybrid_millidecades(&percentiles.freqs_hz, &percentiles.l50_db),
         };
         let fin_whale = run_fin_whale_index(&ltsa, &FinWhaleConfig::default());
+        let eco_spec = compute_spectrogram(&samples, sr, &spec_cfg, &self.calibration, meta.sample_repr)
+            .map_err(|e| format!("Soundscape ecoacoustic STFT failed: {e}"))?;
+        let ecoacoustic = compute_ecoacoustic_indices(
+            &eco_spec,
+            (20.0, (sr * 0.5).min(2000.0)),
+            ((sr * 0.5).min(1000.0), (sr * 0.5).clamp(1500.0, 12000.0)),
+            -50.0,
+            10,
+        );
 
         let selections: Vec<SelectionRecord> =
             serde_json::from_str(&selections_json).unwrap_or_default();
@@ -1395,6 +1730,7 @@ impl SonicletEngine {
             percentiles,
             hms_bins,
             fin_whale,
+            ecoacoustic,
             diel,
             reef_ecology,
             welch_mode: welch_mode_label,

@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """
-AquaSonic v1.0.0 (2027) — Reproducible Publication-Grade Documentation Builder (3 PDFs + DOCX)
-Builds in one command:
-  1. `docs/AquaSonic_v1.0.0_Complete_Tutorial.pdf` (from `docs/TUTORIAL_AND_COMPLETE_GUIDE.md`)
-  2. `docs/AquaSonic_v1.0.0_Complete_Tutorial.docx` (from `docs/TUTORIAL_AND_COMPLETE_GUIDE.md`)
-  3. `docs/AquaSonic_v1.0.0_Verification_Dossier.pdf` (from `docs/GOLD_STANDARD_VERIFICATION_DOSSIER.md`)
-  4. `docs/AquaSonic_v1.0.0_Engineering_Chronicle.pdf` (from `docs/COMPLETE_ENGINEERING_CHRONICLE.md`)
+Soniclet v1.0.0 (2027) — Reproducible Publication-Grade Documentation Builder (3 PDFs + DOCX)
+Builds in one command (using atomic .tmp writes) and syncs PDFs into `ui/public/docs/`:
+  1. `docs/Tutorial.pdf` (from `docs/Tutorial.md`)
+  2. `docs/Tutorial.docx` (from `docs/Tutorial.md`)
+  3. `docs/Verification_Dossier.pdf` (from `docs/Verification_Dossier.md`)
+  4. `docs/Engineering_Chronicle.pdf` (from `docs/Engineering_Chronicle.md`)
 """
 
 import base64
 import html
 import re
+import shutil
 from pathlib import Path
 
 from docx import Document
@@ -21,16 +22,17 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 ASSETS = ROOT / "assets"
+UI_PUBLIC_DOCS = ROOT / "ui" / "public" / "docs"
 
-MD_PATH = DOCS / "TUTORIAL_AND_COMPLETE_GUIDE.md"
-PDF_PATH = DOCS / "AquaSonic_v1.0.0_Complete_Tutorial.pdf"
-DOCX_PATH = DOCS / "AquaSonic_v1.0.0_Complete_Tutorial.docx"
+MD_PATH = DOCS / "Tutorial.md"
+PDF_PATH = DOCS / "Tutorial.pdf"
+DOCX_PATH = DOCS / "Tutorial.docx"
 
-DOSSIER_MD_PATH = DOCS / "GOLD_STANDARD_VERIFICATION_DOSSIER.md"
-DOSSIER_PDF_PATH = DOCS / "AquaSonic_v1.0.0_Verification_Dossier.pdf"
+DOSSIER_MD_PATH = DOCS / "Verification_Dossier.md"
+DOSSIER_PDF_PATH = DOCS / "Verification_Dossier.pdf"
 
-CHRONICLE_MD_PATH = DOCS / "COMPLETE_ENGINEERING_CHRONICLE.md"
-CHRONICLE_PDF_PATH = DOCS / "AquaSonic_v1.0.0_Engineering_Chronicle.pdf"
+CHRONICLE_MD_PATH = DOCS / "Engineering_Chronicle.md"
+CHRONICLE_PDF_PATH = DOCS / "Engineering_Chronicle.pdf"
 
 
 def img_to_data_uri(img_path: Path) -> str:
@@ -43,12 +45,9 @@ def img_to_data_uri(img_path: Path) -> str:
 
 def inline_md_to_html(text: str) -> str:
     text = html.escape(text)
-    # Code spans
     text = re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
-    # Bold + italic
     text = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", text)
     text = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", text)
-    # Links [label](url)
     text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', text)
     return text
 
@@ -75,7 +74,6 @@ def markdown_to_html_body(md_text: str):
 
     while i < n:
         line = lines[i]
-        # Fenced code block
         if line.strip().startswith("```"):
             close_lists()
             if not in_code:
@@ -103,7 +101,6 @@ def markdown_to_html_body(md_text: str):
             i += 1
             continue
 
-        # Image line ![alt](relpath)
         m_img = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)$", stripped)
         if m_img:
             close_lists()
@@ -117,7 +114,6 @@ def markdown_to_html_body(md_text: str):
             i += 1
             continue
 
-        # Headings
         m_h = re.match(r"^(#{1,4})\s+(.*)$", stripped)
         if m_h:
             close_lists()
@@ -132,7 +128,6 @@ def markdown_to_html_body(md_text: str):
             i += 1
             continue
 
-        # Callout / Blockquote
         if stripped.startswith(">"):
             close_lists()
             q_lines = []
@@ -142,7 +137,6 @@ def markdown_to_html_body(md_text: str):
             out.append(f'<div class="callout">{inline_md_to_html(" ".join(q_lines))}</div>')
             continue
 
-        # Markdown Table
         if "|" in stripped and i + 1 < n and re.match(r"^\|?[\s:\-|]+\|?$", lines[i + 1].strip()):
             close_lists()
             headers = [c.strip() for c in stripped.strip("|").split("|")]
@@ -161,7 +155,6 @@ def markdown_to_html_body(md_text: str):
             out.append("".join(t_html))
             continue
 
-        # Unordered list
         if stripped.startswith(("- ", "* ")):
             if in_ol:
                 out.append("</ol>")
@@ -173,7 +166,6 @@ def markdown_to_html_body(md_text: str):
             i += 1
             continue
 
-        # Ordered list
         m_ol = re.match(r"^\d+\.\s+(.*)$", stripped)
         if m_ol:
             if in_ul:
@@ -319,12 +311,13 @@ BASE_CSS = """
 
 def render_pdf(browser, html_content: str, out_pdf: Path, header_label: str, tmp_name: str):
     tmp_html = DOCS / tmp_name
+    tmp_pdf = out_pdf.with_suffix(".tmp.pdf")
     tmp_html.write_text(html_content, encoding="utf-8")
     try:
         page = browser.new_page()
         page.goto(tmp_html.as_uri(), wait_until="load")
         page.pdf(
-            path=str(out_pdf),
+            path=str(tmp_pdf),
             format="A4",
             print_background=True,
             display_header_footer=True,
@@ -333,8 +326,10 @@ def render_pdf(browser, html_content: str, out_pdf: Path, header_label: str, tmp
             margin={"top": "18mm", "bottom": "18mm", "left": "16mm", "right": "16mm"},
         )
         page.close()
+        tmp_pdf.replace(out_pdf)
     finally:
         tmp_html.unlink(missing_ok=True)
+        tmp_pdf.unlink(missing_ok=True)
     print(f"[PDF ] Built {out_pdf} ({out_pdf.stat().st_size / 1e6:.2f} MB)")
 
 
@@ -352,20 +347,20 @@ def build_tutorial_html(md_text: str) -> str:
 </head>
 <body>
   <section class="cover">
-    <img src="{logo_uri}" alt="AquaSonic Logo"/>
-    <h1>AquaSonic v1.0.0</h1>
-    <div class="sub">Complete Researcher &amp; Colleague Tutorial Guide<br/>MATLAB-Independent Native Rust Bioacoustics &amp; Marine PAM Workstation</div>
+    <img src="{logo_uri}" alt="Soniclet Logo"/>
+    <h1>Soniclet v1.0.0</h1>
+    <div class="sub">Complete Researcher Tutorial Guide<br/>MATLAB-Independent Bioacoustics &amp; Marine PAM Workstation</div>
     <div>
       <span class="pill">Windows • macOS • Linux</span>
-      <span class="pill">Live WebAssembly App</span>
-      <span class="pill">Triton • Raven • PAMGuard • BirdNET</span>
+      <span class="pill">Tauri v2 + React 19 + WebGL2</span>
+      <span class="pill">Triton • Raven • PAMGuard • ROCCA • BirdNET</span>
     </div>
     <div class="meta-box">
       <strong>Author:</strong> Anbu Saravanan (ORCID: 0009-0009-1770-7700)<br/>
       <strong>Version:</strong> v1.0.0 (2027) &nbsp;|&nbsp; <strong>License:</strong> MIT<br/>
       <strong>Zenodo DOI:</strong> <a href="https://doi.org/10.5281/zenodo.25562296">10.5281/zenodo.25562296</a><br/>
-      <strong>Repository:</strong> <a href="https://github.com/Alphalite07/AquaSonic">https://github.com/Alphalite07/AquaSonic</a><br/>
-      <strong>Live Web App:</strong> <a href="https://alphalite07.github.io/AquaSonic/">https://alphalite07.github.io/AquaSonic/</a>
+      <strong>Repository:</strong> <a href="https://github.com/Alphalite07/Soniclet">https://github.com/Alphalite07/Soniclet</a><br/>
+      <strong>Live Web App:</strong> <a href="https://alphalite07.github.io/Soniclet/">https://alphalite07.github.io/Soniclet/</a>
     </div>
   </section>
 
@@ -396,14 +391,14 @@ def build_dossier_html(md_text: str) -> str:
 </head>
 <body>
   <section class="cover metrology">
-    <img src="{logo_uri}" alt="AquaSonic Logo"/>
+    <img src="{logo_uri}" alt="Soniclet Logo"/>
     <div class="kicker">Formal Metrology &amp; Scientific Audit Report</div>
-    <h1>AquaSonic v1.0.0 (2027)<br/>Gold-Standard Verification Dossier</h1>
+    <h1>Soniclet v1.0.0 (2027)<br/>Verification Dossier</h1>
     <div class="sub">Independent Cross-Software Quantitative Verification on Real NOAA DCLDE, SanctSound, Scripps HARP, Cornell BirdNET &amp; scikit-maad Bioacoustic Recordings</div>
     <div>
       <span class="pill">ISO 18405:2017</span>
       <span class="pill">IEC 61260-1 / MANTA HMS</span>
-      <span class="pill">Scripps Triton Parity</span>
+      <span class="pill">10/10 Live Self-Test</span>
       <span class="pill">ONNX Runtime Parity</span>
     </div>
     <div class="kpi-strip">
@@ -416,8 +411,8 @@ def build_dossier_html(md_text: str) -> str:
       <strong>Author:</strong> Anbu Saravanan (ORCID: 0009-0009-1770-7700)<br/>
       <strong>Version:</strong> v1.0.0 (2027) &nbsp;|&nbsp; <strong>License:</strong> MIT &nbsp;|&nbsp; <strong>Audit Status:</strong> ALL CHECKS PASS<br/>
       <strong>Zenodo DOI:</strong> <a href="https://doi.org/10.5281/zenodo.25562296">10.5281/zenodo.25562296</a><br/>
-      <strong>Repository:</strong> <a href="https://github.com/Alphalite07/AquaSonic">https://github.com/Alphalite07/AquaSonic</a><br/>
-      <strong>Live Web App:</strong> <a href="https://alphalite07.github.io/AquaSonic/">https://alphalite07.github.io/AquaSonic/</a>
+      <strong>Repository:</strong> <a href="https://github.com/Alphalite07/Soniclet">https://github.com/Alphalite07/Soniclet</a><br/>
+      <strong>Live Web App:</strong> <a href="https://alphalite07.github.io/Soniclet/">https://alphalite07.github.io/Soniclet/</a>
     </div>
   </section>
 
@@ -448,15 +443,15 @@ def build_chronicle_html(md_text: str) -> str:
 </head>
 <body>
   <section class="cover chronicle">
-    <img src="{logo_uri}" alt="AquaSonic Logo"/>
+    <img src="{logo_uri}" alt="Soniclet Logo"/>
     <div class="kicker">Complete Engineering Chronicle &amp; Architectural Defense</div>
-    <h1>AquaSonic v1.0.0 (2027)<br/>Engineering Chronicle</h1>
-    <div class="sub">Origin, 15 Architectural Decisions, Chronological Audit History, 6 Visual Verification Benchmarks, Honest Limitations Registry &amp; Showcase Viva Q&amp;A</div>
+    <h1>Soniclet v1.0.0 (2027)<br/>Engineering Chronicle</h1>
+    <div class="sub">Genesis, Tauri v2 + React 19 + WebGL2 + React Flow Architecture, Arabian Sea &amp; Regional Marine Suite, 6 Visual Benchmarks, Honest Limitations &amp; 15-Question Viva Q&amp;A</div>
     <div>
-      <span class="pill">10-Crate Native Rust</span>
-      <span class="pill">66 Passing Tests</span>
-      <span class="pill">56 BibTeX References</span>
-      <span class="pill">15 ADR Defenses</span>
+      <span class="pill">11-Crate Rust Core</span>
+      <span class="pill">85+ Passing Tests</span>
+      <span class="pill">65 Verified References</span>
+      <span class="pill">15 Viva Defenses</span>
     </div>
     <div class="kpi-strip">
       <div class="kpi"><div class="val">5.7x–25.5x</div><div class="lbl">Faster vs Python/SciPy</div></div>
@@ -468,8 +463,8 @@ def build_chronicle_html(md_text: str) -> str:
       <strong>Author:</strong> Anbu Saravanan (ORCID: 0009-0009-1770-7700)<br/>
       <strong>Version:</strong> v1.0.0 (2027) &nbsp;|&nbsp; <strong>License:</strong> MIT &nbsp;|&nbsp; <strong>Verification:</strong> 20 Real-Data Benchmarks<br/>
       <strong>Zenodo DOI:</strong> <a href="https://doi.org/10.5281/zenodo.25562296">10.5281/zenodo.25562296</a><br/>
-      <strong>Repository:</strong> <a href="https://github.com/Alphalite07/AquaSonic">https://github.com/Alphalite07/AquaSonic</a><br/>
-      <strong>Live Web App:</strong> <a href="https://alphalite07.github.io/AquaSonic/">https://alphalite07.github.io/AquaSonic/</a>
+      <strong>Repository:</strong> <a href="https://github.com/Alphalite07/Soniclet">https://github.com/Alphalite07/Soniclet</a><br/>
+      <strong>Live Web App:</strong> <a href="https://alphalite07.github.io/Soniclet/">https://alphalite07.github.io/Soniclet/</a>
     </div>
   </section>
 
@@ -492,10 +487,9 @@ def build_docx(md_text: str):
     style.font.name = "Calibri"
     style.font.size = Pt(10.5)
 
-    # Cover Page
     p_title = doc.add_paragraph()
     p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = p_title.add_run("\n\nAquaSonic v1.0.0 (2027)\n")
+    r = p_title.add_run("\n\nSoniclet v1.0.0 (2027)\n")
     r.bold = True
     r.font.size = Pt(28)
     r.font.color.rgb = RGBColor(0x03, 0x69, 0xA1)
@@ -503,12 +497,12 @@ def build_docx(md_text: str):
     p_sub = doc.add_paragraph()
     p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
     rs = p_sub.add_run(
-        "Complete Researcher & Colleague Tutorial Guide\n"
-        "MATLAB-Independent Native Rust Bioacoustics & Marine PAM Workstation\n\n"
+        "Complete Researcher Tutorial Guide\n"
+        "MATLAB-Independent Bioacoustics & Marine PAM Workstation\n\n"
         "Author: Anbu Saravanan (ORCID: 0009-0009-1770-7700)\n"
         "Zenodo DOI: 10.5281/zenodo.25562296\n"
-        "GitHub: https://github.com/Alphalite07/AquaSonic\n"
-        "Live Web App: https://alphalite07.github.io/AquaSonic/"
+        "GitHub: https://github.com/Alphalite07/Soniclet\n"
+        "Live Web App: https://alphalite07.github.io/Soniclet/"
     )
     rs.font.size = Pt(11.5)
     doc.add_page_break()
@@ -591,7 +585,9 @@ def build_docx(md_text: str):
             doc.add_paragraph(clean)
         i += 1
 
-    doc.save(str(DOCX_PATH))
+    tmp_docx = DOCX_PATH.with_suffix(".tmp.docx")
+    doc.save(str(tmp_docx))
+    tmp_docx.replace(DOCX_PATH)
     print(f"[DOCX] Built {DOCX_PATH} ({DOCX_PATH.stat().st_size / 1e6:.2f} MB)")
 
 
@@ -610,26 +606,35 @@ def main():
             browser,
             tutorial_html,
             PDF_PATH,
-            "AquaSonic v1.0.0 (2027) — Complete Tutorial Guide",
+            "Soniclet v1.0.0 (2027) — Complete Tutorial Guide",
             "_tmp_tutorial_render.html",
         )
         render_pdf(
             browser,
             dossier_html,
             DOSSIER_PDF_PATH,
-            "AquaSonic v1.0.0 (2027) — Gold-Standard Verification Dossier",
+            "Soniclet v1.0.0 (2027) — Verification Dossier",
             "_tmp_dossier_render.html",
         )
         render_pdf(
             browser,
             chronicle_html,
             CHRONICLE_PDF_PATH,
-            "AquaSonic v1.0.0 (2027) — Complete Engineering Chronicle",
+            "Soniclet v1.0.0 (2027) — Engineering Chronicle",
             "_tmp_chronicle_render.html",
         )
         browser.close()
 
     build_docx(tutorial_md)
+
+    # Sync built PDFs into ui/public/docs/ atomically
+    UI_PUBLIC_DOCS.mkdir(parents=True, exist_ok=True)
+    for pdf in (PDF_PATH, DOSSIER_PDF_PATH, CHRONICLE_PDF_PATH):
+        dest = UI_PUBLIC_DOCS / pdf.name
+        tmp = dest.with_suffix(".tmp.pdf")
+        shutil.copy2(pdf, tmp)
+        tmp.replace(dest)
+        print(f"[SYNC] Copied {pdf.name} -> {dest}")
 
 
 if __name__ == "__main__":

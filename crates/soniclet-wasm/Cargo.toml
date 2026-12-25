@@ -1,0 +1,27 @@
+[package]
+name = "soniclet-wasm"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soniclet-core.workspace = true
+soniclet-io.workspace = true
+soniclet-dsp.workspace = true
+soniclet-cache.workspace = true
+soniclet-detect.workspace = true
+soniclet-store.workspace = true
+soniclet-audio.workspace = true
+soniclet-ai.workspace = true
+
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+web-time.workspace = true
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+getrandom.workspace = true

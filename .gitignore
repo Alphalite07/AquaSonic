@@ -10,4 +10,7 @@ validation_data/
 crates/aquasonic-app/dist/
 __pycache__/
 *.pyc
-
+ui/node_modules/
+ui/dist/
+ui/src/wasm/
+ui/public/wasm/

@@ -1,0 +1,35 @@
+[package]
+name = "soniclet-desktop"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "Soniclet"
+path = "src/main.rs"
+doc = false
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+soniclet-core.workspace = true
+soniclet-io.workspace = true
+soniclet-dsp.workspace = true
+soniclet-cache.workspace = true
+soniclet-detect.workspace = true
+soniclet-store.workspace = true
+soniclet-audio.workspace = true
+soniclet-ai.workspace = true
+
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+tauri-plugin-fs.workspace = true
+tauri-plugin-opener.workspace = true
+
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+web-time.workspace = true

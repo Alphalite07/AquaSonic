@@ -1,0 +1,168 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+:root,
+[data-theme="obsidian"] {
+  --bg-app: #0A0D12;
+  --bg-surface: #11161F;
+  --bg-elevated: #181F2B;
+  --bg-hover: #1E2736;
+  --border: #232C3D;
+  --border-strong: #324058;
+  --text-primary: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+  --accent: #38BDF8;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --accent-text: #06131E;
+  --ok: #34D399;
+  --warn: #FBBF24;
+  --err: #F87171;
+  --canvas-bg: #070A0F;
+}
+
+[data-theme="ocean"] {
+  --bg-app: #07131E;
+  --bg-surface: #0D1E2E;
+  --bg-elevated: #132A40;
+  --bg-hover: #1A3652;
+  --border: #1E3A54;
+  --border-strong: #2C5275;
+  --text-primary: #ECFEFF;
+  --text-secondary: #BAE6FD;
+  --text-muted: #7FA7C7;
+  --accent: #2DD4BF;
+  --accent-soft: rgba(45, 212, 191, 0.15);
+  --accent-text: #042026;
+  --ok: #34D399;
+  --warn: #FBBF24;
+  --err: #FB7185;
+  --canvas-bg: #040D16;
+}
+
+[data-theme="daylight"] {
+  --bg-app: #F8FAFC;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #F1F5F9;
+  --bg-hover: #E2E8F0;
+  --border: #CBD5E1;
+  --border-strong: #94A3B8;
+  --text-primary: #0F172A;
+  --text-secondary: #334155;
+  --text-muted: #64748B;
+  --accent: #0284C7;
+  --accent-soft: rgba(2, 132, 199, 0.12);
+  --accent-text: #FFFFFF;
+  --ok: #059669;
+  --warn: #D97706;
+  --err: #DC2626;
+  --canvas-bg: #F1F5F9;
+}
+
+[data-theme="night"] {
+  --bg-app: #0B0707;
+  --bg-surface: #160D0D;
+  --bg-elevated: #221414;
+  --bg-hover: #2E1A1A;
+  --border: #3A1C1C;
+  --border-strong: #582828;
+  --text-primary: #FEF2F2;
+  --text-secondary: #FECACA;
+  --text-muted: #B88A8A;
+  --accent: #F59E0B;
+  --accent-soft: rgba(245, 158, 11, 0.16);
+  --accent-text: #1A0A04;
+  --ok: #D97706;
+  --warn: #F59E0B;
+  --err: #EF4444;
+  --canvas-bg: #070404;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hairline studio scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Precision studio range sliders */
+input[type='range'].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-strong);
+  outline: none;
+  cursor: pointer;
+}
+input[type='range'].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 1.5px solid var(--bg-surface);
+  cursor: pointer;
+  transition: transform 0.1s ease;
+}
+input[type='range'].studio-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+/* React Flow theme overrides */
+.react-flow {
+  background: var(--bg-app) !important;
+}
+.react-flow__controls {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border) !important;
+  box-shadow: none !important;
+}
+.react-flow__controls-button {
+  background: var(--bg-surface) !important;
+  border-bottom: 1px solid var(--border) !important;
+  fill: var(--text-secondary) !important;
+}
+.react-flow__controls-button:hover {
+  background: var(--bg-hover) !important;
+}
+.react-flow__minimap {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border) !important;
+}

@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """
-AquaSonic v1.0.0 (2027) — Real Rust vs Python (SciPy / Librosa) Speed & Peak RAM Benchmark
+Soniclet v1.0.0 (2027) — Real Rust vs Python (SciPy / Librosa) Speed & Peak RAM Benchmark
 
 Measures REAL wall-clock execution time (ms, median of 5 runs) and peak RSS memory (MB)
-comparing AquaSonic's native Rust release binary (`target/release/aquasonic.exe`) against
+comparing Soniclet's native Rust release binary (`target/release/soniclet.exe`) against
 standard Python bioacoustics workflows (`scipy.signal` + `librosa`) on real open-access DCLDE
 recordings:
   1. DCLDE 2013: `validation_data/dclde2013/NOPP6_EST_20090328_000000_CH10.wav` (900 s, 2 kHz)
   2. DCLDE 2011: `validation_data/dclde2011/bottlenose_palmyra_192k.wav` (10.48 s, 192 kHz)
 
 Benchmarked workloads (all executed as isolated subprocesses for clean Peak RSS measurement):
-  - Workload A: Batch LTSA / Spectrogram (`aquasonic ltsa` vs `scipy.signal.spectrogram` + binning)
-  - Workload B: Calibrated Welch PSD & ISO 18405 Metrics (`aquasonic metrics` vs `scipy.signal.welch` + `librosa` spectral metrics)
-  - Workload C: Band-Limited Energy Detection (`aquasonic detect --mode bled` vs SciPy STFT + rolling median SNR)
+  - Workload A: Batch LTSA / Spectrogram (`soniclet ltsa` vs `scipy.signal.spectrogram` + binning)
+  - Workload B: Calibrated Welch PSD & ISO 18405 Metrics (`soniclet metrics` vs `scipy.signal.welch` + `librosa` spectral metrics)
+  - Workload C: Band-Limited Energy Detection (`soniclet detect --mode bled` vs SciPy STFT + rolling median SNR)
 
 Outputs:
   - `validation_data/rust_vs_python_benchmark.json`
@@ -34,7 +34,7 @@ import psutil
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "validation_data"
-AQUASONIC_BIN = ROOT / "target" / "release" / ("aquasonic.exe" if os.name == "nt" else "aquasonic")
+SONICLET_BIN = ROOT / "target" / "release" / ("soniclet.exe" if os.name == "nt" else "soniclet")
 
 WAV_DCLDE13 = DATA / "dclde2013" / "NOPP6_EST_20090328_000000_CH10.wav"
 WAV_DCLDE11 = DATA / "dclde2011" / "bottlenose_palmyra_192k.wav"
@@ -221,17 +221,17 @@ def bench_task(label: str, rust_cmd: list[str], py_cmd: list[str], n_runs: int =
 
 
 def main() -> None:
-    if not AQUASONIC_BIN.exists():
-        raise FileNotFoundError(f"Release binary not found: {AQUASONIC_BIN}. Run `cargo build --release -p aquasonic-cli` first.")
+    if not SONICLET_BIN.exists():
+        raise FileNotFoundError(f"Release binary not found: {SONICLET_BIN}. Run `cargo build --release -p soniclet-cli` first.")
     for p in (WAV_DCLDE13, WAV_DCLDE11, TF_HARP):
         if not p.exists():
             raise FileNotFoundError(f"Required validation dataset missing: {p}")
 
-    print("=== AquaSonic v1.0.0 — Real Rust vs Python (SciPy + Librosa) Benchmark ===")
-    print(f"Binary: {AQUASONIC_BIN}")
+    print("=== Soniclet v1.0.0 — Real Rust vs Python (SciPy + Librosa) Benchmark ===")
+    print(f"Binary: {SONICLET_BIN}")
     print(f"Host:   {platform.system()} {platform.release()} | {platform.processor()} | {os.cpu_count()} logical cores")
 
-    with tempfile.TemporaryDirectory(prefix="aquasonic_bench_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="soniclet_bench_") as tmpdir:
         tmp = Path(tmpdir)
         py_ltsa_script = tmp / "py_ltsa.py"
         py_metrics_script = tmp / "py_metrics.py"
@@ -247,7 +247,7 @@ def main() -> None:
             bench_task(
                 "LTSA (DCLDE 2013, 900s @ 2 kHz)",
                 [
-                    str(AQUASONIC_BIN), "ltsa", str(WAV_DCLDE13),
+                    str(SONICLET_BIN), "ltsa", str(WAV_DCLDE13),
                     "-o", str(tmp / "dclde13.ltsa64"), "--tave", "5.0", "--nfft", "1024",
                 ],
                 [
@@ -262,7 +262,7 @@ def main() -> None:
             bench_task(
                 "LTSA (DCLDE 2011, 192 kHz Odontocete)",
                 [
-                    str(AQUASONIC_BIN), "ltsa", str(WAV_DCLDE11),
+                    str(SONICLET_BIN), "ltsa", str(WAV_DCLDE11),
                     "-o", str(tmp / "dclde11.ltsa64"), "--tave", "0.5", "--nfft", "2048",
                 ],
                 [
@@ -277,7 +277,7 @@ def main() -> None:
             bench_task(
                 "Calibrated Metrics (DCLDE 2013, 900s)",
                 [
-                    str(AQUASONIC_BIN), "metrics", str(WAV_DCLDE13),
+                    str(SONICLET_BIN), "metrics", str(WAV_DCLDE13),
                     "--nfft", "1024", "--tf", str(TF_HARP), "--json", str(tmp / "m13.json"),
                 ],
                 [
@@ -292,7 +292,7 @@ def main() -> None:
             bench_task(
                 "Calibrated Metrics (DCLDE 2011, 192 kHz)",
                 [
-                    str(AQUASONIC_BIN), "metrics", str(WAV_DCLDE11),
+                    str(SONICLET_BIN), "metrics", str(WAV_DCLDE11),
                     "--nfft", "2048", "--tf", str(TF_HARP), "--json", str(tmp / "m11.json"),
                 ],
                 [
@@ -307,7 +307,7 @@ def main() -> None:
             bench_task(
                 "BLED Detector (DCLDE 2013, 900s)",
                 [
-                    str(AQUASONIC_BIN), "detect", str(WAV_DCLDE13),
+                    str(SONICLET_BIN), "detect", str(WAV_DCLDE13),
                     "--mode", "bled", "--low-hz", "60", "--high-hz", "250", "--snr-db", "6",
                     "--json", str(tmp / "bled13.json"),
                 ],
@@ -323,7 +323,7 @@ def main() -> None:
             bench_task(
                 "BLED Detector (DCLDE 2011, 192 kHz)",
                 [
-                    str(AQUASONIC_BIN), "detect", str(WAV_DCLDE11),
+                    str(SONICLET_BIN), "detect", str(WAV_DCLDE11),
                     "--mode", "bled", "--low-hz", "5000", "--high-hz", "25000", "--snr-db", "6",
                     "--json", str(tmp / "bled11.json"),
                 ],

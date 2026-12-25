@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""AquaSonic v1.0.0 (2027) — Comprehensive Link, DOI, Citation & Metadata Audit Tool.
+"""Soniclet v1.0.0 (2027) — Comprehensive Link, DOI, Citation & Metadata Audit Tool.
 
 Audits:
   1. External URLs and DOIs across README.md, docs/*.md, docs/REFERENCES.bib,
-     crates/aquasonic-core/data/gold_standard_provenance.json, CITATION.cff,
-     .zenodo.json, crates/aquasonic-app/index.html, and crates/**/*.rs.
+     crates/soniclet-core/data/gold_standard_provenance.json, CITATION.cff,
+     .zenodo.json, crates/soniclet-app/index.html, and crates/**/*.rs.
   2. Live DOI verification via CrossRef API and DataCite API (plus Zenodo API fallback),
      checking existence as well as real authors, year, and title against local metadata.
   3. Live HTTP/HTTPS reachability of every non-DOI external URL (failing on 404/410/DNS/dead
@@ -56,7 +56,14 @@ INVARIANT_ORCID = "0009-0009-1770-7700"
 INVARIANT_ORCID_URL = "https://orcid.org/0009-0009-1770-7700"
 INVARIANT_DOI = "10.5281/zenodo.25562296"
 INVARIANT_DOI_URL = "https://doi.org/10.5281/zenodo.25562296"
-INVARIANT_REPO_URL = "https://github.com/Alphalite07/AquaSonic"
+INVARIANT_REPO_URL = "https://github.com/Alphalite07/Soniclet"
+INVARIANT_WEB_URL = "https://alphalite07.github.io/Soniclet/"
+
+# Stale pre-rebrand URL fragments forbidden outside Engineering_Chronicle.md
+STALE_BRAND_URL_PATTERNS = (
+    "github.com/Alphalite07/AquaSonic",
+    "alphalite07.github.io/AquaSonic",
+)
 
 # Known publisher/standards hosts that frequently deploy Cloudflare/Akamai bot walls (403/429/503)
 # to non-browser TLS fingerprints while the URL itself is live.
@@ -95,8 +102,8 @@ XML_NAMESPACE_URIS = {
 }
 
 USER_AGENT_POLITE = (
-    "AquaSonic-Citation-Audit/1.0.0 "
-    "(https://github.com/Alphalite07/AquaSonic; mailto:aquasonic-audit@users.noreply.github.com)"
+    "Soniclet-Citation-Audit/1.0.0 "
+    "(https://github.com/Alphalite07/Soniclet; mailto:soniclet-audit@users.noreply.github.com)"
 )
 USER_AGENT_BROWSER = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -132,8 +139,8 @@ def collect_target_files() -> list[Path]:
         REPO_ROOT / "CITATION.cff",
         REPO_ROOT / ".zenodo.json",
         REPO_ROOT / "docs" / "REFERENCES.bib",
-        REPO_ROOT / "crates" / "aquasonic-core" / "data" / "gold_standard_provenance.json",
-        REPO_ROOT / "crates" / "aquasonic-app" / "index.html",
+        REPO_ROOT / "crates" / "soniclet-core" / "data" / "gold_standard_provenance.json",
+        REPO_ROOT / "crates" / "soniclet-app" / "index.html",
     ]
     for p in candidates:
         if p.is_file():
@@ -585,8 +592,8 @@ def audit_internal_links(report: AuditReport) -> None:
                     continue
                 check_internal_target(md_path, rpath, lineno, target, get_anchors, report)
 
-    # Also check crates/aquasonic-app/index.html
-    index_html = REPO_ROOT / "crates" / "aquasonic-app" / "index.html"
+    # Also check crates/soniclet-app/index.html
+    index_html = REPO_ROOT / "crates" / "soniclet-app" / "index.html"
     if index_html.is_file():
         rpath = rel_str(index_html)
         html_text = index_html.read_text(encoding="utf-8", errors="replace")
@@ -888,7 +895,7 @@ def cross_check_doi_metadata(
     bib_entries: dict[str, dict[str, str]],
 ) -> None:
     """Compare live CrossRef/DataCite metadata against gold_standard_provenance.json & REFERENCES.bib."""
-    prov_path = REPO_ROOT / "crates" / "aquasonic-core" / "data" / "gold_standard_provenance.json"
+    prov_path = REPO_ROOT / "crates" / "soniclet-core" / "data" / "gold_standard_provenance.json"
     if not prov_path.is_file():
         return
     prov = json.loads(prov_path.read_text(encoding="utf-8"))
@@ -1010,6 +1017,17 @@ def main() -> int:
             if res["status"] != "PASS":
                 locs = ", ".join(f"{o.file}:{o.line}" for o in doi_map[doi][:5])
                 report.errors.append(f"DOI FAILED: {doi} ({res.get('error')}) at {locs}")
+
+    # Flag any stale pre-rebrand AquaSonic URLs outside Engineering_Chronicle.md
+    for u, occs in sorted(url_map.items()):
+        u_lower = u.lower()
+        if any(pat.lower() in u_lower for pat in STALE_BRAND_URL_PATTERNS):
+            non_chronicle = [o for o in occs if Path(o.file).name != "Engineering_Chronicle.md"]
+            if non_chronicle:
+                locs = ", ".join(f"{o.file}:{o.line}" for o in non_chronicle[:5])
+                report.errors.append(
+                    f"STALE BRAND URL: {u} (must use {INVARIANT_REPO_URL} or {INVARIANT_WEB_URL}) at {locs}"
+                )
 
     # Verify non-DOI URLs live
     print("[AUDIT] Verifying non-DOI URLs live...")

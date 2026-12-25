@@ -1,0 +1,15 @@
+[package]
+name = "soniclet-cache"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+soniclet-core.workspace = true
+soniclet-io.workspace = true
+soniclet-dsp.workspace = true
+serde.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sysinfo.workspace = true

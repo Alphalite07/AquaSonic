@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-AquaSonic v1.0.0 (2027) — Reproducible Real-World Bioacoustics Benchmark Fetcher
+Soniclet v1.0.0 (2027) — Reproducible Real-World Bioacoustics Benchmark Fetcher
 Downloads lightweight, authoritative open-access recordings from:
   1. NOAA NCEI / DCLDE 2011 (Bottlenose, Melon-headed, Spinner dolphins — 192 kHz clicks & whistles)
   2. NOAA NCEI / DCLDE 2013 (Stellwagen Bank Right & Baleen Whales + human ground-truth CSV)
@@ -139,7 +139,7 @@ def sha256_file(path: Path) -> str:
 
 def download_all() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    headers = {"User-Agent": "AquaSonic-Validation-Fetcher/1.0.0"}
+    headers = {"User-Agent": "Soniclet-Validation-Fetcher/1.0.0"}
     summary = []
     for item in MANIFEST:
         dest = OUT / item["dest"]

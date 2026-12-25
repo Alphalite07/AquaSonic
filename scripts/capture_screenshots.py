@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-AquaSonic v1.0.0 (2027) — Live WebAssembly Verification & High-DPI Screenshot Capture
-Serves `crates/aquasonic-app/dist/` locally, opens AquaSonic in Playwright Chromium (WebGL2),
-asserts ZERO browser/WASM console errors, and captures all 8 high-DPI real-data screenshots
-into `assets/screenshots/`.
+Soniclet v1.0.0 (2027) — Live WebAssembly Verification & High-DPI Screenshot Capture
+Serves `ui/dist/` locally, opens Soniclet in Playwright Chromium (WebGL2),
+asserts ZERO browser/WASM console errors and ZERO HTTP 4xx/5xx responses,
+and captures all 11 high-DPI real-data screenshots into `assets/screenshots/`.
 """
 
 import http.server
@@ -15,11 +15,23 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
-DIST = ROOT / "crates" / "aquasonic-app" / "dist"
+DIST = ROOT / "ui" / "dist"
 OUT = ROOT / "assets" / "screenshots"
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {
+        **http.server.SimpleHTTPRequestHandler.extensions_map,
+        ".wasm": "application/wasm",
+        ".js": "application/javascript",
+        ".mjs": "application/javascript",
+        ".svg": "image/svg+xml",
+        ".ttf": "font/ttf",
+        ".flac": "audio/flac",
+        ".ogg": "audio/ogg",
+        ".wav": "audio/wav",
+    }
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(DIST), **kwargs)
 
@@ -27,34 +39,52 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+class ThreadingTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 def start_server():
-    httpd = socketserver.TCPServer(("127.0.0.1", 0), QuietHandler)
+    httpd = ThreadingTCPServer(("127.0.0.1", 0), QuietHandler)
     port = httpd.server_address[1]
     t = threading.Thread(target=httpd.serve_forever, daemon=True)
     t.start()
     return httpd, port
 
 
-def capture_one(page, base_url: str, query: str, dest: Path, wait_sec: float = 4.5, click_train: bool = False):
+def capture_one(page, base_url: str, query: str, dest: Path, wait_sec: float = 3.5):
     errors = []
-    page.on("pageerror", lambda err: errors.append(f"PAGEERROR: {err}"))
-    page.on("console", lambda msg: errors.append(f"CONSOLE_ERR: {msg.text}") if msg.type == "error" else None)
+    page.on("pageerror", lambda err: errors.append(f"PAGEERROR ({dest.name}): {err}"))
+    page.on(
+        "console",
+        lambda msg: errors.append(f"CONSOLE_ERR ({dest.name}): {msg.text}")
+        if msg.type == "error"
+        else None,
+    )
+    page.on(
+        "response",
+        lambda resp: errors.append(f"HTTP_{resp.status} ({dest.name}): {resp.url}")
+        if resp.status >= 400
+        else None,
+    )
 
     url = f"{base_url}/?{query}"
     print(f"[CAPTURE] {dest.name:30s} <- {url}")
     page.goto(url, wait_until="networkidle", timeout=30000)
-    page.wait_for_selector("#loading_overlay.hidden", state="attached", timeout=20000)
+    page.wait_for_selector("#root > *", state="attached", timeout=20000)
     time.sleep(wait_sec)
     page.screenshot(path=str(dest))
     if errors:
-        print(f"  [WARN] Console/page errors on {dest.name}: {errors}")
+        print(f"  [WARN] Errors on {dest.name}: {errors}")
     return errors
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     if not (DIST / "index.html").exists():
-        raise FileNotFoundError(f"Trunk dist not found at {DIST}. Run `trunk build --release` first.")
+        raise FileNotFoundError(
+            f"UI dist not found at {DIST}. Run `cd ui && npm run build` first."
+        )
 
     httpd, port = start_server()
     base_url = f"http://127.0.0.1:{port}"
@@ -73,21 +103,21 @@ def main():
                 ],
             )
             context = browser.new_context(
-                viewport={"width": 1440, "height": 900},
+                viewport={"width": 1366, "height": 768},
                 device_scale_factor=1.5,
             )
 
             shots = [
-                ("welcome_studio.png", "welcome=1&theme=obsidian", 3.5),
-                ("hero_studio_pro.png", "demo=2&workspace=studio&autorun=1&theme=obsidian", 4.5),
-                ("triton_4panel.png", "demo=2&workspace=triton&theme=ocean", 4.5),
-                ("surface_3d.png", "demo=2&workspace=surface3d&theme=obsidian", 4.5),
-                ("flowchart_builder.png", "demo=1&workspace=flowchart&autorun=1&theme=obsidian", 5.0),
-                ("labelvis_click_qa.png", "demo=1&workspace=labelvis&autorun=1&theme=obsidian", 5.0),
-                ("pamguard_bearing_time.png", "demo=2&workspace=pamguard&autorun=1&theme=ocean", 5.0),
-                ("ai_studio.png", "demo=1&workspace=ai&autorun=1&theme=obsidian", 5.5),
-                ("gold_standard_hub.png", "demo=1&workspace=goldstandard&autorun=1&theme=obsidian", 4.5),
-                ("in_app_user_guide.png", "demo=1&workspace=guide&theme=obsidian", 4.0),
+                ("welcome_studio.png", "welcome=1&theme=obsidian", 2.5),
+                ("hero_studio_pro.png", "demo=2&view=workspace&submode=studio&autorun=1&theme=obsidian", 3.5),
+                ("triton_4panel.png", "demo=2&view=workspace&submode=triton&theme=ocean", 3.5),
+                ("surface_3d.png", "demo=2&view=workspace&submode=surface3d&theme=obsidian", 3.5),
+                ("flowchart_builder.png", "demo=1&view=flowchart&autorun=1&theme=obsidian", 3.5),
+                ("labelvis_click_qa.png", "demo=1&view=clickqa&autorun=1&theme=obsidian", 3.5),
+                ("pamguard_bearing_time.png", "demo=2&view=soundscape&autorun=1&theme=ocean", 3.5),
+                ("ai_studio.png", "demo=1&view=ai&autorun=1&theme=obsidian", 4.0),
+                ("gold_standard_hub.png", "demo=1&view=proof&hubtab=1&autorun=1&theme=obsidian", 3.5),
+                ("in_app_user_guide.png", "demo=1&view=tutorial&theme=obsidian", 3.0),
             ]
             for fname, query, wait_s in shots:
                 page = context.new_page()
@@ -97,10 +127,16 @@ def main():
 
             # Capture 4 themes for a crisp 2x2 studio theme showcase
             theme_imgs = []
-            for th, demo in [("obsidian", 1), ("ocean", 2), ("light", 3), ("night", 1)]:
+            for th, demo in [("obsidian", 1), ("ocean", 2), ("daylight", 3), ("night", 1)]:
                 page = context.new_page()
                 tmp = OUT / f"_tmp_theme_{th}.png"
-                errs = capture_one(page, base_url, f"demo={demo}&workspace=studio&theme={th}", tmp, wait_sec=4.0)
+                errs = capture_one(
+                    page,
+                    base_url,
+                    f"demo={demo}&view=workspace&submode=studio&theme={th}",
+                    tmp,
+                    wait_sec=3.0,
+                )
                 all_errors.extend(errs)
                 page.close()
                 theme_imgs.append(Image.open(tmp).convert("RGB"))
@@ -121,11 +157,11 @@ def main():
         httpd.shutdown()
 
     if all_errors:
-        print(f"\n[FAIL] {len(all_errors)} console/page error(s) detected!")
+        print(f"\n[FAIL] {len(all_errors)} console/page/HTTP error(s) detected!")
         for e in all_errors:
             print(" ", e)
         raise SystemExit(1)
-    print("\n[PASS] All 11 high-DPI screenshots captured with ZERO browser/WASM errors!")
+    print("\n[PASS] All 11 high-DPI Soniclet screenshots captured with ZERO errors!")
 
 
 if __name__ == "__main__":

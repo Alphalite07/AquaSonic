@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-AquaSonic v1.0.0 (2027) — Native App Icon Generator
+Soniclet v1.0.0 (2027) — Native App Icon Generator
 Rasterizes `assets/logo.svg` via Playwright Chromium at high DPI (transparent background,
 crisp anti-aliased vector curves) into:
   - `assets/logo.png` (512x512 RGBA)

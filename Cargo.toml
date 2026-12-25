@@ -1,16 +1,17 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/aquasonic-core",
-    "crates/aquasonic-io",
-    "crates/aquasonic-dsp",
-    "crates/aquasonic-cache",
-    "crates/aquasonic-detect",
-    "crates/aquasonic-store",
-    "crates/aquasonic-cli",
-    "crates/aquasonic-audio",
-    "crates/aquasonic-ai",
-    "crates/aquasonic-app",
+    "crates/soniclet-core",
+    "crates/soniclet-io",
+    "crates/soniclet-dsp",
+    "crates/soniclet-cache",
+    "crates/soniclet-detect",
+    "crates/soniclet-store",
+    "crates/soniclet-cli",
+    "crates/soniclet-audio",
+    "crates/soniclet-ai",
+    "crates/soniclet-desktop",
+    "crates/soniclet-wasm",
 ]
 
 [workspace.package]
@@ -18,17 +19,17 @@ version = "1.0.0"
 edition = "2021"
 authors = ["Anbu Saravanan (Alphalite07) — 2027"]
 license = "MIT"
-repository = "https://github.com/Alphalite07/AquaSonic"
+repository = "https://github.com/Alphalite07/Soniclet"
 
 [workspace.dependencies]
-aquasonic-core   = { path = "crates/aquasonic-core" }
-aquasonic-io     = { path = "crates/aquasonic-io" }
-aquasonic-dsp    = { path = "crates/aquasonic-dsp" }
-aquasonic-cache  = { path = "crates/aquasonic-cache" }
-aquasonic-detect = { path = "crates/aquasonic-detect" }
-aquasonic-store  = { path = "crates/aquasonic-store" }
-aquasonic-audio  = { path = "crates/aquasonic-audio" }
-aquasonic-ai     = { path = "crates/aquasonic-ai" }
+soniclet-core   = { path = "crates/soniclet-core" }
+soniclet-io     = { path = "crates/soniclet-io" }
+soniclet-dsp    = { path = "crates/soniclet-dsp" }
+soniclet-cache  = { path = "crates/soniclet-cache" }
+soniclet-detect = { path = "crates/soniclet-detect" }
+soniclet-store  = { path = "crates/soniclet-store" }
+soniclet-audio  = { path = "crates/soniclet-audio" }
+soniclet-ai     = { path = "crates/soniclet-ai" }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
@@ -46,11 +47,12 @@ cpal = "0.15"
 tract-onnx = "0.21"
 png = "0.17"
 sysinfo = "0.33"
-egui = "0.31"
-egui_extras = "0.31"
-rfd = "0.15"
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-opener = "2"
 web-time = "1"
 wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 getrandom = { version = "0.2", features = ["js"] }

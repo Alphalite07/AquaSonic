@@ -1,0 +1,15 @@
+[package]
+name = "soniclet-io"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+soniclet-core.workspace = true
+byteorder.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+symphonia.workspace = true

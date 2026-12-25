@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-AquaSonic v1.0.0 (2027) — Independent Quantitative Cross-Software Validation Suite
-Compares AquaSonic Rust outputs (`validation_data/aquasonic_validation_results.json`)
+Soniclet v1.0.0 (2027) — Independent Quantitative Cross-Software Validation Suite
+Compares Soniclet Rust outputs (`validation_data/soniclet_validation_results.json`)
 against independent gold-standard references on real DCLDE / NOAA / BirdNET / scikit-maad data:
   1. SciPy (`scipy.signal.welch`, `scipy.signal.spectrogram`, `scipy.signal.filtfilt`)
   2. Exact Scripps Triton MATLAB equations (`hanning(N)` + raw ADC counts + `.tf` linear interp)
   3. ISO 18405:2017 broadband SPL/SEL & IEC 61260 Decidecade bands & MANTA HMS
   4. `scikit-maad` ecoacoustic indices (`ACI`, `ADI`, `AEI`, `BI`, `NDSI`)
   5. DCLDE 2013 human-annotated upcall ground-truth CSV comparison
-  6. Python `onnxruntime` independent verification of AquaSonic's exported `.onnx` MLP & 2D CNN
+  6. Python `onnxruntime` independent verification of Soniclet's exported `.onnx` MLP & 2D CNN
   7. Integrity verification of all exported files (SQLite, Raven TSV, Tethys XML, XLSX, PDF, PNG, etc.)
 
 Outputs:
@@ -36,7 +36,7 @@ EXPORTS = DATA / "exports"
 
 
 def load_raw_int16_counts(path: Path, max_frames: int | None = None):
-    """Read WAV as exact raw integer ADC counts (f64) matching Scripps Triton & AquaSonic DirectPcm."""
+    """Read WAV as exact raw integer ADC counts (f64) matching Scripps Triton & Soniclet DirectPcm."""
     data, sr = sf.read(str(path), dtype="int16", always_2d=True)
     ch0 = data[:, 0].astype(np.float64)
     if max_frames is not None:
@@ -66,7 +66,10 @@ def parse_tf_file(path: Path):
 
 
 def main():
-    aq = json.loads((DATA / "aquasonic_validation_results.json").read_text(encoding="utf-8"))
+    val_json = DATA / "soniclet_validation_results.json"
+    if not val_json.exists():
+        val_json = DATA / "aquasonic_validation_results.json"
+    aq = json.loads(val_json.read_text(encoding="utf-8"))
     summary = {}
 
     # -------------------------------------------------------------------------
@@ -172,7 +175,7 @@ def main():
         maad_ndsi, _, _, _ = maad_features.soundscape_index(Sxx_pow, fn, flim_bioPh=(2000, min(8000, fs / 2)), flim_antroPh=(1000, 2000))
         eco_checks.append({
             "file": entry["file"],
-            "aquasonic": entry["indices"],
+            "soniclet": entry["indices"],
             "scikit_maad": {
                 "aci": float(maad_aci),
                 "adi": maad_adi,
@@ -230,7 +233,10 @@ def main():
     im = Image.open(EXPORTS / "dclde2013_imageset.png")
     png_size = im.size
     # Flowchart JSON
-    aqflow_obj = json.loads((EXPORTS / "marine_pam_preset.aqflow.json").read_text(encoding="utf-8"))
+    flow_path = EXPORTS / "marine_pam_preset.sletflow.json"
+    if not flow_path.exists():
+        flow_path = EXPORTS / "marine_pam_preset.aqflow.json"
+    sletflow_obj = json.loads(flow_path.read_text(encoding="utf-8"))
 
     summary["export_integrity"] = {
         "sqlite_verified_rows": sqlite_count,
@@ -242,13 +248,13 @@ def main():
         "ltsa_v4_roundtrip_ok": aq["exports"]["ltsa_v4_roundtrip_ok"],
         "ltsa64_roundtrip_ok": aq["exports"]["ltsa64_roundtrip_ok"],
         "xwav_harp_roundtrip_ok": aq["exports"]["xwav_harp_roundtrip_ok"],
-        "aqflow_nodes": len(aqflow_obj.get("nodes", [])),
+        "sletflow_nodes": len(sletflow_obj.get("nodes", [])),
     }
 
     (DATA / "cross_validation_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
     # Print crisp terminal summary
-    print("=== AQUASONIC v1.0.0 REAL-DATA CROSS-VALIDATION SUMMARY ===")
+    print("=== SONICLET v1.0.0 REAL-DATA CROSS-VALIDATION SUMMARY ===")
     print(f"Welch PSD (Triton hanning vs SciPy): max={welch_triton_max_err:.3e} dB, rms={welch_triton_rms_err:.3e} dB")
     print(f"Welch PSD (Periodic Hann vs SciPy):  max={welch_hann_max_err:.3e} dB")
     print(f"Welch PSD (+ Real HARP .tf):         max={welch_tf_max_err:.3e} dB")
@@ -280,18 +286,18 @@ def write_validation_markdown(aq: dict, summary: dict) -> None:
 
     eco_rows = []
     for e in summary["ecoacoustic"]:
-        a = e["aquasonic"]
+        a = e.get("soniclet") or e.get("aquasonic")
         m = e["scikit_maad"]
         eco_rows.append(
             f"| `{e['file']}` | {a['aci']:.2f} / {m['aci']:.2f} | {a['adi']:.3f} / {m['adi']:.3f} | {a['aei']:.3f} / {m['aei']:.3f} | {a['bi']:.2f} / {m['bi']:.2f} | {a['ndsi']:.3f} / {m['ndsi']:.3f} |"
         )
 
-    md = f"""# AquaSonic v1.0.0 (2027) — Real-World Validation & Scientific References
+    md = f"""# Soniclet v1.0.0 (2027) — Real-World Validation & Scientific References
 
 **Author:** Anbu Saravanan ([ORCID: 0009-0009-1770-7700](https://orcid.org/0009-0009-1770-7700))  
 **Version:** `v1.0.0` (2027) • **Zenodo DOI:** [10.5281/zenodo.25562296](https://doi.org/10.5281/zenodo.25562296)
 
-Every metric on this page was produced by executing AquaSonic v1.0.0 natively on **real open-access bioacoustics recordings** downloaded via [`scripts/fetch_validation_data.py`](../scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](../scripts/validate_physics_and_detectors.py) against **SciPy**, **Scripps Triton MATLAB equations**, **`scikit-maad`**, and **Python `onnxruntime`**.
+Every metric on this page was produced by executing Soniclet v1.0.0 natively on **real open-access bioacoustics recordings** downloaded via [`scripts/fetch_validation_data.py`](../scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](../scripts/validate_physics_and_detectors.py) against **SciPy**, **Scripps Triton MATLAB equations**, **`scikit-maad`**, and **Python `onnxruntime`**.
 
 ---
 
@@ -325,13 +331,13 @@ Evaluated on real NOAA NEFSC Stellwagen Bank recording `NOPP6_EST_20090328_00000
 
 ---
 
-## 3. Ecoacoustic Biodiversity Indices (`AquaSonic` vs. `scikit-maad`)
+## 3. Ecoacoustic Biodiversity Indices (`Soniclet` vs. `scikit-maad`)
 
-| Real Terrestrial Recording | ACI (AQ / maad) | ADI (AQ / maad) | AEI (AQ / maad) | BI (AQ / maad) | NDSI (AQ / maad) |
+| Real Terrestrial Recording | ACI (SL / maad) | ADI (SL / maad) | AEI (SL / maad) | BI (SL / maad) | NDSI (SL / maad) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 {chr(10).join(eco_rows)}
 
-> **Convention Note:** AquaSonic computes `ACI`, `ADI`, `AEI`, `BI`, and `NDSI` directly on its Parseval-calibrated `f64` PSD spectrogram (`50%` overlap, dB-scaled thresholds normalized to frame peak), whereas `scikit-maad` uses unnormalized amplitude/PSD spectrograms with fixed `-50 dB` absolute thresholds for `ADI`/`AEI` and sums ACI over the full recording rather than normalizing per frequency band. Both agree on directional ecological ranking (biophony-dominated vs. low-frequency anthropophony/wind).
+> **Convention Note:** Soniclet computes `ACI`, `ADI`, `AEI`, `BI`, and `NDSI` directly on its Parseval-calibrated `f64` PSD spectrogram (`50%` overlap, dB-scaled thresholds normalized to frame peak), whereas `scikit-maad` uses unnormalized amplitude/PSD spectrograms with fixed `-50 dB` absolute thresholds for `ADI`/`AEI` and sums ACI over the full recording rather than normalizing per frequency band. Both agree on directional ecological ranking (biophony-dominated vs. low-frequency anthropophony/wind).
 
 ---
 
@@ -365,7 +371,7 @@ Trained natively in Rust on **5 real bioacoustic classes** (`Bottlenose_Dolphin`
 
 * **Similarity Search:** Top-1 cosine match on held-out query = `{ai['similarity_top1_label']}` (`cos = {ai['similarity_top1_cos']:.4f}`).
 * **Unsupervised 2D PCA + K-Means++:** Projected all `{ai['pca_points']}` real acoustic embeddings cleanly.
-* **PyTorch Cloud Recipe Export:** Generated `train_aquasonic_pytorch.py`, `dataset_manifest.json`, and `README.txt` for GPU scaling.
+* **PyTorch Cloud Recipe Export:** Generated `train_soniclet_pytorch.py`, `dataset_manifest.json`, and `README.txt` for GPU scaling.
 
 ---
 
@@ -381,7 +387,7 @@ Trained natively in Rust on **5 real bioacoustic classes** (`Bottlenose_Dolphin`
 | **ImageSet PNG** | Opened & decoded with Pillow (`PIL.Image`) | **PASS** (`{exp['png_dimensions'][0]}×{exp['png_dimensions'][1]} px`) |
 | **Triton `.ltsa` v4 & `.ltsa64`** | Exact byte-for-byte write + readback equality | **PASS** (`v4={exp['ltsa_v4_roundtrip_ok']}`, `ltsa64={exp['ltsa64_roundtrip_ok']}`) |
 | **Scripps `.x.wav` (`harp` chunk)** | Write + magic-byte reopen with HARP metadata preserved | **PASS** (`{exp['xwav_harp_roundtrip_ok']}`) |
-| **Flowchart `.aqflow.json`** | Valid JSON schema round-trip | **PASS** (`{exp['aqflow_nodes']}` nodes) |
+| **Flowchart `.sletflow.json`** | Valid JSON schema round-trip | **PASS** (`{exp.get('sletflow_nodes', exp.get('aqflow_nodes', 0))}` nodes) |
 
 ---
 

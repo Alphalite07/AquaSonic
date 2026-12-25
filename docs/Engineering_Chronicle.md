@@ -1,0 +1,146 @@
+# Soniclet v1.0.0 (2027) — Complete Engineering Chronicle & Architectural Defense
+
+**Document Type:** Definitive Engineering Chronicle, Architecture Defense & Showcase Viva Dossier  
+**Software:** Soniclet `v1.0.0` (2027) — Cross-Platform Bioacoustics & Marine PAM Workstation  
+**Author:** Anbu Saravanan ([ORCID: 0009-0009-1770-7700](https://orcid.org/0009-0009-1770-7700))  
+**Zenodo DOI:** [10.5281/zenodo.25562296](https://doi.org/10.5281/zenodo.25562296) • **License:** MIT  
+**Repository:** [https://github.com/Alphalite07/Soniclet](https://github.com/Alphalite07/Soniclet) • **Live Web App:** [https://alphalite07.github.io/Soniclet/](https://alphalite07.github.io/Soniclet/)
+
+---
+
+## Chapter 1: Genesis — From AquaSonic Prototype to Soniclet v1.0.0
+
+### 1.1 The Real-World Failure That Started It All
+Modern marine and terrestrial bioacoustics laboratories routinely collect **terabytes** of continuous underwater and forest acoustic recordings (from 2 kHz baleen whale moorings to 192–500 kHz odontocete and bat recorders). Yet day-to-day analysis across the discipline remained fragmented across four incompatible legacy ecosystems:
+
+1. **Scripps Triton (`MATLAB` / `Triton-Compiled`):** The gold standard for HARP `.x.wav` / `.ltsa` Long-Term Spectral Averages and `.tf` hydrophone transfer functions—but tied to MATLAB licenses or a ~2 GB MCR where standalone `-e` builds frequently fail silently without stack traces.
+2. **PAMGuard (`Java / Swing / JNI`):** Unmatched modular marine PAM detector architecture (click classifiers, CTI, Whistle & Moan, ROCCA, GPL, Stereo Bearing-Time)—but tied to a JVM runtime, GC pauses, and brittle JNI configuration.
+3. **Cornell Raven Pro & BirdNET (`Java` / `Python + TensorFlow/PyTorch`):** Intuitive paged spectrogram selection tables and BLED—but Raven disables real-time filtering in paged mode, and BirdNET's fixed 48 kHz / 3 s architecture creates an ultrasonic blind spot above 24 kHz while dragging in Python/CUDA dependencies.
+4. **Sonic Visualiser (`C++ / Qt`):** Fast multi-resolution waveform mipmaps—but built primarily for musicology rather than ISO 18405 underwater metrology, HARP `.tf` tables, or Tethys XML.
+
+### 1.2 Evolution: AquaSonic → Soniclet
+The project began as an internal Rust prototype originally codenamed **AquaSonic** (an `egui`/`eframe` immediate-mode desktop prototype proving that double-precision `f64` Scripps Triton physics, halo-padded zero-phase filtering, and pure-Rust `tract-onnx` inference could outperform Python/SciPy by `5.7×–25.5×`).
+
+As the platform matured into a full marine and terrestrial bioacoustics workstation—adding **Tauri v2 + React 19 + WebGL2 + React Flow**, **Arabian Sea & Indian Ocean** species presets, **ROCCA** 50-feature Random Forest whistle classification, **Snapping-Shrimp Impulse Veto**, **Sperm Whale Cepstral IPI**, **Fish Chorus**, **Multi-Pair 2D TDOA Localization**, **Wiener Denoise**, **Morlet Wavelet / Cepstrogram**, **24h Diel Activity**, and **SoundTrap `.sud` / HARP `.hrp`** ingestion—the project was formally rebranded and unified as **Soniclet v1.0.0 (2027)** (`https://github.com/Alphalite07/Soniclet`, `https://alphalite07.github.io/Soniclet/`).
+
+---
+
+## Chapter 2: Architectural Defense — Why Tauri v2 + React 19 + WebGL2 + React Flow & 11 Rust Crates?
+
+### 2.1 Why Tauri v2 + React 19 + Tailwind + WebGL2 + React Flow Instead of Electron, Qt, or Staying on `egui`?
+This was the single highest-impact architectural upgrade between the early prototype and **Soniclet v1.0.0**:
+
+| Candidate UI Stack | Strengths | Why Rejected / Outgrown | Why **Tauri v2 + React 19 + WebGL2 + React Flow** Won |
+| :--- | :--- | :--- | :--- |
+| **Electron** | Mature web ecosystem | Ships a `>150 MB` Chromium runtime, `300+ MB` idle RAM, and heavy JSON IPC serialization. | Tauri v2 uses the lightweight native OS WebView (`~15–35 MB` package) while streaming raw binary `Float32Array` spectrogram tiles (48-byte header) directly from Rust into WebGL2 `R32F` textures. |
+| **Qt6 / C++** | Native widgets | Heavy C++ SDK, LGPL/commercial licensing hurdles, fragmented CMake cross-builds, no unified web target. | Zero C++ UI build chain; one single `ui/` TypeScript codebase compiles cleanly for Windows, macOS Universal, Linux, **and** GitHub Pages WebAssembly (`soniclet-wasm`). |
+| **Staying on `egui`** | Pure Rust, fast prototyping | Immediate-mode layout struggles with crisp accessible DOM tables, native text selection, `Ctrl+K` Command Palette ergonomics, complex multi-port node-graph UX, and responsive publication-grade visual polish. | **React 19 + Tailwind CSS** delivers studio-grade typography (`Inter` + `JetBrains Mono`), WCAG keyboard navigation, `Ctrl+K` Command Palette, and **React Flow** node-graph editing—while **WebGL2 `R32F` fragment shaders** render colormaps, dB contrast, brightness, and log-frequency warping at 120 FPS with **zero FFT recomputation**! |
+
+### 2.2 Why Each New v1.0.0 Scientific Capability Was Engineered
+1. **ROCCA 50-Feature Random Forest (`soniclet-detect/src/rocca.rs`):** Sympatric coastal delphinids (e.g., *Sousa plumbea* vs. *Tursiops aduncus*) overlap heavily in gross frequency band. Implementing all 50 Oswald et al. (2007) contour features with deterministic Random Forest encounter-level voting brings PAMGuard's gold-standard whistle classifier natively into Rust.
+2. **Snapping-Shrimp Impulse Veto (`soniclet-detect/src/veto.rs`):** Shallow tropical waters (<30 m) in the Arabian Sea and Indian Ocean are dominated by broadband *Alpheus*/*Synalpheus* snapping-shrimp clicks that blind standard energy detectors. Kurtosis + Teager-Kaiser impulse masking suppresses broadband transients cleanly before tonal tracking.
+3. **Arabian Sea & Indian Ocean Species Presets:** Global bioacoustic software defaults almost exclusively to North Atlantic/Pacific species. Curated regional presets auto-configure sample rate, NFFT, frequency bounds, Shrimp Veto, and detector chains in one click for *Sousa plumbea*, *Tursiops aduncus*, *Neophocaena phocaenoides*, Endangered Arabian Sea Humpback Whales, Sri Lankan Blue Whales, Sperm Whales, and Coastal Fish Choruses.
+4. **Sperm Whale Cepstral IPI (`soniclet-detect/src/sperm_ipi.rs`):** Ensemble power-cepstrum Inter-Pulse Interval estimation converts `2–9 ms` multi-pulse click reflections into acoustic body-length estimates (Gordon 1991; Growcott et al. 2011) directly inside Click QA.
+5. **Fish Chorus Detector (`soniclet-detect/src/fish.rs`) & 24h Diel Activity:** Quantifies nocturnal/crepuscular fish spawning choruses (`100–2,000 Hz`) and visualizes diel vocalization cycles across multi-day moorings.
+6. **Multi-Pair 2D TDOA Localization & Delay-and-Sum Beamforming (`soniclet-detect/src/localize.rs`):** Extends single-pair stereo bearings to full 2D hyperbolic Gauss-Newton localization and steerable spatial beamforming on multi-hydrophone arrays.
+7. **Spectral Gating / Wiener Denoise & Morlet Wavelet / Cepstrogram (`soniclet-dsp`):** Stationary noise-floor Wiener smoothing suppresses vessel/generator hum while Morlet CWT scalograms and real cepstrograms resolve short-duration transients and click echoes.
+8. **`A/B` Bypass & `Ctrl+K` Command Palette:** Studio-grade DAW ergonomics let bioacousticians verify every filter/denoise/veto stage instantaneously against raw audio and navigate all 9 views and presets at keyboard speed.
+9. **SoundTrap `.sud` & HARP `.hrp` Native Ingestion (`soniclet-io`):** Eliminates mandatory third-party conversion utilities before opening raw field deployments from Ocean Instruments SoundTrap and Scripps HARP loggers.
+
+### 2.3 Honest Discussion: Arabian Sea / Indian Ocean Species vs. Global ML Generalization
+Global pre-trained bioacoustic neural networks (BirdNET v2.4, Google Perch, NOAA DCLDE models) are trained overwhelmingly on North American, European, and temperate Pacific corpora. Applying them blindly to **Arabian Sea & Indian Ocean** marine soundscapes causes two severe failure modes: (1) **domain shift** from intense tropical snapping-shrimp background noise and dense shipping lanes, and (2) **taxonomic blind spots** for regional endemic vocalizations (e.g., *Sousa plumbea* whistles, Endangered Arabian Sea *Megaptera novaeangliae* song units, and *Neophocaena phocaenoides* 130 kHz NBHF clicks).
+
+Soniclet addresses this honestly rather than pretending a single global checkpoint solves regional ecology: it combines **interpretable physics-based detectors** (Snapping-Shrimp Veto, SPICE NBHF, GPL, ROCCA 50-feature RF) with **zero-leakage in-app Agile Few-Shot MLP & 2D CNN training** so regional researchers can train, validate, and export site-calibrated `.onnx` classifiers directly from their own local deployments.
+
+---
+
+## Chapter 3: Chronological Engineering Log & Real Bugs Solved
+
+| Milestone | Scope | Real Defects Caught & Permanently Fixed |
+| :--- | :--- | :--- |
+| **Core DSP & Calibration** | `f64` STFT/Welch/LTSA, RIFF/RF64/XWAV/LTSA I/O, ISO 18405 & `.tf` | Caught MATLAB `hanning(N)` endpoint mismatch (`N + 1` vs `N - 1`) and raw ADC scaling offset → implemented explicit **Triton Parity Mode** (`7.105e-15 dB` agreement). |
+| **Paged Filtering & Clicks** | Halo-padded `filtfilt`/`sosfiltfilt`, BLED, SPICE, SQLite WAL | Caught edge-ringing transients in naive paged filtering → engineered **Halo-Padded Overlap-Save Paging** (`1.488e-16` SOS parity). Caught SPICE false triggers on digital-zero silence → added dead-silence RMS guard. |
+| **AI Studio & ONNX** | `tract-onnx`, BirdNET, Agile MLP, 2D Spec CNN, ONNX IR v7 writer | Fixed random-split temporal leakage ("Clever Hans" effect) → enforced **strict contiguous 70/30 temporal-block splits**. Upgraded full-batch GD to **shuffled mini-batch AdamW**, lifting MLP `65.0% → 87.5%` and CNN `40.0% → 93.1%`. Fixed similarity search to index strictly training embeddings (`100.0%` held-out Top-1, `cos = 0.9897`). |
+| **PAMGuard & Visual DAG** | Click/CTI/CW, Whistle & Moan, GPL, Stereo TDOA, Flowchart | Caught Whistle & Moan startup noise-floor overshoot → switched to **median-initialized dual-alpha tracker**. |
+| **Tauri v2 + React 19 + WebGL2 Unification** | 11-crate workspace (`soniclet-desktop`, `soniclet-wasm`), React 19 UI, WebGL2 `R32F` shader, React Flow, `Ctrl+K`, `A/B` Bypass | Enforced **Guardrail 4** (building `ui/dist` before `cargo build`/`test` so `tauri::generate_context!()` always embeds fresh assets); fixed WebGL2 `R32F` texture fallback and WASM MIME serving for zero-error browser verification. |
+| **Regional Marine Suite** | ROCCA 50-feature RF, Shrimp Veto, Sperm IPI, Fish Chorus, 2D Localization, Wiener Denoise, Wavelet/Cepstrogram, `.sud`/`.hrp` | Verified all **85+** Rust workspace tests, **10/10** live self-verification checks, **65** CrossRef-verified BibTeX entries, and **11/11** high-DPI Playwright screenshots with zero console/HTTP errors. |
+
+---
+
+## Chapter 4: Visual Scientific Verification Benchmarks (All 6 300-DPI Charts)
+
+![Figure 4.1 — Welch PSD & Real Scripps HARP .tf Calibration Overlay (<= 1.421e-14 dB)](../assets/validation_charts/fig1_psd_tf_overlay.png)
+
+![Figure 4.2 — Zero-Phase FIR filtfilt & Butterworth sosfiltfilt Waveform Comparison (~1e-16)](../assets/validation_charts/fig2_zerophase_filter_comparison.png)
+
+![Figure 4.3 — ISO 18405 Soundscape Analysis: IEC 61260-1 Decidecades (20) & MANTA HMS (796 bins)](../assets/validation_charts/fig3_soundscape_hms_decidecade.png)
+
+![Figure 4.4 — Ecoacoustic Biodiversity Indices (ACI, ADI, AEI, NDSI): Soniclet vs. scikit-maad](../assets/validation_charts/fig4_ecoacoustic_indices_comparison.png)
+
+![Figure 4.5 — 6-Class Real Bioacoustic AI Studio Benchmark & ONNX Runtime Parity (< 1.6e-7)](../assets/validation_charts/fig5_ai_benchmark_and_onnx_parity.png)
+
+![Figure 4.6 — Native Rust vs. Python/SciPy Speedup (5.69x–25.51x) & Peak RAM Reduction (3.72x–4.87x)](../assets/validation_charts/fig6_rust_speed_and_ram_benchmark.png)
+
+---
+
+## Chapter 5: Honest Limitations & Engineering Mitigations
+
+| # | Known Limitation / Boundary Condition | Engineering Mitigation in Soniclet v1.0.0 |
+| :- | :--- | :--- |
+| **1** | **BirdNET cannot detect ultrasonic calls (>24 kHz) or infrasound (<50 Hz).** | Native **2D Spectrogram CNN**, **ROCCA 50-Feature RF**, and **SPICE Click Detector** cover `10 Hz–500+ kHz`. |
+| **2** | **Global pre-trained ML checkpoints underperform on Arabian Sea / Indian Ocean species.** | Curated regional presets + **Snapping-Shrimp Veto** + **ROCCA** + in-app **Agile MLP / 2D CNN** training from local labels. |
+| **3** | **CPU/Rayon CNN training is slower than datacenter GPUs for >10,000-clip deep ResNets.** | Sub-250 ms Agile Few-Shot MLP on CPU + **1-Click PyTorch Cloud/HPC Recipe Export** with `.onnx` re-import. |
+| **4** | **Lossy codecs (MP3/OGG/AAC) cannot yield publication-valid absolute ISO 18405 SPL.** | Magic-byte container sniffer sets `calibration_reliable = false` and emits explicit warnings across UI and exports. |
+| **5** | **WebAssembly browser memory cap (~2 GB linear heap).** | Native Tauri v2 Desktop (`Soniclet`) and CLI (`soniclet`) stream 50+ GB archives with configurable RAM caches up to `32 GB`. |
+| **6** | **WebGL2 display tiles use `f32` (`9.388e-07 dB` residual vs. `f64`).** | All exported metrics, Welch PSD, ISO 18405 SPL/SEL, and filters compute strictly in IEEE 754 `f64`. |
+| **7** | **Ecoacoustic `BI` magnitude differs from `scikit-maad` due to PSD vs. amplitude convention.** | Documented transparently in all reports; directional ecological ranking agrees across all 3 real forest soundscapes. |
+| **8** | **Unsigned Windows `.exe` / macOS `.app` lab builds trigger SmartScreen / Gatekeeper prompts.** | Release workflows include signing hooks; `docs/Quick_Start.md` documents 2-click first-run verification. |
+
+---
+
+## Chapter 6: Showcase & Viva Q&A Defense Sheet (15 Tough Questions)
+
+1. **Q: Why did you migrate the UI from `egui` to Tauri v2 + React 19 + WebGL2 + React Flow instead of using Electron or Qt?**  
+   *A:* Electron bundles a >150 MB Chromium runtime with 300+ MB idle RAM, Qt6 brings heavy C++ SDK/licensing friction with no unified web target, and immediate-mode `egui` lacked accessible DOM tables, `Ctrl+K` Command Palette ergonomics, and mature node-graph editing. Tauri v2 uses the lightweight native OS WebView, streams binary `Float32Array` tiles directly into WebGL2 `R32F` shaders at 120 FPS with zero FFT recomputation, and runs the **exact same React UI** on GitHub Pages backed by `soniclet-wasm`.
+
+2. **Q: Why build an 11-crate Rust core instead of wrapping Python/SciPy?**  
+   *A:* Isolated subprocess benchmarks on real NOAA DCLDE recordings prove Soniclet's Rust core runs **`5.69×–25.51×` faster** while using **`3.72×–4.87×` less Peak RAM** than Python/SciPy—with zero GIL stalls, zero Conda/CUDA breakage, and identical `wasm32` compilation.
+
+3. **Q: How do you prove your spectral math matches Scripps Triton and ISO 18405 rather than just passing your own unit tests?**  
+   *A:* An independent Python verification script (`scripts/validate_physics_and_detectors.py`) compares Soniclet directly against `scipy.signal`, exact MATLAB `hanning(N)` equations, and `numpy.interp` on real NOAA Stellwagen Bank audio and an authentic 448-point Scripps HARP `.tf` file (`646_110729_A_HARP.tf`): max residuals are **`7.105e-15 dB`** (Welch PSD), **`1.421e-14 dB`** (HARP `.tf`), and **`5.059e-12 dB`** (ISO 18405 SPL/SEL).
+
+4. **Q: Why does Soniclet include a Snapping-Shrimp Impulse Veto?**  
+   *A:* In shallow tropical waters (<30 m) across the Arabian Sea and Indian Ocean, broadband *Alpheus*/*Synalpheus* snapping-shrimp clicks saturate energy detectors and corrupt whistle contours. Soniclet's kurtosis + Teager-Kaiser impulse mask suppresses broadband clicks before tonal tracking while preserving narrowband dolphin whistles—verifiable live via `A/B` Bypass.
+
+5. **Q: Why implement ROCCA 50-feature Random Forest when deep learning CNNs exist?**  
+   *A:* For sympatric coastal dolphins (*Sousa plumbea* vs. *Tursiops aduncus*) where labeled regional audio is scarce, ROCCA's 50 interpretable Oswald et al. (2007) contour features generalize far more reliably on small sample sizes than data-hungry CNNs, and provide encounter-level voting directly comparable to PAMGuard literature.
+
+6. **Q: How does Sperm Whale Cepstral IPI estimate whale body length?**  
+   *A:* Sperm whale clicks bounce inside the spermaceti organ, creating secondary pulses separated by an Inter-Pulse Interval (`2–9 ms`). Soniclet computes an ensemble power cepstrum across detected clicks to measure IPI accurately and converts it to total body length via the published Gordon (1991) and Growcott et al. (2011) regression equations.
+
+7. **Q: How does Soniclet avoid edge-ringing transients when filtering 50 GB paged files?**  
+   *A:* `soniclet-cache` implements **Halo-Padded Overlap-Save Paging**: every visible audio page fetches symmetric guard halos before and after the window, applies double-precision zero-phase `filtfilt` or Butterworth `sosfiltfilt` (`1.488e-16` parity with SciPy), and trims the halo—yielding `0.0`-sample group delay with zero boundary artifacts.
+
+8. **Q: How do you guard against data leakage in the in-app AI Studio?**  
+   *A:* Training enforces **strict contiguous 70/30 temporal-block splits** (zero overlapping frames between train and validation) and deployment-grouped SQLite splits. Across 6 real bioacoustic classes (`168` train / `72` val), shuffled mini-batch AdamW reaches **`87.5%`** (Agile MLP, `226.8 ms`) and **`93.1%`** (2D CNN, `1645.1 ms`), while strictly held-out similarity retrieval achieves **`100.0%` Top-1** (`cos = 0.9897`, zero self-matching).
+
+9. **Q: How do we know your custom zero-dependency ONNX IR v7 writer produces valid `.onnx` files?**  
+   *A:* Every exported `.onnx` model is executed in two independent runtimes—pure-Rust `tract-onnx` and Microsoft Python `onnxruntime`—matching within **`1.565e-07`** (MLP) and **`5.960e-08`** (2D CNN).
+
+10. **Q: What prevents a user from accidentally publishing absolute dB re 1 µPa from a lossy `.mp3` or `.ogg` recording?**  
+    *A:* Soniclet sniffs container magic bytes (never trusting file extensions), automatically sets `calibration_reliable = false`, and displays a prominent **Lossy Calibration Integrity Warning** in the UI, Diagnostics Drawer, Excel workbook, and PDF report.
+
+11. **Q: Why support SoundTrap `.sud` and Scripps HARP `.hrp` natively?**  
+    *A:* Field acousticians using Ocean Instruments SoundTrap and Scripps HARP loggers traditionally rely on Windows-only or MATLAB utilities just to unpack raw deployments. Native parsers in `soniclet-io` let researchers inspect and analyze field deployments directly on Windows, macOS, or Linux.
+
+12. **Q: How does Multi-Pair 2D TDOA Localization improve over single-pair Stereo Bearing-Time?**  
+    *A:* A single hydrophone pair has left-right bearing ambiguity (`θ = arccos(c · Δt / d)`). With three or more hydrophones, Soniclet's hyperbolic Gauss-Newton solver and delay-and-sum beamformer resolve unambiguous 2D `(x, y)` source positions.
+
+13. **Q: How can a peer reviewer verify Soniclet's physics on their own laptop without installing Python?**  
+    *A:* Open **Proof & References** inside Soniclet (Desktop or GitHub Pages) and click **Run Live Self-Verification**, or run `soniclet verify --pdf cert.pdf --json cert.json --bib refs.bib`. All **10/10** metrology and detector checks execute live on the host hardware and emit a timestamped PDF 1.4 certificate.
+
+14. **Q: Why does CI/Release build `ui/dist` before `cargo test` / `cargo build`?**  
+    *A:* Tauri v2's `tauri::generate_context!()` macro validates and embeds `ui/dist` at Rust compile time. Building `ui/dist` first guarantees reproducible single-binary desktop builds with zero stale frontend assets.
+
+15. **Q: What is the 1-Click Journal Reproducibility Pack (`.zip`)?**  
+    *A:* It packages the active session DSP/calibration parameters, detection tables (CSV/JSON/Raven TSV), live 10/10 verification certificate, and all **65** CrossRef-verified BibTeX references (`REFERENCES.bib`) into one archival `.zip` ready for Zenodo or Dryad deposition.

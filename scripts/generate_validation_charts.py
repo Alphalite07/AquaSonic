@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-AquaSonic v1.0.0 (2027) — Publication-Grade 300-DPI Validation Chart Suite
+Soniclet v1.0.0 (2027) — Publication-Grade 300-DPI Validation Chart Suite
 Generates 6 real-data scientific comparison charts in `assets/validation_charts/`:
   1. `fig1_psd_tf_overlay.png`              — Calibrated Welch PSD + Scripps HARP .tf overlay & residual
   2. `fig2_zerophase_filter_comparison.png` — Zero-phase FIR filtfilt parity + 10 Hz @ 200 kHz Butterworth SOS stability
   3. `fig3_soundscape_hms_decidecade.png`   — IEC 61260 Decidecade, MANTA HMS, and L5/L50/L95 exceedance curves
-  4. `fig4_ecoacoustic_indices_comparison.png` — AquaSonic vs scikit-maad across 3 real terrestrial soundscapes
+  4. `fig4_ecoacoustic_indices_comparison.png` — Soniclet vs scikit-maad across 3 real terrestrial soundscapes
   5. `fig5_ai_benchmark_and_onnx_parity.png`   — 3-panel ML Confusion Matrix, Metrics, and Rust vs ONNXRuntime parity
   6. `fig6_rust_speed_and_ram_benchmark.png`   — Real wall-clock runtime (ms) & Peak RAM (MB): Rust vs Python
 """
@@ -32,8 +32,8 @@ OUT_DIR = ROOT / "assets" / "validation_charts"
 
 # Colorblind-safe publication palette
 C_NAVY = "#0F172A"
-C_RUST = "#0284C7"      # AquaSonic Cyan-Blue
-C_TEAL = "#0D9488"      # AquaSonic Teal
+C_RUST = "#0284C7"      # Soniclet Cyan-Blue
+C_TEAL = "#0D9488"      # Soniclet Teal
 C_PY = "#EA580C"        # SciPy / Python Orange
 C_AMBER = "#D97706"
 C_RED = "#DC2626"
@@ -128,10 +128,10 @@ def make_fig1(aq: dict) -> Path:
     ax2 = fig.add_subplot(gs[1], sharex=ax1)
 
     ax1.semilogx(f_ref[mask], psd_tf_ref[mask], color=C_NAVY, lw=2.3, label="SciPy + Scripps HARP .tf Reference (Calibrated)")
-    ax1.semilogx(f_ref[mask], aq_tf[mask], color=C_RUST, lw=1.4, ls="--", label="AquaSonic v1.0.0 Calibrated Welch PSD (Rust)")
+    ax1.semilogx(f_ref[mask], aq_tf[mask], color=C_RUST, lw=1.4, ls="--", label="Soniclet v1.0.0 Calibrated Welch PSD (Rust)")
     ax1.semilogx(f_ref[mask], aq_uncal[mask], color=C_SLATE, lw=1.1, alpha=0.65, ls=":", label="Uncalibrated Raw Counts PSD (dB re counts²/Hz)")
     ax1.set_ylabel("PSD (dB re 1 µPa²/Hz)")
-    ax1.set_title("Calibrated Welch PSD Parity: AquaSonic vs SciPy + Scripps HARP .tf (DCLDE 2013)")
+    ax1.set_title("Calibrated Welch PSD Parity: Soniclet vs SciPy + Scripps HARP .tf (DCLDE 2013)")
     ax1.legend(loc="upper right", framealpha=0.95)
     ax1.set_xlim(tf_f[0], sr13 / 2.0)
     plt.setp(ax1.get_xticklabels(), visible=False)
@@ -198,7 +198,7 @@ def make_fig2(aq: dict, cv: dict) -> Path:
     # Panel A: FIR filtfilt waveform overlay
     ax_wave.plot(t_ms, ref_first64, color=C_NAVY, lw=2.2, label="SciPy filtfilt (odd-reflected)")
     ax_wave.plot(t_ms, aq_first64, color=C_RUST, lw=1.4, ls="--", marker="o", ms=2.6, markevery=3,
-                 label="AquaSonic Rust filtfilt")
+                 label="Soniclet Rust filtfilt")
     ax_wave.set_ylabel("Amplitude (ADC counts)")
     ax_wave.set_title("A. Zero-Phase FIR filtfilt Parity (DCLDE 2013)")
     ax_wave.legend(loc="upper right", fontsize=8.0)
@@ -247,7 +247,7 @@ def make_fig2(aq: dict, cv: dict) -> Path:
 # FIG 3: Soundscape IEC 61260 Decidecade + MANTA HMS + L5/L50/L95 Exceedance
 # =============================================================================
 def make_fig3() -> Path:
-    # Load AquaSonic's exported MANTA HMS CSV (796 bins)
+    # Load Soniclet's exported MANTA HMS CSV (796 bins)
     hms_c, hms_db = [], []
     with (EXPORTS / "dclde2013_hms.csv").open("r", encoding="utf-8") as fp:
         reader = csv.DictReader(fp)
@@ -275,7 +275,7 @@ def make_fig3() -> Path:
     l50 = np.percentile(sxx_cal_db, 50, axis=1)
     l95 = np.percentile(sxx_cal_db, 5, axis=1)
 
-    # IEC 61260-1 Base-10 Decidecade bands (10 Hz to 800 Hz, 20 bands matching AquaSonic)
+    # IEC 61260-1 Base-10 Decidecade bands (10 Hz to 800 Hz, 20 bands matching Soniclet)
     df = f[1] - f[0]
     psd_mean_lin = np.mean(10.0 ** (sxx_cal_db / 10.0), axis=1)
     dec_centers, dec_levels = [], []
@@ -331,7 +331,7 @@ def make_fig3() -> Path:
 
 
 # =============================================================================
-# FIG 4: Ecoacoustic Indices Comparison — AquaSonic vs scikit-maad
+# FIG 4: Ecoacoustic Indices Comparison — Soniclet vs scikit-maad
 # =============================================================================
 def make_fig4(cv: dict) -> Path:
     eco = cv["ecoacoustic"]
@@ -352,11 +352,11 @@ def make_fig4(cv: dict) -> Path:
     colors_md = ["#7DD3FC", "#99F6E4", "#C7D2FE"]
 
     for (key, lbl), off, ca, cm in zip(metrics, offsets, colors_aq, colors_md):
-        aq_vals = [e["aquasonic"][key] for e in eco]
+        aq_vals = [(e.get("soniclet") or e["aquasonic"])[key] for e in eco]
         md_vals = [e["scikit_maad"][key] for e in eco]
         w = group_w * 0.44
         ax1.bar(x_positions + off - w / 2, aq_vals, width=w, color=ca, edgecolor=C_NAVY, lw=0.6,
-                label=f"{lbl} (AquaSonic)")
+                label=f"{lbl} (Soniclet)")
         ax1.bar(x_positions + off + w / 2, md_vals, width=w, color=cm, edgecolor=C_NAVY, lw=0.6, hatch="//",
                 label=f"{lbl} (scikit-maad)")
 
@@ -364,16 +364,16 @@ def make_fig4(cv: dict) -> Path:
     ax1.set_xticks(x_positions)
     ax1.set_xticklabels(short_names)
     ax1.set_ylabel("Index Value (dimensionless)")
-    ax1.set_title("A. ADI, AEI & NDSI Parity: AquaSonic vs scikit-maad")
+    ax1.set_title("A. ADI, AEI & NDSI Parity: Soniclet vs scikit-maad")
     ax1.set_ylim(-0.45, 2.85)
     ax1.legend(ncol=3, loc="upper right", fontsize=7.5, columnspacing=0.9, handletextpad=0.4)
     clean_spines(ax1)
 
     # Panel B: ACI parity across all 3 soundscapes
-    aci_aq = [e["aquasonic"]["aci"] for e in eco]
+    aci_aq = [(e.get("soniclet") or e["aquasonic"])["aci"] for e in eco]
     aci_md = [e["scikit_maad"]["aci"] for e in eco]
     w2 = 0.34
-    b1 = ax2.bar(x_positions - w2 / 2, aci_aq, width=w2, color=C_RUST, edgecolor=C_NAVY, lw=0.7, label="AquaSonic v1.0.0")
+    b1 = ax2.bar(x_positions - w2 / 2, aci_aq, width=w2, color=C_RUST, edgecolor=C_NAVY, lw=0.7, label="Soniclet v1.0.0")
     b2 = ax2.bar(x_positions + w2 / 2, aci_md, width=w2, color=C_PY, edgecolor=C_NAVY, lw=0.7, alpha=0.88, label="scikit-maad")
 
     for rect, v in zip(b1, aci_aq):
@@ -504,7 +504,7 @@ def make_fig5(aq: dict, cv: dict) -> Path:
                 label=f"2D CNN (Δ={cnn_ort_diff:.1e})")
     ax3.set_xlim(lo, hi)
     ax3.set_ylim(lo, hi)
-    ax3.set_xlabel("AquaSonic Native Rust Logits")
+    ax3.set_xlabel("Soniclet Native Rust Logits")
     ax3.set_ylabel("Python onnxruntime Logits")
     ax3.set_title("C. ONNX Export Parity\n(Rust vs tract vs onnxruntime)")
     ax3.legend(loc="lower right", fontsize=7.4, framealpha=0.95)
@@ -543,7 +543,7 @@ def make_fig6(bench: dict) -> Path:
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 5.2), sharey=True, gridspec_kw={"wspace": 0.12})
 
     # Panel A: Wall-Clock Runtime (ms, median of 5 runs)
-    ax1.barh(y - h / 2, rust_ms, height=h, color=C_RUST, edgecolor=C_NAVY, lw=0.7, label="AquaSonic v1.0.0 (Rust --release)")
+    ax1.barh(y - h / 2, rust_ms, height=h, color=C_RUST, edgecolor=C_NAVY, lw=0.7, label="Soniclet v1.0.0 (Rust --release)")
     ax1.barh(y + h / 2, py_ms, height=h, color=C_PY, edgecolor=C_NAVY, lw=0.7, alpha=0.88, label="Python (SciPy / Librosa)")
 
     max_ms = max(py_ms + rust_ms)
@@ -563,7 +563,7 @@ def make_fig6(bench: dict) -> Path:
     clean_spines(ax1)
 
     # Panel B: Peak RSS Memory (MB)
-    ax2.barh(y - h / 2, rust_ram, height=h, color=C_TEAL, edgecolor=C_NAVY, lw=0.7, label="AquaSonic v1.0.0 (Rust)")
+    ax2.barh(y - h / 2, rust_ram, height=h, color=C_TEAL, edgecolor=C_NAVY, lw=0.7, label="Soniclet v1.0.0 (Rust)")
     ax2.barh(y + h / 2, py_ram, height=h, color=C_AMBER, edgecolor=C_NAVY, lw=0.7, alpha=0.88, label="Python (SciPy / Librosa)")
 
     max_ram = max(py_ram + rust_ram)
@@ -589,7 +589,10 @@ def main() -> None:
     apply_pub_style()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    aq = json.loads((DATA / "aquasonic_validation_results.json").read_text(encoding="utf-8"))
+    val_json = DATA / "soniclet_validation_results.json"
+    if not val_json.exists():
+        val_json = DATA / "aquasonic_validation_results.json"
+    aq = json.loads(val_json.read_text(encoding="utf-8"))
     cv = json.loads((DATA / "cross_validation_summary.json").read_text(encoding="utf-8"))
     bench_path = DATA / "rust_vs_python_benchmark.json"
     if not bench_path.exists():

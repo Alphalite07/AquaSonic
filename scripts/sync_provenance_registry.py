@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""AquaSonic v1.0.0 (2027) — Gold-Standard Provenance Registry Verifier & Sync Tool.
+"""Soniclet v1.0.0 (2027) — Gold-Standard Provenance Registry Verifier & Sync Tool.
 
 Reads real measured validation outputs from:
-  - validation_data/aquasonic_validation_results.json
+  - validation_data/soniclet_validation_results.json
   - validation_data/cross_validation_summary.json
 
 and verifies or synchronizes:
-  - crates/aquasonic-core/data/gold_standard_provenance.json
+  - crates/soniclet-core/data/gold_standard_provenance.json
   - docs/REFERENCES.bib (when --write-bib is passed, or checked in --check mode)
 
 Hard Invariants:
@@ -30,8 +30,9 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PROVENANCE_PATH = REPO_ROOT / "crates" / "aquasonic-core" / "data" / "gold_standard_provenance.json"
-RAW_VALIDATION_PATH = REPO_ROOT / "validation_data" / "aquasonic_validation_results.json"
+PROVENANCE_PATH = REPO_ROOT / "crates" / "soniclet-core" / "data" / "gold_standard_provenance.json"
+RAW_VALIDATION_PATH = REPO_ROOT / "validation_data" / "soniclet_validation_results.json"
+LEGACY_RAW_VALIDATION_PATH = REPO_ROOT / "validation_data" / "aquasonic_validation_results.json"
 CROSS_VALIDATION_PATH = REPO_ROOT / "validation_data" / "cross_validation_summary.json"
 REFERENCES_BIB_PATH = REPO_ROOT / "docs" / "REFERENCES.bib"
 
@@ -59,7 +60,7 @@ REQUIRED_TOP_LEVEL_KEYS = (
 )
 
 REQUIRED_REF_CATEGORIES = {
-    "AquaSonic",
+    "Soniclet",
     "Standards",
     "Papers",
     "Datasets",
@@ -174,7 +175,7 @@ def compute_expected_metrics(
         }
         for metric_id, rel_file in eco_map.items():
             if rel_file in eco_by_file:
-                aq = eco_by_file[rel_file]["aquasonic"]
+                aq = eco_by_file[rel_file].get("soniclet") or eco_by_file[rel_file]["aquasonic"]
                 sm = eco_by_file[rel_file]["scikit_maad"]
                 expected[metric_id] = {
                     "measured_value": (
@@ -197,7 +198,7 @@ def compute_expected_metrics(
                 and all(d > 0 for d in ex.get("png_dimensions", [])),
                 bool(ex.get("ltsa_v4_roundtrip_ok")) and bool(ex.get("ltsa64_roundtrip_ok")),
                 bool(ex.get("xwav_harp_roundtrip_ok")),
-                ex.get("aqflow_nodes", 0) > 0,
+                (ex.get("sletflow_nodes", 0) or ex.get("aqflow_nodes", 0)) > 0,
             ]
             verified = sum(1 for ok in checks if ok)
             png_w, png_h = ex["png_dimensions"]
@@ -295,7 +296,7 @@ def compute_expected_metrics(
 
 def format_references_bibtex(refs: list[dict[str, Any]]) -> str:
     header = (
-        "% AquaSonic v1.0.0 (2027) — Authoritative Scientific References & Open-Source Credits\n"
+        "% Soniclet v1.0.0 (2027) — Authoritative Scientific References & Open-Source Credits\n"
         "% Author: Anbu Saravanan (ORCID: 0009-0009-1770-7700)\n"
         "% Zenodo DOI: https://doi.org/10.5281/zenodo.25562296\n\n"
     )
@@ -305,7 +306,7 @@ def format_references_bibtex(refs: list[dict[str, Any]]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Verify or synchronize AquaSonic's Gold-Standard provenance registry against real validation outputs."
+        description="Verify or synchronize Soniclet's Gold-Standard provenance registry against real validation outputs."
     )
     parser.add_argument(
         "--check",
@@ -315,7 +316,7 @@ def main() -> int:
     parser.add_argument(
         "--sync",
         action="store_true",
-        help="Update crates/aquasonic-core/data/gold_standard_provenance.json with latest measured validation values.",
+        help="Update crates/soniclet-core/data/gold_standard_provenance.json with latest measured validation values.",
     )
     parser.add_argument(
         "--write-bib",
@@ -340,6 +341,8 @@ def main() -> int:
     cross_data: dict[str, Any] | None = None
     if RAW_VALIDATION_PATH.is_file():
         raw_data = load_json(RAW_VALIDATION_PATH)
+    elif LEGACY_RAW_VALIDATION_PATH.is_file():
+        raw_data = load_json(LEGACY_RAW_VALIDATION_PATH)
     else:
         print(f"[INFO] Optional raw validation file not present: {RAW_VALIDATION_PATH}")
 

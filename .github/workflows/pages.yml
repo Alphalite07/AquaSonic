@@ -1,4 +1,4 @@
-name: Deploy AquaSonic Live Web App (GitHub Pages)
+name: Deploy Soniclet Live Web App (GitHub Pages)
 
 on:
   push:
@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-wasm:
-    name: Build WebAssembly (Trunk Release)
+  build-web:
+    name: Build Soniclet WebAssembly + React UI
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,26 +29,45 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Install Trunk
-        uses: jetli/trunk-action@v0.5.0
-        with:
-          version: v0.22.3
+      - name: Install wasm-pack
+        uses: jetli/wasm-pack-action@v0.4.0
 
-      - name: Build AquaSonic WASM bundle
-        working-directory: crates/aquasonic-app
-        run: trunk build --release --public-url /AquaSonic/
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Build soniclet-wasm into ui/public/wasm
+        run: wasm-pack build crates/soniclet-wasm --target web --release --out-dir ../../ui/public/wasm
+
+      - name: Bundle publication PDFs into ui/public/docs
+        run: |
+          mkdir -p ui/public/docs
+          cp docs/Tutorial.pdf ui/public/docs/Tutorial.pdf
+          cp docs/Verification_Dossier.pdf ui/public/docs/Verification_Dossier.pdf
+          cp docs/Engineering_Chronicle.pdf ui/public/docs/Engineering_Chronicle.pdf
+
+      - name: Build Soniclet React + WebGL2 production bundle
+        working-directory: ui
+        env:
+          SONICLET_BASE: /Soniclet/
+        run: |
+          npm ci
+          npm run build
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: crates/aquasonic-app/dist
+          path: ui/dist
 
   deploy:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    needs: build-wasm
+    needs: build-web
     steps:
       - name: Deploy to GitHub Pages
         id: deployment

@@ -1,0 +1,660 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod audio_thread;
+mod engine;
+
+use audio_thread::AudioWorker;
+use engine::SonicletEngine;
+use serde::Serialize;
+use soniclet_audio::{select_playback_samples, PlaybackSettings};
+use soniclet_detect::DetectionEvent;
+use soniclet_io::UniversalAudioSource;
+use soniclet_store::{export_detection_clips, SelectionRecord};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::{ipc::Response, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_opener::OpenerExt;
+
+struct AppState {
+    engine: Mutex<SonicletEngine>,
+    audio: AudioWorker,
+}
+
+impl AppState {
+    fn new() -> Self {
+        Self {
+            engine: Mutex::new(SonicletEngine::new(format!(
+                "Native Desktop Tauri v2 ({}-{})",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            ))),
+            audio: AudioWorker::spawn(),
+        }
+    }
+}
+
+fn lock_engine<'a>(state: &'a State<'a, AppState>) -> Result<std::sync::MutexGuard<'a, SonicletEngine>, String> {
+    state
+        .engine
+        .lock()
+        .map_err(|_| "Engine state lock poisoned".to_string())
+}
+
+// ============================================================================
+// SHARED CONTRACT COMMANDS (100% parity with soniclet-wasm)
+// ============================================================================
+
+#[tauri::command]
+fn open_audio_bytes(
+    state: State<'_, AppState>,
+    name: String,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
+    lock_engine(&state)?.open_audio_bytes(name, bytes)
+}
+
+#[tauri::command]
+fn open_audio_path(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    let mut eng = lock_engine(&state)?;
+    let p = PathBuf::from(&path);
+    let src = UniversalAudioSource::open(&p, &eng.log)
+        .map_err(|e| format!("Failed to open '{}': {e}", p.display()))?;
+    let name = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&path)
+        .to_string();
+    eng.load_source(name, src)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn compute_spectrogram_tile(
+    state: State<'_, AppState>,
+    channel: usize,
+    start_sec: f64,
+    span_sec: f64,
+    nfft: usize,
+    window_len: Option<usize>,
+    overlap_pct: f64,
+    window_kind: String,
+    filter_mode: String,
+    filter_low_hz: f64,
+    filter_high_hz: f64,
+    shrimp_veto: bool,
+    denoise_enabled: bool,
+    denoise_strength: f64,
+    ab_bypass: bool,
+) -> Result<Response, String> {
+    let bytes = lock_engine(&state)?.compute_spectrogram_tile(
+        channel,
+        start_sec,
+        span_sec,
+        nfft,
+        window_len,
+        overlap_pct,
+        window_kind,
+        filter_mode,
+        filter_low_hz,
+        filter_high_hz,
+        shrimp_veto,
+        denoise_enabled,
+        denoise_strength,
+        ab_bypass,
+    )?;
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
+fn compute_transform_tile(
+    state: State<'_, AppState>,
+    kind: String,
+    channel: usize,
+    start_sec: f64,
+    span_sec: f64,
+    nfft: usize,
+) -> Result<Response, String> {
+    let bytes = lock_engine(&state)?.compute_transform_tile(kind, channel, start_sec, span_sec, nfft)?;
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn get_playback_pcm(
+    state: State<'_, AppState>,
+    channel: usize,
+    start_sec: f64,
+    span_sec: f64,
+    speed_factor: f64,
+    heterodyne: bool,
+    carrier_hz: f64,
+    filter_mode: String,
+    filter_low_hz: f64,
+    filter_high_hz: f64,
+    shrimp_veto: bool,
+    denoise_enabled: bool,
+    ab_bypass: bool,
+) -> Result<Response, String> {
+    let bytes = lock_engine(&state)?.get_playback_pcm(
+        channel,
+        start_sec,
+        span_sec,
+        speed_factor,
+        heterodyne,
+        carrier_hz,
+        filter_mode,
+        filter_low_hz,
+        filter_high_hz,
+        shrimp_veto,
+        denoise_enabled,
+        ab_bypass,
+    )?;
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
+fn list_regional_presets(state: State<'_, AppState>) -> Result<String, String> {
+    lock_engine(&state)?.list_regional_presets()
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn run_detector(
+    state: State<'_, AppState>,
+    method: String,
+    channel: usize,
+    start_sec: f64,
+    span_sec: f64,
+    low_hz: f64,
+    high_hz: f64,
+    snr_db: f64,
+    shrimp_veto: bool,
+    denoise_enabled: bool,
+) -> Result<String, String> {
+    lock_engine(&state)?.run_detector(
+        method,
+        channel,
+        start_sec,
+        span_sec,
+        low_hz,
+        high_hz,
+        snr_db,
+        shrimp_veto,
+        denoise_enabled,
+    )
+}
+
+#[tauri::command]
+fn compute_selection_metrics(
+    state: State<'_, AppState>,
+    channel: usize,
+    start_sec: f64,
+    end_sec: f64,
+    low_hz: f64,
+    high_hz: f64,
+) -> Result<String, String> {
+    lock_engine(&state)?.compute_selection_metrics(channel, start_sec, end_sec, low_hz, high_hz)
+}
+
+#[tauri::command]
+fn compute_soundscape_and_diel(
+    state: State<'_, AppState>,
+    channel: usize,
+    selections_json: String,
+) -> Result<String, String> {
+    lock_engine(&state)?.compute_soundscape_and_diel(channel, selections_json)
+}
+
+#[tauri::command]
+fn list_flowchart_presets(state: State<'_, AppState>) -> Result<String, String> {
+    lock_engine(&state)?.list_flowchart_presets()
+}
+
+#[tauri::command]
+fn run_flowchart(
+    state: State<'_, AppState>,
+    graph_json: String,
+    channel: usize,
+    start_sec: f64,
+    span_sec: f64,
+) -> Result<String, String> {
+    lock_engine(&state)?.run_flowchart(graph_json, channel, start_sec, span_sec)
+}
+
+#[tauri::command]
+fn train_ai_model(
+    state: State<'_, AppState>,
+    arch: String,
+    selections_json: String,
+    channel: usize,
+    epochs: usize,
+) -> Result<String, String> {
+    lock_engine(&state)?.train_ai_model(arch, selections_json, channel, epochs)
+}
+
+#[tauri::command]
+fn build_similarity_and_pca(
+    state: State<'_, AppState>,
+    selections_json: String,
+    channel: usize,
+    k: usize,
+) -> Result<String, String> {
+    lock_engine(&state)?.build_similarity_and_pca(selections_json, channel, k)
+}
+
+#[tauri::command]
+fn search_similar(
+    state: State<'_, AppState>,
+    start_sec: f64,
+    end_sec: f64,
+    channel: usize,
+    top_k: usize,
+) -> Result<String, String> {
+    lock_engine(&state)?.search_similar(start_sec, end_sec, channel, top_k)
+}
+
+#[tauri::command]
+fn get_provenance_json(state: State<'_, AppState>) -> Result<String, String> {
+    Ok(lock_engine(&state)?.get_provenance_json())
+}
+
+#[tauri::command]
+fn run_live_self_test(state: State<'_, AppState>) -> Result<String, String> {
+    lock_engine(&state)?.run_live_self_test()
+}
+
+#[tauri::command]
+fn export_certificate_pdf_bytes(state: State<'_, AppState>) -> Result<Response, String> {
+    let bytes = lock_engine(&state)?.export_certificate_pdf_bytes();
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
+fn export_references_text(state: State<'_, AppState>, format: String) -> Result<String, String> {
+    Ok(lock_engine(&state)?.export_references_text(format))
+}
+
+#[tauri::command]
+fn build_repro_pack_zip_bytes(
+    state: State<'_, AppState>,
+    selections_json: String,
+    settings_json: String,
+) -> Result<Response, String> {
+    let bytes = lock_engine(&state)?.build_repro_pack_zip_bytes(selections_json, settings_json)?;
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
+fn export_selections_text(
+    state: State<'_, AppState>,
+    format: String,
+    selections_json: String,
+) -> Result<String, String> {
+    lock_engine(&state)?.export_selections_text(format, selections_json)
+}
+
+#[tauri::command]
+fn get_telemetry(state: State<'_, AppState>) -> Result<String, String> {
+    lock_engine(&state)?.get_telemetry()
+}
+
+#[tauri::command]
+fn set_memory_budget(state: State<'_, AppState>, budget_mb: usize) -> Result<String, String> {
+    lock_engine(&state)?.set_memory_budget(budget_mb)
+}
+
+// ============================================================================
+// DESKTOP-ONLY EXTRAS (cpal, Pop-out OS Windows, Workspace/Batch/Clips, Live)
+// ============================================================================
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn play_range(
+    state: State<'_, AppState>,
+    channel: usize,
+    start_sec: f64,
+    span_sec: f64,
+    speed_factor: f64,
+    heterodyne: bool,
+    carrier_hz: f64,
+    filter_mode: String,
+    filter_low_hz: f64,
+    filter_high_hz: f64,
+    shrimp_veto: bool,
+    denoise_enabled: bool,
+    ab_bypass: bool,
+    volume: Option<f32>,
+) -> Result<String, String> {
+    let (chosen, sr, t_start) = {
+        let eng = lock_engine(&state)?;
+        let (raw, sr, t0, _) = eng.read_processed_window(
+            channel, start_sec, span_sec, "none", 0.0, 0.0, false, false, 1.5, true,
+        )?;
+        let processed = if !ab_bypass
+            && (shrimp_veto
+                || denoise_enabled
+                || !matches!(filter_mode.as_str(), "" | "none" | "off"))
+        {
+            let (p, _, _, _) = eng.read_processed_window(
+                channel,
+                start_sec,
+                span_sec,
+                &filter_mode,
+                filter_low_hz,
+                filter_high_hz,
+                shrimp_veto,
+                denoise_enabled,
+                1.5,
+                false,
+            )?;
+            Some(p)
+        } else {
+            None
+        };
+        let slice = select_playback_samples(&raw, processed.as_deref(), ab_bypass).to_vec();
+        (slice, sr, t0)
+    };
+
+    let settings = PlaybackSettings {
+        speed_factor,
+        heterodyne_enabled: heterodyne,
+        heterodyne_carrier_hz: carrier_hz,
+        volume: volume.unwrap_or(0.85),
+        ab_bypass,
+    };
+    state.audio.play(chosen, sr, t_start, settings)?;
+    Ok("playing".into())
+}
+
+#[tauri::command]
+fn stop_playback(state: State<'_, AppState>) -> Result<String, String> {
+    state.audio.stop_playback()?;
+    Ok("stopped".into())
+}
+
+#[tauri::command]
+fn open_popout_window(
+    app: tauri::AppHandle,
+    kind: String,
+    title: String,
+) -> Result<String, String> {
+    let safe_kind: String = kind
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(32)
+        .collect();
+    if safe_kind.is_empty() {
+        return Err("Invalid pop-out window kind".into());
+    }
+    let label = format!("popout-{safe_kind}");
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.set_focus();
+        return Ok(label);
+    }
+
+    let url = WebviewUrl::App(PathBuf::from(format!("index.html?popout={safe_kind}")));
+    WebviewWindowBuilder::new(&app, &label, url)
+        .title(if title.trim().is_empty() {
+            format!("Soniclet — {safe_kind}")
+        } else {
+            title
+        })
+        .inner_size(1100.0, 720.0)
+        .min_inner_size(640.0, 420.0)
+        .resizable(true)
+        .build()
+        .map_err(|e| format!("Failed to open pop-out window '{label}': {e}"))?;
+    Ok(label)
+}
+
+#[tauri::command]
+fn open_bundled_pdf(app: tauri::AppHandle, filename: String) -> Result<String, String> {
+    // Reject path traversal components strictly
+    let clean = Path::new(&filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid PDF filename".to_string())?;
+    if !clean.to_ascii_lowercase().ends_with(".pdf") {
+        return Err("Only .pdf documents may be opened via open_bundled_pdf".into());
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(res_dir) = app.path().resource_dir() {
+        candidates.push(res_dir.join("docs").join(clean));
+        candidates.push(res_dir.join(clean));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("docs").join(clean));
+        candidates.push(cwd.join(clean));
+    }
+
+    let found = candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| format!("Bundled PDF '{clean}' not found"))?;
+    let path_str = found.to_string_lossy().to_string();
+    app.opener()
+        .open_path(&path_str, None::<&str>)
+        .map_err(|e| format!("Failed to open PDF '{path_str}': {e}"))?;
+    Ok(path_str)
+}
+
+#[tauri::command]
+fn save_workspace_file(path: String, json: String) -> Result<String, String> {
+    std::fs::write(&path, json).map_err(|e| format!("Failed to write workspace '{path}': {e}"))?;
+    Ok(path)
+}
+
+#[tauri::command]
+fn load_workspace_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("Failed to read workspace '{path}': {e}"))
+}
+
+#[derive(Debug, Serialize)]
+struct BatchFileResult {
+    file: String,
+    duration_sec: f64,
+    detections_count: usize,
+    summary: String,
+    error: Option<String>,
+}
+
+#[tauri::command]
+fn batch_process_folder(folder: String, method: String) -> Result<String, String> {
+    let dir = PathBuf::from(&folder);
+    if !dir.is_dir() {
+        return Err(format!("Folder does not exist: '{folder}'"));
+    }
+    let exts = ["wav", "xwav", "flac", "mp3", "ogg", "m4a", "aac", "aiff", "aif"];
+    let mut files: Vec<PathBuf> = Vec::new();
+    let entries = std::fs::read_dir(&dir)
+        .map_err(|e| format!("Failed to read directory '{folder}': {e}"))?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() {
+            let ok = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| exts.contains(&e.to_ascii_lowercase().as_str()))
+                .unwrap_or(false);
+            if ok {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+
+    let mut results = Vec::with_capacity(files.len());
+    for file_path in files {
+        let fname = file_path.display().to_string();
+        let mut temp = SonicletEngine::new("BatchProcessor");
+        match UniversalAudioSource::open(&file_path, &temp.log) {
+            Ok(src) => {
+                let dur = src.meta.duration_sec;
+                let nyq = (src.meta.sample_rate as f64) * 0.5;
+                if let Err(e) = temp.load_source(fname.clone(), src) {
+                    results.push(BatchFileResult {
+                        file: fname,
+                        duration_sec: dur,
+                        detections_count: 0,
+                        summary: String::new(),
+                        error: Some(e),
+                    });
+                    continue;
+                }
+                match temp.run_detector(
+                    method.clone(),
+                    0,
+                    0.0,
+                    dur.min(120.0),
+                    50.0_f64.min(nyq * 0.2),
+                    (nyq * 0.9).max(500.0),
+                    6.0,
+                    false,
+                    false,
+                ) {
+                    Ok(json) => {
+                        let parsed: Result<engine::DetectorRunResponse, _> =
+                            serde_json::from_str(&json);
+                        match parsed {
+                            Ok(r) => results.push(BatchFileResult {
+                                file: fname,
+                                duration_sec: dur,
+                                detections_count: r.detections.len(),
+                                summary: r.summary,
+                                error: None,
+                            }),
+                            Err(e) => results.push(BatchFileResult {
+                                file: fname,
+                                duration_sec: dur,
+                                detections_count: 0,
+                                summary: String::new(),
+                                error: Some(e.to_string()),
+                            }),
+                        }
+                    }
+                    Err(e) => results.push(BatchFileResult {
+                        file: fname,
+                        duration_sec: dur,
+                        detections_count: 0,
+                        summary: String::new(),
+                        error: Some(e),
+                    }),
+                }
+            }
+            Err(e) => results.push(BatchFileResult {
+                file: fname,
+                duration_sec: 0.0,
+                detections_count: 0,
+                summary: String::new(),
+                error: Some(e.to_string()),
+            }),
+        }
+    }
+
+    serde_json::to_string(&results).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn generate_clips_to_dir(
+    state: State<'_, AppState>,
+    out_dir: String,
+    selections_json: String,
+    pad_sec: f64,
+) -> Result<String, String> {
+    let eng = lock_engine(&state)?;
+    let pager = eng
+        .pager
+        .as_ref()
+        .ok_or_else(|| "No audio file loaded".to_string())?;
+    let selections: Vec<SelectionRecord> = serde_json::from_str(&selections_json)
+        .map_err(|e| format!("Invalid selections JSON: {e}"))?;
+    let sr = pager.source.meta.sample_rate as f64;
+    let total_frames = pager.source.meta.total_frames.min(eng.memory_cfg.max_viewport_frames() as u64) as usize;
+    let samples = pager
+        .read_cached_window(0, 0, total_frames)
+        .map_err(|e| format!("Failed reading audio for clips: {e}"))?;
+
+    let detections: Vec<DetectionEvent> = selections
+        .iter()
+        .map(|s| DetectionEvent {
+            start_sec: s.begin_time_sec,
+            end_sec: s.end_time_sec,
+            low_freq_hz: s.low_freq_hz,
+            high_freq_hz: s.high_freq_hz,
+            peak_freq_hz: s.peak_freq_hz,
+            snr_db: 0.0,
+            confidence: s.confidence,
+            label: s.label.clone(),
+            detector: s.detector_source.clone(),
+            notes: s.notes.clone(),
+        })
+        .collect();
+
+    let paths = export_detection_clips(&samples, sr, &detections, Path::new(&out_dir), pad_sec)
+        .map_err(|e| format!("Clip export failed: {e}"))?;
+    let out: Vec<String> = paths.into_iter().map(|p| p.display().to_string()).collect();
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn start_live_capture(state: State<'_, AppState>) -> Result<String, String> {
+    state.audio.start_live_capture(15)
+}
+
+#[tauri::command]
+fn stop_live_capture(state: State<'_, AppState>) -> Result<String, String> {
+    state.audio.stop_live_capture()?;
+    Ok("stopped".into())
+}
+
+#[tauri::command]
+fn poll_live_frame(state: State<'_, AppState>) -> Result<String, String> {
+    let snap = state.audio.poll_live_frame()?;
+    serde_json::to_string(&snap).map_err(|e| e.to_string())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(AppState::new())
+        .invoke_handler(tauri::generate_handler![
+            open_audio_bytes,
+            open_audio_path,
+            compute_spectrogram_tile,
+            compute_transform_tile,
+            get_playback_pcm,
+            list_regional_presets,
+            run_detector,
+            compute_selection_metrics,
+            compute_soundscape_and_diel,
+            list_flowchart_presets,
+            run_flowchart,
+            train_ai_model,
+            build_similarity_and_pca,
+            search_similar,
+            get_provenance_json,
+            run_live_self_test,
+            export_certificate_pdf_bytes,
+            export_references_text,
+            build_repro_pack_zip_bytes,
+            export_selections_text,
+            get_telemetry,
+            set_memory_budget,
+            play_range,
+            stop_playback,
+            open_popout_window,
+            open_bundled_pdf,
+            save_workspace_file,
+            load_workspace_file,
+            batch_process_folder,
+            generate_clips_to_dir,
+            start_live_capture,
+            stop_live_capture,
+            poll_live_frame,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Soniclet desktop application");
+}

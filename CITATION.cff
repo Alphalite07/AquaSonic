@@ -1,6 +1,6 @@
 cff-version: 1.2.0
-title: "AquaSonic: A Cross-Platform, MATLAB-Independent Native Rust Bioacoustics and Marine Passive Acoustic Monitoring (PAM) Workstation"
-message: "If you use AquaSonic in your research, publications, or acoustic monitoring workflows, please cite it using the metadata from this file."
+title: "Soniclet: A Cross-Platform, MATLAB-Independent Bioacoustics and Marine Passive Acoustic Monitoring (PAM) Workstation"
+message: "If you use Soniclet in your research, publications, or acoustic monitoring workflows, please cite it using the metadata from this file."
 type: software
 authors:
   - given-names: Anbu
@@ -11,8 +11,8 @@ identifiers:
   - type: doi
     value: "10.5281/zenodo.25562296"
     description: "Zenodo software archive DOI (v1.0.0)"
-repository-code: "https://github.com/Alphalite07/AquaSonic"
-url: "https://github.com/Alphalite07/AquaSonic"
+repository-code: "https://github.com/Alphalite07/Soniclet"
+url: "https://github.com/Alphalite07/Soniclet"
 license: MIT
 version: "1.0.0"
 date-released: "2026-12-23"
@@ -24,6 +24,8 @@ keywords:
   - ltsa
   - triton
   - pamguard
+  - rocca
   - birdnet
   - rust
+  - tauri
   - iso-18405

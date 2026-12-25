@@ -99,6 +99,21 @@ def run_wasm_playwright_audit(base_url: str) -> dict[str, Any]:
 
         run_det_btn = page.locator("button").filter(has_text="Run").first
 
+        # 1b. Verify Unified 2-Tier Pro Detector Config Drawer opens cleanly
+        cfg_btn = page.locator("button").filter(has_text="Configure").first
+        assert cfg_btn.count() == 1, "Workspace Configure button not found!"
+        cfg_btn.click()
+        page.wait_for_timeout(300)
+        assert page.locator("text=Commonly-Modified Parameters").count() >= 1, "DetectorConfigDrawer Commonly-Modified card missing!"
+        assert page.locator("text=Modify with Caution (Advanced)").count() >= 1, "DetectorConfigDrawer Advanced card missing!"
+        assert page.locator("text=Save Params (.json)").count() >= 1, "Save Params button missing!"
+        page.keyboard.press("Escape")
+        close_cfg = page.locator("button[aria-label='Close'], button[title='Close']").first
+        if page.locator("text=Commonly-Modified Parameters").count() > 0 and close_cfg.count() > 0:
+            close_cfg.click()
+            page.wait_for_timeout(200)
+        print("[OK] Unified 2-Tier DetectorConfigDrawer verified (Commonly-Modified + Advanced + Save Params).")
+
         # Run high-frequency & click detectors on demo1 (192 kHz)
         hf_modes = [
             "spice", "click_classifier", "nbhf", "beaked", "click_template",
@@ -159,22 +174,28 @@ def run_wasm_playwright_audit(base_url: str) -> dict[str, Any]:
                 page.wait_for_timeout(450)
                 assert page.locator("text=Retry Panel").count() == 0, f"Panel crash on {nav_title}"
 
-        # 6. Proof Hub Tab 5 ('All 19 Detectors Validated') + Live Detector Smoke Test
+        # 6. Proof Hub Tab 5 ('1-to-1 Cross-Tool Proof & 19 Detectors') + Live Detector Smoke Test
         proof_btn = page.locator("button[title*='Proof']").first
         proof_btn.click()
         page.wait_for_timeout(500)
-        tab5_btn = page.locator("button").filter(has_text="5. All 19 Detectors Validated").first
+        tab5_btn = page.locator("button").filter(has_text="5. 1-to-1 Cross-Tool Proof").first
         assert tab5_btn.count() == 1, "Proof Hub Tab 5 button not found!"
         tab5_btn.click()
         page.wait_for_timeout(600)
 
-        # Verify 19 rows + fig7 loaded
+        # Verify 1-to-1 Cross-Tool Proof header + fig8 + 19 detector rows + fig7 loaded
+        assert page.locator("text=1-to-1 Cross-Tool Differential Proof").count() >= 1, "1-to-1 Cross-Tool Proof banner missing!"
+        fig8_w = page.locator("img[src*='fig8_one_to_one_cross_tool_proof.png']").evaluate(
+            "img => img.complete ? img.naturalWidth : 0"
+        )
+        assert fig8_w > 1000, f"fig8 image failed to load (naturalWidth={fig8_w})"
         row_count = page.locator("table tbody tr").count()
         assert row_count >= 19, f"Expected >= 19 detector validation rows in Tab 5, got {row_count}"
         fig7_w = page.locator("img[src*='fig7_all_19_detectors_validation.png']").evaluate(
             "img => img.complete ? img.naturalWidth : 0"
         )
         assert fig7_w > 1000, f"fig7 image failed to load (naturalWidth={fig7_w})"
+        print(f"[OK] Proof Hub Tab 5 verified: fig8 ({fig8_w}px) + fig7 ({fig7_w}px) + {row_count} rows.")
 
         # Click Run Live Detector Smoke Test
         smoke_btn = page.locator("button").filter(has_text="Run Live Detector Smoke Test").first
@@ -279,6 +300,33 @@ def run_native_cli_345mb_audit() -> dict[str, Any]:
     )
     out["reef_snap_60s_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
     assert "Mean Snap Rate:" in p4.stdout
+
+    # Also verify pure-Rust MATLAB Level-5 TPWS1.mat export via soniclet-cli spice-batch
+    dclde_wav = REPO_ROOT / "validation_data" / "dclde2011" / "bottlenose_Qx_Tt_SC03.wav"
+    harp_tf = REPO_ROOT / "validation_data" / "harp_cal" / "646_110729_A_HARP.tf"
+    if dclde_wav.exists():
+        import scipy.io
+        with tempfile.TemporaryDirectory() as td:
+            tpws_path = Path(td) / "TPWS1.mat"
+            cmd = [
+                str(CLI_EXE), "spice-batch", str(dclde_wav),
+                "--dbpp", "118", "--save-tpws", str(tpws_path),
+            ]
+            if harp_tf.exists():
+                cmd.extend(["--tf", str(harp_tf)])
+            subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            assert tpws_path.exists() and tpws_path.stat().st_size > 1024
+            mat = scipy.io.loadmat(str(tpws_path))
+            for k in ("MTT", "MPP", "MSN", "MSP", "f"):
+                assert k in mat, f"Missing {k} in TPWS1.mat"
+            out["tpws_mat_clicks"] = int(mat["MTT"].size)
+            if harp_tf.exists():
+                assert out["tpws_mat_clicks"] >= 400, f"Expected >= 400 clicks in TPWS1.mat, got {out['tpws_mat_clicks']}"
 
     print(f"[OK] Native soniclet-cli.exe on 345 MB / 96 kHz SoundTrap: {json.dumps(out)}")
     return out

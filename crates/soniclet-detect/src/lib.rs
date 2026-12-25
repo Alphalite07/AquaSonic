@@ -34,7 +34,10 @@ pub use rocca::{
 };
 pub use ship::{run_ship_detector, ShipDetectorConfig};
 pub use sperm_ipi::{estimate_sperm_whale_ipi, SpermIpiResult};
-pub use spice::{run_spice_click_detector, ClickDetection, SpiceClickConfig};
+pub use spice::{
+    run_spice_batch_detector, run_spice_click_detector, ClickDetection, SpiceBatchConfig,
+    SpiceBatchOutput, SpiceClickConfig, SpiceClickFull, SpiceThresholdMode,
+};
 pub use types::DetectionEvent;
 pub use vad::{run_vad_segmenter, VadConfig};
 pub use veto::{

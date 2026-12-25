@@ -6,8 +6,9 @@ use soniclet_core::{
 };
 use soniclet_detect::{
     compute_reef_snap_ecology, reef_ecology_to_csv, run_bled, run_ship_detector,
-    run_spice_click_detector, run_vad_segmenter, BledConfig, ShipDetectorConfig, SpiceClickConfig,
-    VadConfig, VetoConfig,
+    run_spice_batch_detector, run_spice_click_detector, run_vad_segmenter, BledConfig,
+    ShipDetectorConfig, SpiceBatchConfig, SpiceClickConfig, SpiceThresholdMode, VadConfig,
+    VetoConfig,
 };
 use soniclet_dsp::{
     compute_decidecade_bands, compute_ecoacoustic_indices, compute_ltsa_columns,
@@ -22,9 +23,9 @@ use soniclet_io::{
 };
 use soniclet_store::{
     export_audacity_labels, export_csv, export_detection_clips, export_excel_xlsx, export_json,
-    export_pdf_report, export_raven_tsv, export_references_file,
+    export_pdf_report, export_raven_tsv, export_references_file, export_tpws_mat,
     export_verification_certificate_json, export_verification_certificate_pdf,
-    format_references_bibtex, AnalysisReportBundle, ProjectDatabase, SelectionRecord,
+    format_references_bibtex, AnalysisReportBundle, ProjectDatabase, SelectionRecord, TpwsPayload,
 };
 use chrono::{Datelike, Timelike};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -200,6 +201,48 @@ enum Commands {
         pad_sec: f64,
     },
 
+    /// Run Frasier (2020) 2-Stage Scripps Triton SPICE-Detector Batch v1.0 with optional TPWS1.mat export.
+    SpiceBatch {
+        /// Audio file to scan (WAV / RF64 / XWAV / FLAC / etc.).
+        file: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        channel: usize,
+        /// Optional Scripps HARP `.tf` calibration file for exact dBpp thresholding.
+        #[arg(long)]
+        tf: Option<PathBuf>,
+        /// Optional JSON parameter file (`SpiceBatchConfig`) matching the GUI Save/Load Params schema.
+        #[arg(long)]
+        params: Option<PathBuf>,
+        /// Optional guided detection CSV (`start_sec,end_sec` rows).
+        #[arg(long)]
+        guided_csv: Option<PathBuf>,
+        /// Export pure-Rust MATLAB Level-5 `TPWS1.mat` (`MTT`, `MPP`, `MSN`, `MSP`, `f`).
+        #[arg(long)]
+        save_tpws: Option<PathBuf>,
+        /// Export Raven Pro TSV selection table.
+        #[arg(long)]
+        raven: Option<PathBuf>,
+        /// Export structured JSON summary & click list.
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// Optional calibrated peak-to-peak threshold in dBpp (enables DbPp mode).
+        #[arg(long)]
+        dbpp: Option<f64>,
+        /// Optional SNR RL threshold in dB (enables SnrDb mode).
+        #[arg(long)]
+        snr: Option<f64>,
+        #[arg(long)]
+        low_hz: Option<f64>,
+        #[arg(long)]
+        high_hz: Option<f64>,
+        #[arg(long, default_value_t = false)]
+        rm_loners: bool,
+        #[arg(long, default_value_t = false)]
+        rm_echos: bool,
+        #[arg(long)]
+        max_sec: Option<f64>,
+    },
+
     /// List literature-backed regional species preset packs (Arabian Sea, NE Pacific, NW Atlantic, Terrestrial).
     Presets {
         /// Optional preset ID to inspect in full detail (e.g. `sousa_plumbea`, `narw_upcall`).
@@ -306,6 +349,40 @@ fn main() -> ExitCode {
             snr_db,
             pad_sec,
         } => cmd_clips(&file, &out_dir, channel, low_hz, high_hz, snr_db, pad_sec, &log),
+        Commands::SpiceBatch {
+            file,
+            channel,
+            tf,
+            params,
+            guided_csv,
+            save_tpws,
+            raven,
+            json,
+            dbpp,
+            snr,
+            low_hz,
+            high_hz,
+            rm_loners,
+            rm_echos,
+            max_sec,
+        } => cmd_spice_batch(
+            &file,
+            channel,
+            tf.as_deref(),
+            params.as_deref(),
+            guided_csv.as_deref(),
+            save_tpws.as_deref(),
+            raven.as_deref(),
+            json.as_deref(),
+            dbpp,
+            snr,
+            low_hz,
+            high_hz,
+            rm_loners,
+            rm_echos,
+            max_sec,
+            &log,
+        ),
         Commands::Presets { id, json } => cmd_presets(id.as_deref(), json),
     };
 
@@ -1472,6 +1549,211 @@ fn cmd_clips(
         written_count,
         out_dir.display()
     );
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_spice_batch(
+    file: &Path,
+    channel: usize,
+    tf: Option<&Path>,
+    params_path: Option<&Path>,
+    guided_csv: Option<&Path>,
+    save_tpws: Option<&Path>,
+    raven_out: Option<&Path>,
+    json_out: Option<&Path>,
+    dbpp: Option<f64>,
+    snr: Option<f64>,
+    low_hz: Option<f64>,
+    high_hz: Option<f64>,
+    rm_loners: bool,
+    rm_echos: bool,
+    max_sec: Option<f64>,
+    log: &DiagnosticLog,
+) -> Result<(), String> {
+    for out in [save_tpws, raven_out, json_out].into_iter().flatten() {
+        ensure_output_not_input(file, out)?;
+    }
+    let cal = load_calibration(tf, AcousticMedium::Water)?;
+    let mut cfg = if let Some(pp) = params_path {
+        let text = std::fs::read_to_string(pp)
+            .map_err(|e| format!("could not read params '{}': {}", pp.display(), e))?;
+        serde_json::from_str::<SpiceBatchConfig>(&text)
+            .map_err(|e| format!("invalid SPICE params JSON '{}': {}", pp.display(), e))?
+    } else {
+        SpiceBatchConfig::default()
+    };
+    if let Some(d) = dbpp {
+        cfg.threshold_mode = SpiceThresholdMode::DbPp;
+        cfg.db_pp_threshold = d;
+    } else if let Some(s) = snr {
+        cfg.threshold_mode = SpiceThresholdMode::SnrDb;
+        cfg.snr_threshold_db = s;
+    } else if tf.is_none() && params_path.is_none() {
+        cfg.threshold_mode = SpiceThresholdMode::SnrDb;
+    }
+    if let Some(lo) = low_hz {
+        cfg.bp_low_hz = lo;
+    }
+    if let Some(hi) = high_hz {
+        cfg.bp_high_hz = hi;
+    }
+    if rm_loners {
+        cfg.rm_loner_clicks = true;
+    }
+    if rm_echos {
+        cfg.rm_echos = true;
+    }
+    if let Some(gpath) = guided_csv {
+        let txt = std::fs::read_to_string(gpath)
+            .map_err(|e| format!("could not read guided CSV '{}': {}", gpath.display(), e))?;
+        let mut wins = Vec::new();
+        for line in txt.lines() {
+            let parts: Vec<&str> = line.split([',', '\t', ' ']).filter(|s| !s.is_empty()).collect();
+            if parts.len() >= 2 {
+                if let (Ok(s), Ok(e)) = (parts[0].parse::<f64>(), parts[1].parse::<f64>()) {
+                    if s.is_finite() && e.is_finite() && e > s {
+                        wins.push((s, e));
+                    }
+                }
+            }
+        }
+        cfg.guided_windows = Some(wins);
+    }
+
+    let src = Arc::new(UniversalAudioSource::open(file, log).map_err(|e| e.to_string())?);
+    let total_frames = bounded_total_frames(&src, max_sec);
+    let pager = PagedAudioEngine::with_default_budgets(Arc::clone(&src));
+    let fs = src.meta.sample_rate as f64;
+
+    // Stream chunk-by-chunk (O(1) RAM <= 12 MB/chunk) with 0.25 s overlap & deduplication
+    let overlap_frames = ((0.25 * fs).round() as u64).min(CLI_CHUNK_FRAMES / 8);
+    let step_frames = CLI_CHUNK_FRAMES.saturating_sub(overlap_frames).max(1);
+    let mut cursor = 0u64;
+    let mut all_mtt = Vec::new();
+    let mut all_mpp = Vec::new();
+    let mut all_msn = Vec::new();
+    let mut all_msp = Vec::new();
+    let mut all_noise_msp = Vec::new();
+    let mut f_khz = Vec::new();
+    let mut all_events = Vec::new();
+    let mut total_clipped = 0usize;
+    let mut total_postproc = 0usize;
+
+    while cursor < total_frames {
+        let take = (total_frames - cursor).min(CLI_CHUNK_FRAMES) as usize;
+        if take < 64 {
+            break;
+        }
+        let t_off = cursor as f64 / fs;
+        let samples = pager
+            .read_cached_window(channel, cursor, take)
+            .map_err(|e| e.to_string())?;
+        let mut chunk_cfg = cfg.clone();
+        if let Some(ref wins) = cfg.guided_windows {
+            let c_end = t_off + take as f64 / fs;
+            let local_wins: Vec<(f64, f64)> = wins
+                .iter()
+                .filter_map(|&(ws, we)| {
+                    if we < t_off || ws > c_end {
+                        None
+                    } else {
+                        Some(((ws - t_off).max(0.0), (we - t_off).min(c_end - t_off)))
+                    }
+                })
+                .collect();
+            chunk_cfg.guided_windows = Some(local_wins);
+        }
+        let bout = run_spice_batch_detector(&samples, fs, &cal, src.meta.sample_repr, &chunk_cfg)
+            .map_err(|e| e.to_string())?;
+        if f_khz.is_empty() && !bout.f_khz.is_empty() {
+            f_khz = bout.f_khz;
+        }
+        total_clipped += bout.clipped_rejected;
+        total_postproc += bout.postproc_removed;
+        for nm in bout.noise_msp {
+            if all_noise_msp.len() < 128 {
+                all_noise_msp.push(nm);
+            }
+        }
+        for ck in bout.clicks {
+            let s_abs = ck.start_sec + t_off;
+            let e_abs = ck.end_sec + t_off;
+            let dup = all_mtt
+                .last()
+                .map(|prev: &[f64; 2]| (s_abs - prev[0]).abs() < 0.0005)
+                .unwrap_or(false);
+            if dup {
+                continue;
+            }
+            all_mtt.push([s_abs, e_abs]);
+            all_mpp.push(ck.pp_signal_db);
+            all_msn.push(ck.msn_waveform);
+            all_msp.push(ck.msp_spectrum_db);
+            let mut ev = ck.event;
+            ev.start_sec = s_abs;
+            ev.end_sec = e_abs;
+            all_events.push(ev);
+        }
+        if cursor + take as u64 >= total_frames {
+            break;
+        }
+        cursor += step_frames;
+    }
+
+    println!(
+        "SPICE v1.0 Batch: {} clicks detected in '{}' ({:.2} s; {} clipped rejected, {} post-pruned)",
+        all_mtt.len(),
+        file.display(),
+        total_frames as f64 / fs,
+        total_clipped,
+        total_postproc
+    );
+
+    if let Some(tpws_path) = save_tpws {
+        let payload = TpwsPayload {
+            mtt: all_mtt.clone(),
+            mpp: all_mpp.clone(),
+            msn: all_msn,
+            msp: all_msp,
+            f_khz: f_khz.clone(),
+            noise_msp: all_noise_msp,
+        };
+        let nbytes = export_tpws_mat(&payload, tpws_path).map_err(|e| e.to_string())?;
+        println!(
+            "Saved MATLAB Level-5 TPWS1.mat ({} clicks, {} bytes) -> {}",
+            all_mtt.len(),
+            nbytes,
+            tpws_path.display()
+        );
+    }
+
+    let ch1 = u16::try_from(channel + 1).unwrap_or(1);
+    let src_name = file.display().to_string();
+    let records: Vec<SelectionRecord> = all_events
+        .iter()
+        .map(|ev| SelectionRecord::from_detection("SPICE_Batch", &src_name, ch1, ev))
+        .collect();
+    if let Some(p) = raven_out {
+        export_raven_tsv(&records, p).map_err(|e| e.to_string())?;
+        println!("Saved Raven Pro TSV -> {}", p.display());
+    }
+    if let Some(p) = json_out {
+        let out = serde_json::json!({
+            "file": src_name,
+            "sample_rate_hz": src.meta.sample_rate,
+            "analyzed_sec": total_frames as f64 / fs,
+            "click_count": all_mtt.len(),
+            "clipped_rejected": total_clipped,
+            "postproc_removed": total_postproc,
+            "mtt_sec": all_mtt,
+            "mpp_db": all_mpp,
+            "f_khz": f_khz,
+        });
+        std::fs::write(p, serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        println!("Saved SPICE JSON -> {}", p.display());
+    }
     Ok(())
 }
 

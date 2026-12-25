@@ -746,12 +746,12 @@ export const App: React.FC = () => {
       setIsPaused(false);
     } else {
       const startAt =
-        playheadSec >= viewEndSec - 0.05 || playheadSec < viewStartSec
+        playheadSec >= summary.durationSec - 0.05 || playheadSec < 0
           ? viewStartSec
           : playheadSec;
       sonicBackend.startPlayback(
         startAt,
-        viewEndSec,
+        summary.durationSec,
         activeChannel,
         params,
         params.loopPlayback,
@@ -813,7 +813,7 @@ export const App: React.FC = () => {
     (
       detectorMethod?: string,
       snrDb = 6.0,
-      opts?: { lowHz?: number; highHz?: number; fullFile?: boolean },
+      opts?: { lowHz?: number; highHz?: number; fullFile?: boolean; paramsJson?: string },
     ) => {
       if (!summary) {
         setErrorBanner({ source: 'Detector', message: 'Load an audio file before running a detector.' });

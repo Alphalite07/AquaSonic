@@ -9,7 +9,7 @@ pub mod windows;
 pub use denoise::{spectral_gate_wiener, DenoiseConfig};
 pub use filter::{
     design_butterworth_sos, design_fir_windowed_sinc, filtfilt_fir, filtfilt_fir_paged_with_halo,
-    sosfiltfilt, FilterBand, SecondOrderSection,
+    sos_magnitude_at, sosfiltfilt, FilterBand, SecondOrderSection,
 };
 pub use metrics::{
     compute_decidecade_bands, compute_ecoacoustic_indices, compute_selection_metrics,

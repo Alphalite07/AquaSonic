@@ -80,7 +80,7 @@ Use the left navigation rail to switch views instantaneously without closing you
 
 ## Chapter 4: Tutorial 2 — 19 Detectors, Odontocete Clicks, Reef Ecology & 23-Node React Flow DAG
 
-1. **19 Integrated Detectors & Click QA / Sperm Whale IPI:** Choose from **19 detectors** directly in the Workspace toolbar (`BLED Energy`, `SPICE Clicks`, `PAMGuard Click Delphinid`, `Beaked Whale Sweep`, `NBHF Porpoise`, `Whistle & Moan`, `ROCCA 50-Feature`, `PAMGuard GPL`, `Triton Airgun`, `Fin Whale 20Hz`, `Ship Passage`, `Fish Chorus`, `Sperm Whale IPI`, `Right Whale Upcall`, `Spectrogram XCorr`, `Stereo TDOA Bearing`, `2D Beamformer`, `Reef Snap Ecology`, `VAD Segmenter`). Load a high-sample-rate odontocete recording (e.g., DCLDE 2011 `01_bottlenose_dolphin_dclde2011.wav`) and switch to **Click & DetEdit QA** to inspect the concatenated click spectrogram, mean power spectrum (`MSP`), normalized waveform stack (`MSN`), Inter-Click Interval (ICI) histogram, bulk QA actions, and **Sperm Whale Cepstral IPI** (Gordon 1991 / Growcott et al. 2011).
+1. **19 Integrated Detectors, Unified 2-Tier Pro Config Drawer & `TPWS1.mat` Export:** Choose from **19 detectors** directly in the Workspace toolbar (`BLED Energy`, `SPICE Clicks`, `PAMGuard Click Delphinid`, `Beaked Whale Sweep`, `NBHF Porpoise`, `Whistle & Moan`, `ROCCA 50-Feature`, `PAMGuard GPL`, `Triton Airgun`, `Fin Whale 20Hz`, `Ship Passage`, `Fish Chorus`, `Sperm Whale IPI`, `Right Whale Upcall`, `Spectrogram XCorr`, `Stereo TDOA Bearing`, `2D Beamformer`, `Reef Snap Ecology`, `VAD Segmenter`). Click **Configure** to open the **Unified 2-Tier Triton-Style Pro Config Drawer** with **`Commonly-Modified Parameters`** and collapsible **`Modify with Caution (Advanced)`** cards, **`Save/Load Params (.json)`**, Guided CSV time-window ingestion, and 1-click pure-Rust MATLAB Level-5 **`Export TPWS1.mat`** (`MTT`, `MPP`, `MSN`, `MSP`, `f` — opens directly in MATLAB `load('TPWS1.mat')` & `DetEdit`). Load a high-sample-rate odontocete recording (e.g., DCLDE 2011 `01_bottlenose_dolphin_dclde2011.wav`) and switch to **Click & DetEdit QA** to inspect the concatenated click spectrogram, mean power spectrum (`MSP`), normalized waveform stack (`MSN`), Inter-Click Interval (ICI) histogram, bulk QA actions, and **Sperm Whale Cepstral IPI** (Gordon 1991 / Growcott et al. 2011).
 2. **Soundscape, Reef Snap-Rate Ecology & 24h Diel Activity:** Load a multi-channel recording (e.g., DCLDE 2027 `02_cape_cod_whale_stereo_dclde2027.flac`) and open **Soundscape & Diel** to inspect empirical exceedance percentiles (`L05–L95`), MANTA Hybrid Millidecade Spectra (HMS + CSV export), **Unbiased Median-Welch (`+1.59 dB`)**, real **ACI / ADI / BI / NDSI**, **Reef Snap-Rate & Diel Ecology** (Lillis et al. 2017 / Everest et al. 1948 + CSV export), and **24h Diel Activity**.
 3. **Build & Execute a 23-Node React Flow Visual Flowchart:** Open **Flowchart**, load a canonical Rust preset (e.g., *Arabian Sea Coastal PAM + Shrimp Veto* or *Marine PAM All-in-One*), add any of the **23 node kinds**, edit typed node parameters in the right Inspector, duplicate or bypass nodes, delete nodes or wires via toolbar/Inspector/`Delete` key, auto-layout or fit view, undo/redo, save/load `.sletflow.json`, and click **Run Pipeline**. Every node reports real Rust execution time (`ms`) and produced item count.
 
@@ -107,7 +107,7 @@ Use the left navigation rail to switch views instantaneously without closing you
 
 ## Chapter 6: Tutorial 4 — Live Monitoring & Headless Multi-Core CLI (`soniclet-cli`)
 
-- **Time-Expansion, Heterodyne Listening & Live Capture:** Adjust playback speed (`0.05x–20x`) for infrasonic baleen whales or ultrasonic dolphins/bats, toggle the **Heterodyne Mixer**, or open **Live Capture** to monitor a live scrolling spectrogram, record to WAV, save/discard, or click **Open Recording in Workspace** — supported on both Desktop (`cpal`) and Browser (**Web Audio API**).
+- **Continuous Multi-Hour Streaming Playback, Time-Expansion, Heterodyne & Live Capture:** Play multi-hour recordings continuously to EOF with zero mid-file cutoffs and flat `1.0 MiB` audio RAM (`cpal` disk-streaming ring buffer on Desktop + rolling `8 s` Web Audio chunk scheduler in the Browser, with locked constant gain and `±0.15 s` overlap-halo filter trimming). Adjust playback speed (`0.05x–20x`) for infrasonic baleen whales or ultrasonic dolphins/bats, toggle the **Heterodyne Mixer**, or open **Live Capture** to monitor a live scrolling spectrogram, record to WAV, save/discard, or click **Open Recording in Workspace**.
 - **Headless Multi-Core CLI (`soniclet-cli`):** Run the exact same Rust engine on Linux servers, Windows terminals, and HPC clusters (separated from the `Soniclet` GUI binary to prevent case-insensitive filesystem collisions):
 
 ```bash
@@ -124,7 +124,11 @@ soniclet-cli metrics recording.wav --tf hydrophone.tf --medium water --json metr
 soniclet-cli detect recording.wav --mode bled --low-hz 70 --high-hz 300 --snr-db 6.0 \
   --raven detections_raven.txt --db project.sqlite --xlsx summary.xlsx --pdf summary.pdf
 
-# 5. Execute all 10/10 live metrology self-verification checks and emit a PDF 1.4 certificate
+# 5. Run exact Triton-parity SPICE-Detector batch -> native MATLAB Level-5 TPWS1.mat + Raven TSV
+soniclet-cli spice-batch recording.wav --tf hydrophone.tf --dbpp 118 --rm-loners --rm-echos \
+  --save-tpws TPWS1.mat --raven spice_clicks.txt
+
+# 6. Execute all 10/10 live metrology self-verification checks and emit a PDF 1.4 certificate
 soniclet-cli verify --pdf cert.pdf --json cert.json --bib refs.bib
 ```
 
@@ -133,12 +137,14 @@ soniclet-cli verify --pdf cert.pdf --json cert.json --bib refs.bib
 ## Chapter 7: Gold-Standard Proof Hub, Embedded Tutorial & Complete Bibliography
 
 1. Open **Proof & References** from the left rail and click **Run Live 10-Check Self-Test** to execute all **10/10** analytical DSP, calibration, zero-phase filter, TDOA/2D localization, ROCCA, Shrimp Veto, Sperm IPI, Wiener Denoise, and ONNX parity checks live on your hardware.
-2. Switch to **Tab 5 (`5. All 19 Detectors Validated`)** inside **Proof & References** to inspect the complete 19-detector cross-validation table (with clickable proof rationale per row), Figure 7, and click **Run Live Detector Smoke Test** to verify core detectors live inside the running app.
+2. Switch to **Tab 5 (`5. 1-to-1 Cross-Tool Proof & 19 Detectors`)** inside **Proof & References** to inspect the **12/12 Live 1-to-1 Cross-Tool Differential Proof** against LIVE headless MATLAB R2026b Triton (`SPICE-Detector` `F1=1.0000` / `0.9959`, Welch+`.tf` `2.84e-14 dB`, `butter(5)` `1.43e-12 dB`), PAMGuard, Raven/BirdNET (`onnxruntime`), PyPAM, and LIVE `scikit-maad 1.5.2`, plus the complete 19-detector cross-validation table, Figure 7 & Figure 8, and a 1-click **Run Live Detector Smoke Test** button.
 3. Export a **Verification Certificate (PDF / JSON)** or a **1-Click Journal Reproducibility Pack (`.zip`)** containing session parameters, detection tables, PDF 1.4 Verification Certificate, and all **69** CrossRef/DataCite-verified BibTeX entries (`docs/REFERENCES.bib`).
 4. Open **Tutorial** from the left rail for offline searchable 10-chapter documentation and native embedded PDF viewing + 1-click Open External / Download of `Tutorial.pdf`, `Verification_Dossier.pdf`, and `Engineering_Chronicle.pdf` in both standalone `Soniclet.exe` and WebAssembly.
 
 ![Figure 7.1 — Soniclet Proof & References Hub displaying live 10/10 self-verification residuals, cross-software scorecard, and 1-click PDF export](../assets/screenshots/gold_standard_hub.png)
 
-![Figure 7.2 — All 19 Acoustic Detectors Cross-Validated (19/19 PASS) & Native Rust Runtime](../assets/validation_charts/fig7_all_19_detectors_validation.png)
+![Figure 7.2 — 1-to-1 Cross-Tool Differential Proof vs Live MATLAB R2026b Triton, PAMGuard, Raven/BirdNET, PyPAM & scikit-maad 1.5.2](../assets/validation_charts/fig8_one_to_one_cross_tool_proof.png)
 
-![Figure 7.3 — Soniclet Embedded In-App Tutorial & Complete Categorized Bibliography with offline PDF launcher](../assets/screenshots/in_app_user_guide.png)
+![Figure 7.3 — All 19 Acoustic Detectors Cross-Validated (19/19 PASS) & Native Rust Runtime](../assets/validation_charts/fig7_all_19_detectors_validation.png)
+
+![Figure 7.4 — Soniclet Embedded In-App Tutorial & Complete Categorized Bibliography with offline PDF launcher](../assets/screenshots/in_app_user_guide.png)

@@ -20,6 +20,32 @@ pub struct GoldStandardProvenance {
     pub references: Vec<ReferenceEntry>,
     #[serde(default)]
     pub detector_validations: Vec<DetectorValidationEntry>,
+    #[serde(default)]
+    pub cross_tool_proof: Vec<CrossToolProofEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CrossToolProofEntry {
+    pub id: String,
+    pub tool_group: String,
+    pub benchmark: String,
+    pub tier: String,
+    pub dataset: String,
+    #[serde(default)]
+    pub tp: Option<usize>,
+    #[serde(default)]
+    pub fp: Option<usize>,
+    #[serde(default, rename = "fn")]
+    pub fn_count: Option<usize>,
+    #[serde(default)]
+    pub precision: Option<f64>,
+    #[serde(default)]
+    pub recall: Option<f64>,
+    #[serde(default)]
+    pub f1: Option<f64>,
+    pub primary_metric: String,
+    pub proof_detail: String,
+    pub passed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -168,6 +194,15 @@ mod tests {
         assert!(
             prov.detector_validations.iter().all(|d| d.passed),
             "All 19 cross-validated detectors must pass"
+        );
+        assert!(
+            prov.cross_tool_proof.len() == 12,
+            "Expected 12 1-to-1 cross-tool proof entries, found {}",
+            prov.cross_tool_proof.len()
+        );
+        assert!(
+            prov.cross_tool_proof.iter().all(|c| c.passed),
+            "All 12 1-to-1 cross-tool proof entries must pass"
         );
         for vm in &prov.validation_results {
             assert!(

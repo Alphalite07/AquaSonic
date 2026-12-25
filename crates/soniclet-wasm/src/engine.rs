@@ -6,7 +6,10 @@ use soniclet_ai::{
     EmbeddingItem, EpochMetrics, FlowGraph, NodeRunReport, SimilarityHit, SimilarityIndex,
     SpecCnnConfig,
 };
-use soniclet_audio::{encode_playback_pcm_bytes, select_playback_samples, PlaybackSettings};
+use soniclet_audio::{
+    encode_playback_chunk_bytes, encode_playback_pcm_bytes, select_playback_samples,
+    PlaybackSettings,
+};
 use soniclet_cache::{ActiveFilterSpec, MemoryBudgetConfig, MemoryPreset, PagedAudioEngine, WaveformMipmap};
 use soniclet_core::{
     list_regional_presets, load_gold_standard_provenance, AcousticMedium, CalibrationMode,
@@ -20,13 +23,13 @@ use soniclet_detect::{
     generate_blue_whale_bcall_template, generate_fish_chorus_template, identify_click_trains,
     localize_2d_tdoa, match_click_waveform_template, predict_whistle, run_airgun_detector,
     run_bled, run_fin_whale_index, run_fish_chorus_detector, run_gpl_detector,
-    run_right_whale_upsweep_detector, run_ship_detector, run_spice_click_detector,
-    run_template_match, run_vad_segmenter, run_whistle_and_moan, train_rocca_rf, AirgunConfig,
-    BledConfig, ClassifiedClick, DetectionEvent, FinWhaleConfig, FinWhaleIndexResult,
-    FishChorusConfig, FishChorusResult, GplConfig, Localization2D, PamGuardClickPreset,
-    ReefSnapEcology, RoccaFeatures, RoccaRandomForest, RoccaRfConfig, ShipDetectorConfig,
-    SpermIpiResult, SpiceClickConfig, TemplateMatchConfig, VadConfig, VetoConfig,
-    WhistleMoanConfig,
+    run_right_whale_upsweep_detector, run_ship_detector, run_spice_batch_detector,
+    run_spice_click_detector, run_template_match, run_vad_segmenter, run_whistle_and_moan,
+    train_rocca_rf, AirgunConfig, BledConfig, ClassifiedClick, DetectionEvent, FinWhaleConfig,
+    FinWhaleIndexResult, FishChorusConfig, FishChorusResult, GplConfig, Localization2D,
+    PamGuardClickPreset, ReefSnapEcology, RoccaFeatures, RoccaRandomForest, RoccaRfConfig,
+    ShipDetectorConfig, SpermIpiResult, SpiceBatchConfig, SpiceClickConfig, SpiceThresholdMode,
+    TemplateMatchConfig, VadConfig, VetoConfig, WhistleMoanConfig,
 };
 use soniclet_dsp::{
     compute_cepstrogram, compute_decidecade_bands, compute_ecoacoustic_indices,
@@ -39,9 +42,10 @@ use soniclet_dsp::{
 };
 use soniclet_io::UniversalAudioSource;
 use soniclet_store::{
-    build_reproducibility_pack_zip_bytes, compute_diel_activity, format_references_bibtex,
-    format_references_markdown, format_references_ris, lookup_itis_tsn,
+    build_reproducibility_pack_zip_bytes, compute_diel_activity, encode_tpws_mat_bytes,
+    format_references_bibtex, format_references_markdown, format_references_ris, lookup_itis_tsn,
     render_verification_certificate_pdf_bytes, DielSummary, ReproPackInput, SelectionRecord,
+    TpwsPayload,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -235,6 +239,7 @@ pub struct SonicletEngine {
     pub calibration: CalibrationMode,
     pub similarity_index: SimilarityIndex,
     pub last_certificate: Option<SelfTestCertificate>,
+    pub last_tpws: Option<TpwsPayload>,
     pub last_dsp_ms: f64,
     pub renderer: String,
     pub session_name: String,
@@ -257,6 +262,7 @@ impl SonicletEngine {
             calibration: CalibrationMode::Uncalibrated,
             similarity_index: SimilarityIndex::new(),
             last_certificate: None,
+            last_tpws: None,
             last_dsp_ms: 0.0,
             renderer: renderer.into(),
             session_name: String::new(),
@@ -1040,6 +1046,83 @@ impl SonicletEngine {
         Ok(bytes)
     }
 
+    #[allow(dead_code)]
+    pub fn clone_source_arc(&self) -> Option<Arc<UniversalAudioSource>> {
+        self.pager.as_ref().map(|p| Arc::clone(&p.source))
+    }
+
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub fn get_playback_pcm_chunk(
+        &mut self,
+        channel: usize,
+        start_sec: f64,
+        span_sec: f64,
+        speed_factor: f64,
+        heterodyne: bool,
+        carrier_hz: f64,
+        filter_mode: String,
+        filter_low_hz: f64,
+        filter_high_hz: f64,
+        shrimp_veto: bool,
+        denoise_enabled: bool,
+        ab_bypass: bool,
+        volume: Option<f32>,
+        locked_dc: Option<f64>,
+        locked_peak: Option<f64>,
+    ) -> Result<Vec<u8>, String> {
+        let (sr, duration_sec, total_frames) = {
+            let p = self.require_pager()?;
+            (
+                p.source.meta.sample_rate as f64,
+                p.source.meta.duration_sec,
+                p.source.meta.total_frames,
+            )
+        };
+        let s_clamped = start_sec.clamp(0.0, (duration_sec - 0.01).max(0.0));
+        let span_clamped = span_sec.clamp(0.05, (duration_sec - s_clamped).max(0.05));
+        let halo_sec = 0.15_f64.min(duration_sec * 0.1);
+        let read_start = (s_clamped - halo_sec).max(0.0);
+        let read_end = (s_clamped + span_clamped + halo_sec).min(duration_sec);
+        let read_span = (read_end - read_start).max(0.05);
+        let trim_left = ((s_clamped - read_start) * sr).round() as usize;
+        let core_len = (((span_clamped * sr).round() as u64)
+            .min(total_frames.saturating_sub((s_clamped * sr).floor() as u64)))
+            as usize;
+
+        let (padded, sr_eff, _, _) = self.read_processed_window(
+            channel,
+            read_start,
+            read_span,
+            if ab_bypass { "none" } else { &filter_mode },
+            filter_low_hz,
+            filter_high_hz,
+            !ab_bypass && shrimp_veto,
+            !ab_bypass && denoise_enabled,
+            1.5,
+            ab_bypass,
+        )?;
+        let start_i = trim_left.min(padded.len());
+        let end_i = (start_i + core_len).min(padded.len());
+        let clean = &padded[start_i..end_i];
+        let het_idx = (s_clamped * sr_eff).round() as u64;
+        let settings = PlaybackSettings {
+            speed_factor,
+            heterodyne_enabled: heterodyne,
+            heterodyne_carrier_hz: carrier_hz,
+            volume: volume.unwrap_or(0.9).clamp(0.0, 1.5),
+            ab_bypass,
+        };
+        Ok(encode_playback_chunk_bytes(
+            clean,
+            sr_eff,
+            48_000.0,
+            settings,
+            locked_dc,
+            locked_peak,
+            het_idx,
+        ))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn get_playback_pcm(
         &mut self,
@@ -1094,6 +1177,15 @@ impl SonicletEngine {
         to_safe_json(&list_regional_presets())
     }
 
+    #[allow(dead_code)]
+    pub fn export_tpws_mat_bytes(&self) -> Result<Vec<u8>, String> {
+        let payload = self.last_tpws.as_ref().ok_or_else(|| {
+            "No SPICE click detections available for TPWS1.mat export. Run SPICE Clicks first."
+                .to_string()
+        })?;
+        Ok(encode_tpws_mat_bytes(payload))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn run_detector(
         &mut self,
@@ -1117,6 +1209,7 @@ impl SonicletEngine {
             snr_db,
             shrimp_veto,
             denoise_enabled,
+            None,
         )?;
         to_safe_json(&resp)
     }
@@ -1136,6 +1229,7 @@ impl SonicletEngine {
         shrimp_veto: bool,
         denoise_enabled: bool,
         full_file: bool,
+        params_json: Option<String>,
     ) -> Result<String, String> {
         self.reset_cancel();
         let (sr, duration_sec) = {
@@ -1151,6 +1245,7 @@ impl SonicletEngine {
         };
         let total_span = (scan_end - scan_start).max(0.05);
         let max_chunk_sec = (MAX_SINGLE_CHUNK_FRAMES as f64 / sr).clamp(5.0, 60.0);
+        let pjson = params_json.as_deref();
 
         if total_span <= max_chunk_sec * 1.05 {
             let resp = self.run_detector_single_window(
@@ -1163,6 +1258,7 @@ impl SonicletEngine {
                 snr_db,
                 shrimp_veto,
                 denoise_enabled,
+                pjson,
             )?;
             return to_safe_json(&resp);
         }
@@ -1200,6 +1296,7 @@ impl SonicletEngine {
                 snr_db,
                 shrimp_veto,
                 denoise_enabled,
+                pjson,
             )?;
             chunks_run += 1;
             total_vetoed += r.vetoed_shrimp_count;
@@ -1294,8 +1391,28 @@ impl SonicletEngine {
         snr_db: f64,
         shrimp_veto: bool,
         denoise_enabled: bool,
+        params_json: Option<&str>,
     ) -> Result<DetectorRunResponse, String> {
         let t0 = Instant::now();
+        let pval: serde_json::Value = params_json
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+        let p_f64 = |key: &str, def: f64| -> f64 {
+            pval.get(key)
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite())
+                .unwrap_or(def)
+        };
+        let p_bool = |key: &str, def: bool| -> bool {
+            pval.get(key).and_then(|v| v.as_bool()).unwrap_or(def)
+        };
+        let p_usize = |key: &str, def: usize| -> usize {
+            pval.get(key)
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .unwrap_or(def)
+        };
+        let p_str = |key: &str| -> Option<&str> { pval.get(key).and_then(|v| v.as_str()) };
         // Read raw window ONCE; apply shrimp veto & denoise cleanly without reading twice!
         let (mut samples, sr, t_offset, _) = self.read_processed_window(
             channel,
@@ -1362,12 +1479,17 @@ impl SonicletEngine {
             "bled" => {
                 let spec = compute_spectrogram(&samples, sr, &spec_cfg, &self.calibration, repr)
                     .map_err(|e| format!("BLED spectrogram failed: {e}"))?;
+                let b_snr = p_f64("snr_threshold_db", snr_db).max(1.0);
                 detections = run_bled(
                     &spec,
                     &BledConfig {
                         low_freq_hz: lo,
                         high_freq_hz: hi,
-                        snr_threshold_db: snr_db.max(1.0),
+                        snr_threshold_db: b_snr,
+                        background_window_sec: p_f64("background_window_sec", 10.0).max(0.5),
+                        min_duration_sec: p_f64("min_duration_sec", 0.05).max(0.01),
+                        max_duration_sec: p_f64("max_duration_sec", 30.0).max(0.1),
+                        merge_gap_sec: p_f64("merge_gap_sec", 0.15).max(0.0),
                         ..BledConfig::default()
                     },
                 );
@@ -1376,25 +1498,106 @@ impl SonicletEngine {
                     detections.len(),
                     lo,
                     hi,
-                    snr_db.max(1.0)
+                    b_snr
                 )
             }
-            "spice" | "spice_click" | "click" => {
-                let clicks = run_spice_click_detector(
-                    &samples,
-                    sr,
-                    &SpiceClickConfig {
-                        low_freq_hz: lo,
-                        high_freq_hz: hi,
-                        tkeo_mad_multiplier: snr_db.max(4.0),
-                        ..SpiceClickConfig::default()
-                    },
-                )
-                .map_err(|e| format!("SPICE click detector failed: {e}"))?;
+            "spice" | "spice_batch" | "spice_click" | "click" => {
+                let guided_windows: Option<Vec<(f64, f64)>> = pval
+                    .get("guided_windows")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|row| {
+                                let a = row.as_array()?;
+                                Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))
+                            })
+                            .collect()
+                    });
+                let thresh_mode = match p_str("threshold_mode") {
+                    Some("db_pp") | Some("dbpp") => SpiceThresholdMode::DbPp,
+                    Some("snr_db") | Some("snr") => SpiceThresholdMode::SnrDb,
+                    _ => {
+                        if matches!(self.calibration, CalibrationMode::Uncalibrated) {
+                            SpiceThresholdMode::SnrDb
+                        } else {
+                            SpiceThresholdMode::DbPp
+                        }
+                    }
+                };
+                let scfg = SpiceBatchConfig {
+                    threshold_mode: thresh_mode,
+                    db_pp_threshold: p_f64("db_pp_threshold", 118.0),
+                    snr_threshold_db: p_f64("snr_threshold_db", snr_db.max(4.0)),
+                    bp_low_hz: lo,
+                    bp_high_hz: hi,
+                    min_dur_us: p_f64("min_dur_us", 30.0).max(5.0),
+                    max_dur_us: p_f64("max_dur_us", 1_200.0).max(50.0),
+                    cut_peak_below_khz: p_f64("cut_peak_below_khz", (lo / 1000.0).max(1.0)),
+                    cut_peak_above_khz: p_f64("cut_peak_above_khz", (hi / 1000.0).min(nyq / 1000.0)),
+                    d_ev_min: p_f64("d_ev_min", -0.5),
+                    d_ev_max: p_f64("d_ev_max", 0.9),
+                    clip_threshold: p_f64("clip_threshold", 0.98),
+                    rm_loner_clicks: p_bool("rm_loner_clicks", false),
+                    max_neighbor_sec: p_f64("max_neighbor_sec", 10.0).max(0.05),
+                    rm_echos: p_bool("rm_echos", false),
+                    lock_out_sec: p_f64("lock_out_sec", 0.001).max(0.0),
+                    save_noise: p_bool("save_noise", true),
+                    save_for_tpws: p_bool("save_for_tpws", true),
+                    lr_buffer_sec: p_f64("lr_buffer_sec", 0.0025).max(0.0002),
+                    hr_buffer_sec: p_f64("hr_buffer_sec", 0.00025).max(0.00005),
+                    merge_thr_us: p_f64("merge_thr_us", 100.0).max(10.0),
+                    energy_prctile: p_f64("energy_prctile", 70.0).clamp(10.0, 99.0),
+                    energy_thr: p_f64("energy_thr", 0.25).clamp(0.05, 0.95),
+                    frame_length_us: p_f64("frame_length_us", 2_000.0).clamp(200.0, 20_000.0),
+                    filter_order: p_usize("filter_order", 5).clamp(1, 10),
+                    ts_win_samples: p_usize("ts_win_samples", 200).clamp(32, 1024),
+                    guided_windows,
+                    ..SpiceBatchConfig::default()
+                };
+                let bout = run_spice_batch_detector(&samples, sr, &self.calibration, repr, &scfg)
+                    .map_err(|e| format!("SPICE v1.0 batch detector failed: {e}"))?;
+
+                // Cache full TPWS1.mat payload (`MTT/MPP/MSN/MSP/f`) for 1-click MATLAB/DetEdit export
+                let tpws = TpwsPayload {
+                    mtt: bout
+                        .clicks
+                        .iter()
+                        .map(|c| [c.start_sec + t_offset, c.end_sec + t_offset])
+                        .collect(),
+                    mpp: bout.clicks.iter().map(|c| c.pp_signal_db).collect(),
+                    msn: bout.clicks.iter().map(|c| c.msn_waveform.clone()).collect(),
+                    msp: bout
+                        .clicks
+                        .iter()
+                        .map(|c| c.msp_spectrum_db.clone())
+                        .collect(),
+                    f_khz: bout.f_khz.clone(),
+                    noise_msp: bout.noise_msp.clone(),
+                };
+                self.last_tpws = Some(tpws);
+                click_freqs_khz = bout.f_khz.clone();
+                for ck in bout.clicks.iter().take(64) {
+                    click_waveforms.push(ck.msn_waveform.iter().map(|&v| v as f32).collect());
+                    click_spectra_db.push(ck.msp_spectrum_db.iter().map(|&v| v as f32).collect());
+                }
+
+                // Bridge to PAMGuard CTI & CW click metadata cleanly
+                let base_clicks: Vec<soniclet_detect::ClickDetection> = bout
+                    .clicks
+                    .iter()
+                    .map(|c| soniclet_detect::ClickDetection {
+                        peak_time_sec: c.peak_time_sec,
+                        pk_pk_amplitude: c.pp_signal_db,
+                        peak_freq_hz: c.peak_freq_khz * 1000.0,
+                        ici_ms: c.ici_ms,
+                        snr_db: c.snr_db,
+                        event: c.event.clone(),
+                    })
+                    .collect();
                 classified_clicks = classify_clicks_pamguard(
                     &samples,
                     sr,
-                    &clicks,
+                    &base_clicks,
                     PamGuardClickPreset::Delphinid,
                 );
                 let n_trains = identify_click_trains(&mut classified_clicks, 250.0, 0.35, 3);
@@ -1403,36 +1606,27 @@ impl SonicletEngine {
                 } else {
                     0
                 };
-                // Emit top-250 highest-SNR clicks to Selection Table so 10,000+ reef snaps never flood DOM
-                let mut sorted_idx: Vec<usize> = (0..clicks.len()).collect();
+
+                // Emit top-250 highest-RLpp clicks to Selection Table while TPWS1.mat holds ALL clicks
+                let mut sorted_idx: Vec<usize> = (0..bout.clicks.len()).collect();
                 sorted_idx.sort_by(|&a, &b| {
-                    clicks[b]
-                        .event
-                        .snr_db
-                        .total_cmp(&clicks[a].event.snr_db)
+                    bout.clicks[b]
+                        .pp_signal_db
+                        .total_cmp(&bout.clicks[a].pp_signal_db)
                 });
                 for &idx in sorted_idx.iter().take(250) {
-                    let c = &clicks[idx];
-                    detections.push(DetectionEvent {
-                        start_sec: (c.peak_time_sec - 0.002).max(0.0),
-                        end_sec: c.peak_time_sec + 0.002,
-                        low_freq_hz: lo,
-                        high_freq_hz: hi,
-                        peak_freq_hz: Some(c.peak_freq_hz),
-                        snr_db: c.event.snr_db,
-                        confidence: 0.85,
-                        label: "SPICE_Click".into(),
-                        detector: "SPICE".into(),
-                        notes: format!("pk-pk {:.2}", c.pk_pk_amplitude),
-                    });
+                    detections.push(bout.clicks[idx].event.clone());
                 }
                 detections.sort_by(|a, b| a.start_sec.total_cmp(&b.start_sec));
                 if classified_clicks.len() > 2000 {
                     classified_clicks.truncate(2000);
                 }
                 format!(
-                    "SPICE detected {} clicks ({} trains, {} CW clusters; plotted {})",
-                    clicks.len(),
+                    "SPICE v1.0 detected {} clicks ({} LR regions, {} clipped, {} post-pruned, {} trains, {} CW clusters; plotted {})",
+                    bout.clicks.len(),
+                    bout.lr_candidate_regions,
+                    bout.clipped_rejected,
+                    bout.postproc_removed,
                     n_trains,
                     n_clusters,
                     detections.len()

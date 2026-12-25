@@ -11,6 +11,7 @@ pub mod repro_pack;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sqlite;
 pub mod tethys;
+pub mod tpws;
 pub mod workspace;
 
 pub use certificate::{
@@ -36,4 +37,5 @@ pub use repro_pack::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use sqlite::{DeploymentSplit, ProjectDatabase};
 pub use tethys::{export_tethys_xml, lookup_itis_tsn};
+pub use tpws::{encode_tpws_mat_bytes, export_tpws_mat, TpwsPayload};
 pub use workspace::{load_workspace, save_workspace, SonicletWorkspace};

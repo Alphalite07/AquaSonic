@@ -9,7 +9,11 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
-import { sonicBackend, type DetectorValidationEntry } from '../backend/SonicBackend';
+import {
+  sonicBackend,
+  type CrossToolProofEntry,
+  type DetectorValidationEntry,
+} from '../backend/SonicBackend';
 import {
   BENCHMARK_VALIDATION_ROWS,
   formatApa,
@@ -57,6 +61,8 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
 }) => {
   const [references, setReferences] = useState<ReferenceItem[]>(REFERENCES_69);
   const [detectorValidations, setDetectorValidations] = useState<DetectorValidationEntry[]>([]);
+  const [crossToolProof, setCrossToolProof] = useState<CrossToolProofEntry[]>([]);
+  const [crossToolFilter, setCrossToolFilter] = useState<string>('All');
   const [selectedDetId, setSelectedDetId] = useState<string | null>(null);
   const [smokeRunning, setSmokeRunning] = useState(false);
   const [smokeReport, setSmokeReport] = useState<{
@@ -79,6 +85,11 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
     void sonicBackend.getProvenanceDetectorValidations().then((rows) => {
       if (rows && rows.length > 0) {
         setDetectorValidations(rows);
+      }
+    });
+    void sonicBackend.getProvenanceCrossToolProof().then((rows) => {
+      if (rows && rows.length > 0) {
+        setCrossToolProof(rows);
       }
     });
   }, []);
@@ -165,7 +176,7 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
               [2, '2. Validation Results & Methodology'],
               [3, '3. Real-World Datasets'],
               [4, `4. References & Credits (${references.length})`],
-              [5, `5. All 19 Detectors Validated (${detectorValidations.length || 19})`],
+              [5, `5. 1-to-1 Cross-Tool Proof & ${detectorValidations.length || 19} Detectors`],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -609,6 +620,80 @@ export const ProofHubView: React.FC<ProofHubViewProps> = ({
                       </span>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {/* 1-to-1 Cross-Tool Differential Proof Section (Triton, PAMGuard, Raven/BirdNET, PyPAM & scikit-maad) */}
+            {crossToolProof.length > 0 && (
+              <div className="p-3.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border)] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                      1-to-1 Cross-Tool Differential Proof ({crossToolProof.filter((c) => c.passed).length} / {crossToolProof.length} PASS)
+                    </div>
+                    <div className="text-[10.5px] text-[var(--text-muted)]">
+                      Direct live execution against Headless MATLAB R2026b Scripps Triton (SPICE TPWS1.mat F1=1.000 / 0.996), PAMGuard source &amp; DCLDE, Raven Pro / BirdNET (`onnxruntime`), PyPAM &amp; live `scikit-maad 1.5.2`.
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {['All', 'Scripps Triton', 'PAMGuard', 'Cornell Raven Pro & BirdNET', 'PyPAM (ISO 18405) & scikit-maad'].map((grp) => (
+                      <button
+                        key={grp}
+                        type="button"
+                        onClick={() => setCrossToolFilter(grp)}
+                        className={`px-2 py-1 rounded-xs text-[10px] font-medium border ${
+                          crossToolFilter === grp
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {grp}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xs overflow-hidden border border-[var(--border)] bg-white p-1.5">
+                  <img
+                    src="./assets/validation_charts/fig8_one_to_one_cross_tool_proof.png"
+                    alt="Soniclet v1.0.0 1-to-1 Cross-Tool Differential Proof (Triton, PAMGuard, Raven/BirdNET, PyPAM & scikit-maad)"
+                    className="w-full h-auto block"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {crossToolProof
+                    .filter((c) => crossToolFilter === 'All' || c.tool_group === crossToolFilter)
+                    .map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-2.5 rounded-xs bg-[var(--bg-elevated)] border border-[var(--border)] space-y-1 text-[11px]"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            {item.benchmark}
+                          </div>
+                          <span className="shrink-0 px-1.5 py-0.5 rounded-xs text-[9.5px] font-mono-num font-semibold bg-[var(--ok)]/15 text-[var(--ok)]">
+                            {item.passed ? 'PASS' : 'FAIL'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span className="px-1.5 py-0.5 rounded-xs bg-[var(--accent-soft)] text-[var(--accent)] font-medium">
+                            {item.tool_group}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-xs bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--text-muted)]">
+                            {item.tier}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] font-mono-num text-[var(--text-primary)] pt-0.5">
+                          {item.primary_metric}
+                        </div>
+                        <div className="text-[10px] text-[var(--text-muted)]">
+                          {item.proof_detail}
+                        </div>
+                      </div>
+                    ))}
                 </div>
               </div>
             )}

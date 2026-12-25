@@ -396,10 +396,10 @@ def build_dossier_html(md_text: str) -> str:
     <h1>Soniclet v1.0.0 (2027)<br/>Verification Dossier</h1>
     <div class="sub">Independent Cross-Software Quantitative Verification on Real NOAA DCLDE, SanctSound, Scripps HARP, Cornell BirdNET &amp; scikit-maad Bioacoustic Recordings</div>
     <div>
-      <span class="pill">ISO 18405:2017</span>
-      <span class="pill">IEC 61260-1 / MANTA HMS</span>
+      <span class="pill">12/12 Live 1-to-1 Cross-Tool Proof</span>
       <span class="pill">10/10 Live Self-Test</span>
-      <span class="pill">ONNX Runtime Parity</span>
+      <span class="pill">ISO 18405 / MANTA HMS</span>
+      <span class="pill">98/98 Passing Tests</span>
     </div>
     <div class="kpi-strip">
       <div class="kpi"><div class="val">7.105e-15 dB</div><div class="lbl">Welch PSD vs SciPy/Triton</div></div>
@@ -449,9 +449,9 @@ def build_chronicle_html(md_text: str) -> str:
     <div class="sub">Genesis, Tauri v2 + React 19 + WebGL2 + React Flow Architecture, Arabian Sea &amp; Regional Marine Suite, 6 Visual Benchmarks, Honest Limitations &amp; 18-Question Viva Q&amp;A</div>
     <div>
       <span class="pill">11-Crate Rust Core</span>
-      <span class="pill">92/92 Passing Tests</span>
+      <span class="pill">98/98 Passing Tests</span>
+      <span class="pill">12/12 1-to-1 Proof</span>
       <span class="pill">69 Verified References</span>
-      <span class="pill">18 Viva Defenses</span>
     </div>
     <div class="kpi-strip">
       <div class="kpi"><div class="val">5.7x–25.5x</div><div class="lbl">Faster vs Python/SciPy</div></div>

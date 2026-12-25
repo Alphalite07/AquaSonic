@@ -3,10 +3,10 @@
 mod audio_thread;
 mod engine;
 
-use audio_thread::AudioWorker;
+use audio_thread::{AudioWorker, StreamPlayRequest};
 use engine::SonicletEngine;
 use serde::Serialize;
-use soniclet_audio::{select_playback_samples, PlaybackSettings};
+use soniclet_audio::PlaybackSettings;
 use soniclet_detect::DetectionEvent;
 use soniclet_io::UniversalAudioSource;
 use soniclet_store::{export_detection_clips, SelectionRecord};
@@ -342,6 +342,7 @@ async fn run_detector_chunked(
     shrimp_veto: bool,
     denoise_enabled: bool,
     full_file: bool,
+    params_json: Option<String>,
 ) -> Result<String, String> {
     run_engine_blocking(&state, move |eng| {
         eng.run_detector_chunked(
@@ -355,9 +356,16 @@ async fn run_detector_chunked(
             shrimp_veto,
             denoise_enabled,
             full_file,
+            params_json,
         )
     })
     .await
+}
+
+#[tauri::command]
+fn export_tpws_mat_bytes(state: State<'_, AppState>) -> Result<Response, String> {
+    let bytes = lock_engine(&state)?.export_tpws_mat_bytes()?;
+    Ok(Response::new(bytes))
 }
 
 #[tauri::command]
@@ -534,37 +542,14 @@ fn play_range(
     denoise_enabled: bool,
     ab_bypass: bool,
     volume: Option<f32>,
+    loop_playback: Option<bool>,
 ) -> Result<String, String> {
-    let (chosen, sr, t_start) = {
+    let source = {
         let eng = lock_engine(&state)?;
-        let (raw, sr, t0, _) = eng.read_processed_window(
-            channel, start_sec, span_sec, "none", 0.0, 0.0, false, false, 1.5, true,
-        )?;
-        let processed = if !ab_bypass
-            && (shrimp_veto
-                || denoise_enabled
-                || !matches!(filter_mode.as_str(), "" | "none" | "off"))
-        {
-            let (p, _, _, _) = eng.read_processed_window(
-                channel,
-                start_sec,
-                span_sec,
-                &filter_mode,
-                filter_low_hz,
-                filter_high_hz,
-                shrimp_veto,
-                denoise_enabled,
-                1.5,
-                false,
-            )?;
-            Some(p)
-        } else {
-            None
-        };
-        let slice = select_playback_samples(&raw, processed.as_deref(), ab_bypass).to_vec();
-        (slice, sr, t0)
+        eng.clone_source_arc()
+            .ok_or_else(|| "No audio file loaded".to_string())?
     };
-
+    let end_sec = (start_sec + span_sec.max(0.05)).min(source.meta.duration_sec);
     let settings = PlaybackSettings {
         speed_factor,
         heterodyne_enabled: heterodyne,
@@ -572,8 +557,33 @@ fn play_range(
         volume: volume.unwrap_or(0.85),
         ab_bypass,
     };
-    state.audio.play(chosen, sr, t_start, settings)?;
+    state.audio.play_stream(StreamPlayRequest {
+        source,
+        channel,
+        start_sec: start_sec.max(0.0),
+        end_sec,
+        filter_mode,
+        filter_low_hz,
+        filter_high_hz,
+        shrimp_veto,
+        denoise_enabled,
+        ab_bypass,
+        loop_playback: loop_playback.unwrap_or(false),
+        settings,
+    })?;
     Ok("playing".into())
+}
+
+#[tauri::command]
+fn set_playback_volume(state: State<'_, AppState>, volume: f32) -> Result<String, String> {
+    state.audio.set_volume(volume)?;
+    Ok("ok".into())
+}
+
+#[tauri::command]
+fn get_playback_state(state: State<'_, AppState>) -> Result<String, String> {
+    let snap = state.audio.playback_state()?;
+    serde_json::to_string(&snap).map_err(|e| format!("JSON error: {e}"))
 }
 
 #[tauri::command]
@@ -777,6 +787,7 @@ fn run_batch_paths(files: Vec<PathBuf>, method: String) -> Result<String, String
                     false,
                     false,
                     true,
+                    None,
                 ) {
                     Ok(json) => {
                         let parsed: Result<engine::DetectorRunResponse, _> =
@@ -999,6 +1010,7 @@ fn main() {
             list_regional_presets,
             run_detector,
             run_detector_chunked,
+            export_tpws_mat_bytes,
             cancel_active_operation,
             decimate_audio_wav_bytes,
             run_live_detector_smoke_test,
@@ -1018,6 +1030,8 @@ fn main() {
             get_telemetry,
             set_memory_budget,
             play_range,
+            set_playback_volume,
+            get_playback_state,
             stop_playback,
             open_popout_window,
             open_bundled_pdf,

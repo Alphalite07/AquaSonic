@@ -1631,5 +1631,139 @@
       "runtime_ms": 0.86,
       "passed": true
     }
+  ],
+  "cross_tool_proof": [
+    {
+      "id": "xtool-triton-spice-dclde2011",
+      "tool_group": "Scripps Triton",
+      "benchmark": "SPICE-Detector v1.0 Click Detection (TPWS1.mat)",
+      "tier": "Tier A (Live Local MATLAB R2026b Triton)",
+      "dataset": "Real DCLDE 2011 Bottlenose Dolphin (192 kHz, SC03 + HARP .tf, 118 dBpp)",
+      "tp": 428,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "primary_metric": "TP=428, FP=0, FN=0 (F1=1.0000); Timing MAE=0.0052 ms; MPP MAE=0.0212 dB; PeakFreq MAE=38.5 Hz",
+      "proof_detail": "Direct click-by-click TPWS1.mat comparison against live headless MATLAB R2026b executing `_ref_repos/Triton/Remoras/SPICE-Detector` (`sp_dt_LR`, `sp_dt_HR`, `sp_dt_parameters`). Both tools detect 428/428 identical clicks with 5.2 us timing MAE (1 sample @ 192 kHz).",
+      "passed": true
+    },
+    {
+      "id": "xtool-triton-spice-reef96k",
+      "tool_group": "Scripps Triton",
+      "benchmark": "SPICE-Detector v1.0 on Impulsive Coastal Reef (TPWS1.mat)",
+      "tier": "Tier A (Live Local MATLAB R2026b Triton)",
+      "dataset": "Anonymized 96 kHz Coastal SoundTrap Reef Recording (10 s window, 118 dBpp)",
+      "tp": 121,
+      "fp": 1,
+      "fn": 0,
+      "precision": 0.9918,
+      "recall": 1.0,
+      "f1": 0.9959,
+      "primary_metric": "TP=121, FP=1, FN=0 (F1=0.9959); Timing MAE=0.0105 ms; MPP MAE=0.2788 dB; PeakFreq MAE=37.2 Hz",
+      "proof_detail": "Direct click-by-click TPWS1.mat comparison against live headless MATLAB R2026b Triton SPICE-Detector on a snapping-shrimp dominated 96 kHz coastal reef recording (121 vs 122 clicks, 100.0% recall, 99.18% precision, 10.5 us timing MAE = 1 sample @ 96 kHz).",
+      "passed": true
+    },
+    {
+      "id": "xtool-triton-welch-tf",
+      "tool_group": "Scripps Triton",
+      "benchmark": "Welch PSD (hanning) + Real Scripps HARP .tf Calibration",
+      "tier": "Tier A (Live Local MATLAB R2026b Triton)",
+      "dataset": "Real DCLDE 2013 Stellwagen Bank NARW (2 kHz, 60 s) + 646_110729_A_HARP.tf",
+      "primary_metric": "Uncal max err=1.354e-14 dB; HARP .tf max err=2.842e-14 dB (RMS 8.132e-15 dB across 513 bins)",
+      "proof_detail": "Direct bin-by-bin comparison against live MATLAB R2026b `pwelch(y, hanning(1024), 512, 1024, fs)` + `interp1(..., 'linear', 'extrap')` matching Triton `mk_ltsa.m` & `tf_interp.m` to machine epsilon.",
+      "passed": true
+    },
+    {
+      "id": "xtool-triton-butter5",
+      "tool_group": "Scripps Triton",
+      "benchmark": "Odd-Order 5th-Order Butterworth BP & LP (`butter(5, ...)`) Parity",
+      "tier": "Tier A (Live Local MATLAB R2026b)",
+      "dataset": "SPICE `butter(5, [5k, 90k]/(192k/2), 'bandpass')` & Airgun `butter(5, 150/1000, 'low')`",
+      "primary_metric": "5th-Order BP max err=1.426e-12 dB; 5th-Order LP max err=2.154e-13 dB",
+      "proof_detail": "Exact analog LP->BP prototype bilinear transform (`5` conjugate biquads = 10 poles for BP5; `1` first-order + `2` biquads = 5 poles for LP5) matching live MATLAB `butter(5, ...)` `freqz` to < 1e-11 dB.",
+      "passed": true
+    },
+    {
+      "id": "xtool-triton-remoras",
+      "tool_group": "Scripps Triton",
+      "benchmark": "Triton Remoras (FinWhaleIndex 20Hz, Airgun, Ship, Fish, Blue B-Call)",
+      "tier": "Tier B (Upstream Triton Remora Equations & Calibrated Ground Truth)",
+      "dataset": "Calibrated Physical Ground Truth (20 Hz Fin, 8.0 s Airgun, 60 s Vessel, 5 Hz Fish, 48->44 Hz B-Call)",
+      "primary_metric": "Airgun 5/5 (IPI err 0.000 s); FinWhale +34.0 dB; Ship 64.5 s vs 60.0 s; Fish 5.0 Hz (+29.0 dB); Blue B-Call ZNCC 0.903 (@ 12.16 s vs 12.0 s)",
+      "proof_detail": "Verified line-by-line against `_ref_repos/Triton/Remoras/` (`FinWhaleIndex`, `Airgun-Detector`, `Ship-Detector`, `Fish detector`) and `_ref_repos/Bm-Bcall-Detector`.",
+      "passed": true
+    },
+    {
+      "id": "xtool-pamguard-clicks-cti-cw",
+      "tool_group": "PAMGuard",
+      "benchmark": "Click Classifiers (NBHF, Beaked FM Sweep, Template) + CTI + Chinese Whispers",
+      "tier": "Tier B (`_ref_repos/PAMGuard` Java Source & Calibrated Odontocete Ground Truth)",
+      "dataset": "Calibrated 130 kHz NBHF, 30->52 kHz Beaked FM, 40.00 ms CTI Train & 2-Species CW Mixture",
+      "primary_metric": "NBHF 8/8 (+36.5 dB T/C); Beaked FM +14.0 kHz/ms; Template NCC 0.979 vs 0.0007; CTI ICI 40.000 ms (err 7.1e-15 ms); CW 100% species separation",
+      "proof_detail": "Verified against `_ref_repos/PAMGuard/src/clickDetector/` & `clickTrainDetector/` equations, with strict filtering of `Unclassified_Click` false positives.",
+      "passed": true
+    },
+    {
+      "id": "xtool-pamguard-whistle-rocca",
+      "tool_group": "PAMGuard",
+      "benchmark": "Whistle & Moan Contour Tracker + ROCCA 50-Feature Random Forest",
+      "tier": "Tier A/B (Real DCLDE 2011 Spinner Dolphin + `_ref_repos/PAMGuard/src/rocca/`)",
+      "dataset": "Real DCLDE 2011 Spinner Dolphin (192 kHz, Palmyra) + Bottlenose vs Pilot Contours",
+      "primary_metric": "12 contours tracked (longest ridge: 114 TF points); ROCCA 50/50 finite features; 100% held-out encounter accuracy (conf 100%)",
+      "proof_detail": "Audited directly against `RoccaContourStats.java` & `RoccaContourDataBlock.java` in `_ref_repos/PAMGuard/src/rocca/` (all 50 standardized Oswald 2007 features finite & 100% encounter separation).",
+      "passed": true
+    },
+    {
+      "id": "xtool-pamguard-gpl-rwe-ipi-loc",
+      "tool_group": "PAMGuard",
+      "benchmark": "GPL Whale, Right Whale Edge, Sperm IPI, Shrimp/Seismic Veto & TDOA/2D/ULA",
+      "tier": "Tier A/B (Real DCLDE 2013 NARW + Real 96 kHz Reef + Exact Physical Geometry)",
+      "dataset": "Real DCLDE 2013 NARW (2 kHz) + Real 96 kHz Reef + Calibrated 4.50 ms IPI & 60 deg Array",
+      "primary_metric": "GPL 17 NARW calls; RWE verified upcall; Sperm IPI err 0.0010 ms (11.40 vs 11.35 m); Bearing err 2.4e-5 deg; 2D err 2.8e-14 m; ULA peak 60 deg",
+      "proof_detail": "Verified against `_ref_repos/PAMGuard/src/{gpl,RightWhaleEdgeDetector,seismicVeto,beamformer}` plus Gordon (1991) cepstral IPI and exact acoustic ray-delay geometry.",
+      "passed": true
+    },
+    {
+      "id": "xtool-raven-bled-tsv-zncc",
+      "tool_group": "Cornell Raven Pro & BirdNET",
+      "benchmark": "Raven Pro BLED, Selection Table TSV Round-Trip & 2D ZNCC",
+      "tier": "Tier A/B (Real DCLDE 2013 NARW + BirdNET Soundscape + Raven TSV Schema)",
+      "dataset": "Real DCLDE 2013 NARW (2 kHz) + Cornell BirdNET Soundscape (48 kHz)",
+      "primary_metric": "15 BLED whale events + 24 avian VAD segments; Raven TSV 20/20 bit-exact round-trip; 2D ZNCC 0.903",
+      "proof_detail": "Confirms sliding-median BLED SNR thresholding on real marine & terrestrial files plus lossless Cornell Raven Pro Selection Table TSV export/re-import.",
+      "passed": true
+    },
+    {
+      "id": "xtool-birdnet-onnx",
+      "tool_group": "Cornell Raven Pro & BirdNET",
+      "benchmark": "BirdNET 48 kHz/3 s Pipeline + Pure-Rust ONNX Export vs Python `onnxruntime`",
+      "tier": "Tier A (Live Python `onnxruntime 1.32.0` + 6 Real Bioacoustic Classes)",
+      "dataset": "6 Real Classes (DCLDE 2011/2013 + BirdNET + Cold Forest, Contiguous 70/30 Split)",
+      "primary_metric": "Agile MLP 87.5% acc (AUC 0.967, onnxruntime max diff 1.565e-07); 2D CNN 93.1% acc (AUC 1.000, onnxruntime max diff 5.960e-08); Top-1 Sim 100.0%",
+      "proof_detail": "Audited against `_ref_repos/BirdNET-Analyzer` 48 kHz / 3 s framing & Geo-Filter and verified numerically by running exported Soniclet `.onnx` models directly inside live Python `onnxruntime`.",
+      "passed": true
+    },
+    {
+      "id": "xtool-pypam-iso-manta",
+      "tool_group": "PyPAM (ISO 18405) & scikit-maad",
+      "benchmark": "ISO 18405 SPL/SEL, IEC 61260 Decidecades, MANTA HMS & Zero-Phase SOS",
+      "tier": "Tier A/B (`_ref_repos/pypam` + SciPy 1.18 + NOAA SanctSound CI01)",
+      "dataset": "Real DCLDE 2013 (900 s) + HARP .tf + NOAA SanctSound CI01 + 96 kHz Coastal Reef",
+      "primary_metric": "ISO 18405 SPL/SEL max err 5.059e-12 dB; Butterworth sosfiltfilt rel diff 1.488e-16; 796 MANTA HMS bins + Unbiased Median-Welch (+1.5917 dB)",
+      "proof_detail": "Verified against `_ref_repos/pypam/pypam/signal.py`, ISO 18405:2017, Martin et al. (2021) Hybrid Millidecade Spectra, and anonymized 96 kHz SoundTrap coastal reef baseline removal (2.29-9.89 dB).",
+      "passed": true
+    },
+    {
+      "id": "xtool-maad-live",
+      "tool_group": "PyPAM (ISO 18405) & scikit-maad",
+      "benchmark": "LIVE `scikit-maad 1.5.2` Ecoacoustic Indices (ACI, ADI, AEI, NDSI)",
+      "tier": "Tier A (Live Local Python `scikit-maad 1.5.2`)",
+      "dataset": "Real Forest Soundscape (cold_forest_daylight.wav, 44.1 kHz)",
+      "primary_metric": "ADI 2.223 vs 2.219 (diff 0.0037); AEI 0.221 vs 0.226; ACI 306.9 vs 306.4; NDSI 0.989 vs 0.834",
+      "proof_detail": "Executed live `scikit-maad 1.5.2` (`maad.features.*`) and `soniclet-cli metrics` on the exact same real forest recording (165.2 ms Rust vs 247.1 ms Python).",
+      "passed": true
+    }
   ]
 }

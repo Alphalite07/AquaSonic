@@ -427,6 +427,23 @@ interface WasmEngineHandle {
   export_selections_text: (format: string, selections_json: string) => string;
   get_telemetry: () => string;
   set_memory_budget: (budget_mb: number) => string;
+  get_playback_pcm_chunk?: (
+    channel: number,
+    start_sec: number,
+    span_sec: number,
+    speed_factor: number,
+    heterodyne: boolean,
+    carrier_hz: number,
+    filter_mode: string,
+    filter_low_hz: number,
+    filter_high_hz: number,
+    shrimp_veto: boolean,
+    denoise_enabled: boolean,
+    ab_bypass: boolean,
+    volume?: number,
+    locked_dc?: number,
+    locked_peak?: number,
+  ) => Uint8Array;
   run_detector_chunked: (
     method: string,
     channel: number,
@@ -438,7 +455,9 @@ interface WasmEngineHandle {
     shrimp_veto: boolean,
     denoise_enabled: boolean,
     full_file: boolean,
+    params_json?: string,
   ) => string;
+  export_tpws_mat_bytes?: () => Uint8Array;
   cancel_active_operation: () => void;
   decimate_audio_wav_bytes: (channel: number, factor: number) => Uint8Array;
   run_live_detector_smoke_test: () => string;
@@ -518,6 +537,9 @@ export class SonicBackend {
   private initPromise: Promise<void> | null = null;
   private audioCtx: AudioContext | null = null;
   private sourceNode: AudioBufferSourceNode | null = null;
+  private activeWebSources: AudioBufferSourceNode[] = [];
+  private webChunkTimer: number | null = null;
+  private playSessionId = 0;
   private gainNode: GainNode | null = null;
   private summary: AudioSummary | null = null;
 
@@ -956,7 +978,7 @@ export class SonicBackend {
     if (!this.summary) return;
     const safeStart = Math.max(0, Math.min(this.summary.durationSec - 0.02, startSec));
     const safeEnd = Math.max(safeStart + 0.05, Math.min(this.summary.durationSec, endSec));
-    const spanSec = Math.min(120.0, safeEnd - safeStart);
+    const fullSpanSec = Math.max(0.05, safeEnd - safeStart);
     const speed = Math.max(0.05, Math.min(20.0, params.playbackSpeed));
     const filterMode = params.filterEnabled ? 'bandpass_fir' : 'off';
 
@@ -966,8 +988,9 @@ export class SonicBackend {
     this.lastPlayParams = params;
     this.lastOnEnded = onEnded;
     this.playStartOffsetSec = safeStart;
-    this.playEndSec = safeStart + spanSec;
+    this.playEndSec = safeEnd;
     this.playSpeed = speed;
+    const sessionId = ++this.playSessionId;
 
     if (this.isTauri) {
       this.playing = true;
@@ -976,7 +999,7 @@ export class SonicBackend {
       void this.invokeTauri<string>('play_range', {
         channel,
         startSec: safeStart,
-        spanSec,
+        spanSec: fullSpanSec,
         speedFactor: speed,
         heterodyne: params.heterodyneEnabled,
         carrierHz: params.heterodyneHz,
@@ -987,74 +1010,141 @@ export class SonicBackend {
         denoiseEnabled: params.denoiseEnabled,
         abBypass: params.bypassFilters,
         volume: params.volume,
+        loopPlayback: loop,
       }).catch((err) => {
+        if (this.playSessionId !== sessionId) return;
         this.playing = false;
         this.reportError('Playback', err);
         onEnded?.();
       });
 
-      const effectiveSpeed = Math.max(0.1, Math.min(10.0, speed));
-      const expectedMs = (spanSec / effectiveSpeed) * 1000;
-      this.tauriPlayTimer = window.setTimeout(() => {
-        this.tauriPlayTimer = null;
-        if (this.playing && this.playLoop && this.lastPlayParams) {
-          this.startPlayback(safeStart, safeEnd, channel, this.lastPlayParams, true, onEnded);
-        } else {
-          this.playing = false;
-          onEnded?.();
+      if (!loop) {
+        const expectedMs = (fullSpanSec / speed) * 1000;
+        if (expectedMs < 2_000_000_000) {
+          this.tauriPlayTimer = window.setTimeout(() => {
+            if (this.playSessionId !== sessionId) return;
+            this.tauriPlayTimer = null;
+            this.playing = false;
+            onEnded?.();
+          }, expectedMs + 150);
         }
-      }, expectedMs + 80);
+      }
       return;
     }
 
+    // WebAssembly rolling 8 s chunked Web Audio scheduler (continuous to EOF with locked constant gain!)
     try {
-      const raw = this.requireWasm().get_playback_pcm(
-        channel,
-        safeStart,
-        spanSec,
-        speed,
-        params.heterodyneEnabled,
-        params.heterodyneHz,
-        filterMode,
-        params.filterLowHz,
-        params.filterHighHz,
-        params.shrimpVetoEnabled,
-        params.denoiseEnabled,
-        params.bypassFilters,
-        params.volume,
-      );
-      const ab = toAlignedArrayBuffer(raw);
-      if (ab.byteLength < 8) {
-        throw new Error('Empty playback PCM buffer returned from WASM engine');
-      }
-      const dv = new DataView(ab);
-      const targetSr = dv.getUint32(0, true);
-      const sampleCount = Math.floor((ab.byteLength - 4) / 4);
-      const pcm = new Float32Array(ab, 4, sampleCount);
-
       const ctx = this.ensureAudioContext();
-      const buf = ctx.createBuffer(1, pcm.length, targetSr);
-      buf.getChannelData(0).set(pcm);
-
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.loop = loop;
       const gain = ctx.createGain();
       gain.gain.value = Math.max(0, Math.min(1.5, params.volume));
-      src.connect(gain);
       gain.connect(ctx.destination);
-      src.onended = () => {
-        if (this.sourceNode === src && !this.paused) {
-          this.playing = false;
-          this.sourceNode = null;
-          onEnded?.();
-        }
-      };
-      src.start(0);
-      this.sourceNode = src;
       this.gainNode = gain;
       this.playing = true;
-      this.playStartCtxTime = ctx.currentTime;
+
+      const chunkDurSrc = Math.min(8.0, Math.max(2.0, 8.0 * Math.min(speed, 2.0)));
+      let cursorSec = safeStart;
+      let lockedDc: number | undefined = undefined;
+      let lockedPeak: number | undefined = undefined;
+      let nextCtxTime = ctx.currentTime + 0.04;
+      this.playStartCtxTime = nextCtxTime;
+
+      const scheduleNextChunk = () => {
+        if (this.playSessionId !== sessionId || !this.playing) return;
+        if (cursorSec >= safeEnd - 1e-3) {
+          if (loop) {
+            cursorSec = safeStart;
+          } else {
+            return;
+          }
+        }
+        const remaining = safeEnd - cursorSec;
+        const thisSpan = Math.min(chunkDurSrc, remaining);
+        const wasm = this.requireWasm();
+        let targetSr = 48_000;
+        let pcm: Float32Array;
+        if (typeof wasm.get_playback_pcm_chunk === 'function') {
+          const raw = wasm.get_playback_pcm_chunk(
+            channel,
+            cursorSec,
+            thisSpan,
+            speed,
+            params.heterodyneEnabled,
+            params.heterodyneHz,
+            filterMode,
+            params.filterLowHz,
+            params.filterHighHz,
+            params.shrimpVetoEnabled,
+            params.denoiseEnabled,
+            params.bypassFilters,
+            1.0,
+            lockedDc,
+            lockedPeak,
+          );
+          const ab = toAlignedArrayBuffer(raw);
+          if (ab.byteLength < 16) {
+            return;
+          }
+          const dv = new DataView(ab);
+          targetSr = dv.getUint32(0, true);
+          if (lockedDc === undefined) {
+            lockedDc = dv.getFloat32(4, true);
+            lockedPeak = dv.getFloat32(8, true);
+          }
+          pcm = new Float32Array(ab, 12, Math.floor((ab.byteLength - 12) / 4));
+        } else {
+          const raw = wasm.get_playback_pcm(
+            channel,
+            cursorSec,
+            thisSpan,
+            speed,
+            params.heterodyneEnabled,
+            params.heterodyneHz,
+            filterMode,
+            params.filterLowHz,
+            params.filterHighHz,
+            params.shrimpVetoEnabled,
+            params.denoiseEnabled,
+            params.bypassFilters,
+            1.0,
+          );
+          const ab = toAlignedArrayBuffer(raw);
+          if (ab.byteLength < 8) return;
+          const dv = new DataView(ab);
+          targetSr = dv.getUint32(0, true);
+          pcm = new Float32Array(ab, 4, Math.floor((ab.byteLength - 4) / 4));
+        }
+
+        const buf = ctx.createBuffer(1, pcm.length, targetSr);
+        buf.getChannelData(0).set(pcm);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(gain);
+
+        const startAtCtx = Math.max(ctx.currentTime + 0.01, nextCtxTime);
+        src.start(startAtCtx);
+        nextCtxTime = startAtCtx + buf.duration;
+        cursorSec += thisSpan;
+
+        const isFinalChunk = !loop && cursorSec >= safeEnd - 1e-3;
+        this.activeWebSources.push(src);
+        this.sourceNode = src;
+        src.onended = () => {
+          this.activeWebSources = this.activeWebSources.filter((s) => s !== src);
+          if (this.playSessionId !== sessionId) return;
+          if (isFinalChunk && this.activeWebSources.length === 0 && !this.paused) {
+            this.playing = false;
+            this.sourceNode = null;
+            onEnded?.();
+          }
+        };
+
+        if (!isFinalChunk) {
+          const leadMs = Math.max(80, (nextCtxTime - ctx.currentTime - 1.5) * 1000);
+          this.webChunkTimer = window.setTimeout(scheduleNextChunk, leadMs);
+        }
+      };
+
+      scheduleNextChunk();
     } catch (err) {
       this.playing = false;
       this.reportError('Playback', err);
@@ -1083,25 +1173,31 @@ export class SonicBackend {
   }
 
   private stopPlaybackInternal(resetPause: boolean): void {
+    this.playSessionId++;
     if (this.tauriPlayTimer !== null) {
       window.clearTimeout(this.tauriPlayTimer);
       this.tauriPlayTimer = null;
+    }
+    if (this.webChunkTimer !== null) {
+      window.clearTimeout(this.webChunkTimer);
+      this.webChunkTimer = null;
     }
     if (this.isTauri && this.playing) {
       void this.invokeTauri('stop_playback').catch((err) => {
         this.reportError('StopPlayback', err);
       });
     }
-    if (this.sourceNode) {
+    for (const src of this.activeWebSources) {
       try {
-        this.sourceNode.onended = null;
-        this.sourceNode.stop();
-        this.sourceNode.disconnect();
+        src.onended = null;
+        src.stop();
+        src.disconnect();
       } catch (err) {
         this.reportError('StopPlayback', err);
       }
-      this.sourceNode = null;
     }
+    this.activeWebSources = [];
+    this.sourceNode = null;
     this.playing = false;
     if (resetPause) {
       this.paused = false;
@@ -1115,7 +1211,7 @@ export class SonicBackend {
   public getPlayheadSec(): number | null {
     if (!this.playing || !this.summary) return null;
     const span = Math.max(0.01, this.playEndSec - this.playStartOffsetSec);
-    const effectiveSpeed = Math.max(0.1, Math.min(10.0, this.playSpeed));
+    const effectiveSpeed = Math.max(0.05, Math.min(20.0, this.playSpeed));
     if (this.isTauri) {
       const elapsedSec = ((performance.now() - this.playStartWallMs) / 1000) * effectiveSpeed;
       return this.playLoop
@@ -1123,26 +1219,21 @@ export class SonicBackend {
         : Math.min(this.playEndSec, this.playStartOffsetSec + elapsedSec);
     }
     if (!this.audioCtx) return null;
-    const elapsed = (this.audioCtx.currentTime - this.playStartCtxTime) * effectiveSpeed;
+    const elapsed = Math.max(0, this.audioCtx.currentTime - this.playStartCtxTime) * effectiveSpeed;
     return this.playLoop
       ? this.playStartOffsetSec + (elapsed % span)
       : Math.min(this.playEndSec, this.playStartOffsetSec + elapsed);
   }
 
   public updatePlaybackVolume(volume: number): void {
+    const v = Math.max(0, Math.min(1.5, volume));
     if (this.gainNode) {
-      this.gainNode.gain.value = Math.max(0, Math.min(1.5, volume));
+      this.gainNode.gain.value = v;
     }
-    if (this.isTauri && this.playing && this.lastPlayParams) {
-      const cur = this.getPlayheadSec() ?? this.playStartOffsetSec;
-      this.startPlayback(
-        cur,
-        this.playEndSec,
-        this.playChannel,
-        { ...this.lastPlayParams, volume },
-        this.playLoop,
-        this.lastOnEnded,
-      );
+    if (this.isTauri && this.playing) {
+      void this.invokeTauri('set_playback_volume', { volume: v }).catch((err) => {
+        this.reportError('Volume', err);
+      });
     }
   }
 
@@ -1153,7 +1244,7 @@ export class SonicBackend {
     tEnd: number,
     params: DspParams,
     snrDb = 6.0,
-    opts?: { lowHz?: number; highHz?: number; fullFile?: boolean },
+    opts?: { lowHz?: number; highHz?: number; fullFile?: boolean; paramsJson?: string },
   ): Promise<DetectorRunOutput> {
     const method = mapDetectorMethodName(detectorLabel);
     const spanSec = Math.max(0.1, tEnd - tStart);
@@ -1163,6 +1254,7 @@ export class SonicBackend {
     const lowHz = Math.max(1, Math.min(nyq * 0.94, reqLow));
     const highHz = Math.max(lowHz + 5, Math.min(nyq * 0.99, reqHigh));
     const fullFile = Boolean(opts?.fullFile);
+    const paramsJson = opts?.paramsJson;
 
     try {
       const raw = this.isTauri
@@ -1177,6 +1269,7 @@ export class SonicBackend {
             shrimpVeto: params.shrimpVetoEnabled,
             denoiseEnabled: params.denoiseEnabled,
             fullFile,
+            paramsJson: paramsJson ?? null,
           })
         : this.requireWasm().run_detector_chunked(
             method,
@@ -1189,6 +1282,7 @@ export class SonicBackend {
             params.shrimpVetoEnabled,
             params.denoiseEnabled,
             fullFile,
+            paramsJson,
           );
 
       const resp = JSON.parse(raw) as RustDetectorRunResponse;
@@ -1964,6 +2058,22 @@ export class SonicBackend {
     }
   }
 
+  public async exportTpwsMat(outName?: string): Promise<void> {
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<ArrayBuffer | Uint8Array | number[]>('export_tpws_mat_bytes')
+        : this.requireWasm().export_tpws_mat_bytes?.();
+      if (!raw) {
+        throw new Error('TPWS1.mat export unavailable — run SPICE Clicks first.');
+      }
+      const bytes = new Uint8Array(toAlignedArrayBuffer(raw));
+      const base = (outName ?? this.summary?.name ?? 'soniclet').replace(/\.[^.]+$/, '');
+      this.downloadBinaryFile(`${base}_TPWS1.mat`, bytes, 'application/octet-stream');
+    } catch (err) {
+      throw this.reportError('ExportTPWS', err);
+    }
+  }
+
   public async decimateAudioWav(channel: number, factor: number, outName?: string): Promise<void> {
     try {
       const raw = this.isTauri
@@ -1977,6 +2087,20 @@ export class SonicBackend {
       this.downloadBinaryFile(`${base}_decim_${factor}x.wav`, bytes, 'audio/wav');
     } catch (err) {
       throw this.reportError('Decimate', err);
+    }
+  }
+
+  public async getProvenanceCrossToolProof(): Promise<CrossToolProofEntry[]> {
+    try {
+      await this.init();
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('get_provenance_json')
+        : this.requireWasm().get_provenance_json();
+      const parsed = JSON.parse(raw) as { cross_tool_proof?: CrossToolProofEntry[] };
+      return Array.isArray(parsed.cross_tool_proof) ? parsed.cross_tool_proof : [];
+    } catch (err) {
+      this.reportError('CrossToolProof', err);
+      return [];
     }
   }
 
@@ -2085,6 +2209,23 @@ export interface DetectorValidationEntry {
   pass_criterion: string;
   proof_rationale: string;
   runtime_ms: number;
+  passed: boolean;
+}
+
+export interface CrossToolProofEntry {
+  id: string;
+  tool_group: string;
+  benchmark: string;
+  tier: string;
+  dataset: string;
+  tp?: number;
+  fp?: number;
+  fn?: number;
+  precision?: number;
+  recall?: number;
+  f1?: number;
+  primary_metric: string;
+  proof_detail: string;
   passed: boolean;
 }
 

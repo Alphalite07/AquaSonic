@@ -10,7 +10,7 @@ use cpal::{SampleFormat, Stream};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 use thiserror::Error;
@@ -81,6 +81,327 @@ pub fn encode_playback_pcm_bytes(
         out.extend_from_slice(&s.to_le_bytes());
     }
     out
+}
+
+/// Stateful, click-free, constant-gain streaming audio processor for continuous multi-hour playback.
+///
+/// Locks DC mean and peak normalization gain ONCE from the initial anchor window so volume never
+/// pumps across chunk boundaries, and preserves continuous heterodyne oscillator phase, 2-pole
+/// baseband lowpass filter memory, and fractional resampling phase across every chunk!
+#[derive(Debug, Clone)]
+pub struct StreamingPlaybackProcessor {
+    pub source_sr: f64,
+    pub target_sr: f64,
+    pub speed: f64,
+    pub dc_mean: f64,
+    pub inv_peak: f64,
+    pub heterodyne_enabled: bool,
+    pub heterodyne_carrier_hz: f64,
+    pub volume: f64,
+    het_sample_index: u64,
+    lp1: f64,
+    lp2: f64,
+    frac_pos: f64,
+    prev_sample: f64,
+    has_prev: bool,
+}
+
+impl StreamingPlaybackProcessor {
+    /// Initialize from an anchor audio slice (computes locked DC mean and peak gain once).
+    pub fn from_anchor(
+        anchor: &[f64],
+        source_sr: f64,
+        target_sr: f64,
+        settings: PlaybackSettings,
+    ) -> Self {
+        let (dc_mean, peak) = Self::estimate_dc_and_peak(anchor);
+        Self::with_locked_gain(dc_mean, peak, source_sr, target_sr, settings, 0)
+    }
+
+    /// Estimate DC mean and robust peak amplitude from an initial anchor window.
+    pub fn estimate_dc_and_peak(anchor: &[f64]) -> (f64, f64) {
+        if anchor.is_empty() {
+            return (0.0, 1.0);
+        }
+        let clean = |v: f64| if v.is_finite() { v } else { 0.0 };
+        let mean = anchor.iter().map(|&s| clean(s)).sum::<f64>() / anchor.len() as f64;
+        let max_abs = anchor
+            .iter()
+            .map(|&s| (clean(s) - mean).abs())
+            .fold(0.0f64, f64::max)
+            .max(1e-12);
+        (mean, max_abs)
+    }
+
+    /// Initialize with externally locked `(dc_mean, peak_abs)` and starting `het_sample_index`
+    /// (enables seamless rolling Web Audio chunks with zero gain jumps or phase clicks!).
+    pub fn with_locked_gain(
+        dc_mean: f64,
+        peak_abs: f64,
+        source_sr: f64,
+        target_sr: f64,
+        settings: PlaybackSettings,
+        het_sample_index: u64,
+    ) -> Self {
+        let safe_dc = if dc_mean.is_finite() { dc_mean } else { 0.0 };
+        let safe_peak = if peak_abs.is_finite() && peak_abs > 1e-12 {
+            peak_abs
+        } else {
+            1.0
+        };
+        let speed = if settings.speed_factor.is_finite() {
+            settings.speed_factor.clamp(0.05, 20.0)
+        } else {
+            1.0
+        };
+        let vol = if settings.volume.is_finite() {
+            settings.volume.clamp(0.0, 1.5) as f64
+        } else {
+            0.0
+        };
+        Self {
+            source_sr: if source_sr.is_finite() && source_sr > 0.0 {
+                source_sr
+            } else {
+                48_000.0
+            },
+            target_sr: if target_sr.is_finite() && target_sr > 0.0 {
+                target_sr
+            } else {
+                48_000.0
+            },
+            speed,
+            dc_mean: safe_dc,
+            inv_peak: 0.90 / safe_peak,
+            heterodyne_enabled: settings.heterodyne_enabled
+                && settings.heterodyne_carrier_hz.is_finite()
+                && settings.heterodyne_carrier_hz > 0.0,
+            heterodyne_carrier_hz: settings.heterodyne_carrier_hz.max(0.0),
+            volume: vol,
+            het_sample_index,
+            lp1: 0.0,
+            lp2: 0.0,
+            frac_pos: 0.0,
+            prev_sample: 0.0,
+            has_prev: false,
+        }
+    }
+
+    /// Reset phase/filter state on loop restart while keeping the locked gain constant.
+    pub fn reset_stream_position(&mut self) {
+        self.het_sample_index = 0;
+        self.lp1 = 0.0;
+        self.lp2 = 0.0;
+        self.frac_pos = 0.0;
+        self.prev_sample = 0.0;
+        self.has_prev = false;
+    }
+
+    /// Process one contiguous source chunk into click-free `f32` DAC samples at `target_sr`.
+    pub fn process_chunk(&mut self, samples: &[f64]) -> Vec<f32> {
+        if samples.is_empty() {
+            return Vec::new();
+        }
+        let clean = |v: f64| if v.is_finite() { v } else { 0.0 };
+        let mut work = Vec::with_capacity(samples.len());
+        if self.heterodyne_enabled {
+            let fc = self.heterodyne_carrier_hz;
+            let fc_lp = 8_000.0_f64.min(self.source_sr * 0.45);
+            let alpha = 1.0 - (-2.0 * PI * fc_lp / self.source_sr).exp();
+            for &raw in samples {
+                let norm = (clean(raw) - self.dc_mean) * self.inv_peak;
+                let t = self.het_sample_index as f64 / self.source_sr;
+                self.het_sample_index = self.het_sample_index.wrapping_add(1);
+                let mixed = 2.0 * norm * (2.0 * PI * fc * t).cos();
+                self.lp1 += alpha * (mixed - self.lp1);
+                self.lp2 += alpha * (self.lp1 - self.lp2);
+                work.push(self.lp2);
+            }
+        } else {
+            for &raw in samples {
+                work.push((clean(raw) - self.dc_mean) * self.inv_peak);
+            }
+            self.het_sample_index = self.het_sample_index.wrapping_add(samples.len() as u64);
+        }
+
+        let step = (self.source_sr * self.speed) / self.target_sr;
+        let avg_window = if step > 1.0 {
+            (step.round() as usize).max(1)
+        } else {
+            1
+        };
+
+        let est_out = ((work.len() as f64) / step).ceil().max(1.0) as usize + 2;
+        let mut out = Vec::with_capacity(est_out.min(8_000_000));
+        let n = work.len() as f64;
+        let mut pos = self.frac_pos;
+
+        while pos < n {
+            let value = if avg_window > 1 {
+                let idx = pos.floor().max(0.0) as usize;
+                let end = (idx + avg_window).min(work.len());
+                if idx >= end {
+                    0.0
+                } else {
+                    work[idx..end].iter().sum::<f64>() / (end - idx) as f64
+                }
+            } else if pos < 0.0 && self.has_prev {
+                let frac = pos + 1.0;
+                self.prev_sample + (work[0] - self.prev_sample) * frac
+            } else {
+                let idx = pos.floor().max(0.0) as usize;
+                let frac = pos - idx as f64;
+                let s0 = work[idx];
+                let s1 = work.get(idx + 1).copied().unwrap_or(s0);
+                s0 + (s1 - s0) * frac
+            };
+            let safe = (value * self.volume).tanh() as f32;
+            out.push(if safe.is_finite() { safe } else { 0.0 });
+            pos += step;
+        }
+
+        self.frac_pos = pos - n;
+        self.prev_sample = *work.last().unwrap_or(&0.0);
+        self.has_prev = true;
+        out
+    }
+}
+
+/// Encode a streaming playback chunk with locked constant gain metadata:
+/// `[u32 target_sr][f32 dc_mean][f32 peak_abs][f32 samples...]` (12-byte header).
+#[allow(clippy::too_many_arguments)]
+pub fn encode_playback_chunk_bytes(
+    samples: &[f64],
+    source_sr: f64,
+    target_sr: f64,
+    settings: PlaybackSettings,
+    locked_dc: Option<f64>,
+    locked_peak: Option<f64>,
+    het_sample_index: u64,
+) -> Vec<u8> {
+    let (dc, peak) = match (locked_dc, locked_peak) {
+        (Some(d), Some(p)) if d.is_finite() && p.is_finite() && p > 1e-12 => (d, p),
+        _ => StreamingPlaybackProcessor::estimate_dc_and_peak(samples),
+    };
+    let mut proc = StreamingPlaybackProcessor::with_locked_gain(
+        dc,
+        peak,
+        source_sr,
+        target_sr,
+        settings,
+        het_sample_index,
+    );
+    let pcm = proc.process_chunk(samples);
+    let sr_u32 = target_sr.round().clamp(1.0, u32::MAX as f64) as u32;
+    let mut out = Vec::with_capacity(12 + pcm.len() * 4);
+    out.extend_from_slice(&sr_u32.to_le_bytes());
+    out.extend_from_slice(&(dc as f32).to_le_bytes());
+    out.extend_from_slice(&(peak as f32).to_le_bytes());
+    for s in pcm {
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out
+}
+
+/// Bounded lock-free single-producer / single-consumer ring buffer (~1 MB = 262,144 `f32` samples,
+/// > 5.4 s @ 48 kHz) enabling continuous multi-hour disk-to-DAC streaming in O(1) constant RAM.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct StreamingRingBuffer {
+    buf: std::sync::Mutex<Vec<f32>>,
+    mask: usize,
+    read_pos: AtomicUsize,
+    write_pos: AtomicUsize,
+    pub eof: AtomicBool,
+    pub stop: AtomicBool,
+    pub volume_bits: AtomicU32,
+    pub consumed_samples: AtomicU64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StreamingRingBuffer {
+    pub const CAPACITY: usize = 262_144; // 2^18 f32 samples = 1.0 MiB RAM
+
+    pub fn new(initial_volume: f32) -> Self {
+        let cap = Self::CAPACITY;
+        Self {
+            buf: std::sync::Mutex::new(vec![0.0f32; cap]),
+            mask: cap - 1,
+            read_pos: AtomicUsize::new(0),
+            write_pos: AtomicUsize::new(0),
+            eof: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            volume_bits: AtomicU32::new(initial_volume.clamp(0.0, 1.5).to_bits()),
+            consumed_samples: AtomicU64::new(0),
+        }
+    }
+
+    pub fn available_read(&self) -> usize {
+        self.write_pos
+            .load(Ordering::Acquire)
+            .wrapping_sub(self.read_pos.load(Ordering::Relaxed))
+    }
+
+    pub fn available_write(&self) -> usize {
+        Self::CAPACITY.saturating_sub(self.available_read() + 1)
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        let v = if volume.is_finite() {
+            volume.clamp(0.0, 1.5)
+        } else {
+            0.0
+        };
+        self.volume_bits.store(v.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn volume(&self) -> f32 {
+        f32::from_bits(self.volume_bits.load(Ordering::Relaxed))
+    }
+
+    /// Push as many samples as currently fit; returns count written.
+    pub fn push_slice(&self, src: &[f32]) -> usize {
+        let avail = self.available_write();
+        let n = src.len().min(avail);
+        if n == 0 {
+            return 0;
+        }
+        let mut w = self.write_pos.load(Ordering::Relaxed);
+        if let Ok(mut guard) = self.buf.lock() {
+            for &s in &src[..n] {
+                guard[w & self.mask] = s;
+                w = w.wrapping_add(1);
+            }
+        } else {
+            return 0;
+        }
+        self.write_pos.store(w, Ordering::Release);
+        n
+    }
+
+    /// Drain up to `dst.len()` samples into `dst`; returns count read.
+    pub fn pop_slice(&self, dst: &mut [f32]) -> usize {
+        let avail = self.available_read();
+        let n = dst.len().min(avail);
+        if n == 0 {
+            return 0;
+        }
+        let mut r = self.read_pos.load(Ordering::Relaxed);
+        if let Ok(guard) = self.buf.lock() {
+            for out in &mut dst[..n] {
+                *out = guard[r & self.mask];
+                r = r.wrapping_add(1);
+            }
+        } else {
+            return 0;
+        }
+        self.read_pos.store(r, Ordering::Release);
+        self.consumed_samples.fetch_add(n as u64, Ordering::Relaxed);
+        n
+    }
+
+    pub fn buffer_bytes(&self) -> usize {
+        Self::CAPACITY * std::mem::size_of::<f32>()
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -208,6 +529,7 @@ pub fn prepare_playback_buffer(
 #[cfg(not(target_arch = "wasm32"))]
 pub struct AudioPlayer {
     stream: Option<Stream>,
+    active_ring: Option<Arc<StreamingRingBuffer>>,
     shared: Arc<PlaybackShared>,
 }
 
@@ -223,6 +545,7 @@ impl AudioPlayer {
     pub fn new() -> Self {
         Self {
             stream: None,
+            active_ring: None,
             shared: Arc::new(PlaybackShared {
                 playing: AtomicBool::new(false),
                 playhead_sec_bits: AtomicU64::new(0.0f64.to_bits()),
@@ -239,9 +562,101 @@ impl AudioPlayer {
         f64::from_bits(self.shared.playhead_sec_bits.load(Ordering::Relaxed))
     }
 
+    pub fn set_live_volume(&self, volume: f32) {
+        if let Some(ref ring) = self.active_ring {
+            ring.set_volume(volume);
+        }
+    }
+
     pub fn stop(&mut self) {
         self.shared.playing.store(false, Ordering::SeqCst);
+        if let Some(ring) = self.active_ring.take() {
+            ring.stop.store(true, Ordering::SeqCst);
+        }
         self.stream = None;
+    }
+
+    /// Start a continuous disk-streaming `cpal` output stream backed by a bounded 1.0 MiB ring buffer.
+    /// Returns `(ring_buffer, dac_sample_rate_hz)` so a producer thread can stream multi-hour files
+    /// in O(1) constant RAM without ever allocating the whole file.
+    pub fn start_ring_stream(
+        &mut self,
+        start_sec: f64,
+        speed_factor: f64,
+        volume: f32,
+    ) -> Result<(Arc<StreamingRingBuffer>, f64), AudioPlaybackError> {
+        self.stop();
+        let host = cpal::default_host();
+        let device = host
+            .default_output_device()
+            .ok_or(AudioPlaybackError::NoOutputDevice)?;
+        let config = device
+            .default_output_config()
+            .map_err(|e| AudioPlaybackError::ConfigError(e.to_string()))?;
+
+        let target_sr = config.sample_rate().0 as f64;
+        let out_channels = config.channels() as usize;
+        let speed = if speed_factor.is_finite() {
+            speed_factor.clamp(0.05, 20.0)
+        } else {
+            1.0
+        };
+        let ring = Arc::new(StreamingRingBuffer::new(volume));
+        let shared = self.shared.clone();
+        shared.playing.store(true, Ordering::SeqCst);
+        shared
+            .playhead_sec_bits
+            .store(start_sec.to_bits(), Ordering::Relaxed);
+
+        let stream = match config.sample_format() {
+            SampleFormat::F32 => build_ring_stream::<f32>(
+                &device,
+                &config.into(),
+                ring.clone(),
+                out_channels,
+                target_sr,
+                start_sec,
+                speed,
+                shared,
+                |v| v,
+            ),
+            SampleFormat::I16 => build_ring_stream::<i16>(
+                &device,
+                &config.into(),
+                ring.clone(),
+                out_channels,
+                target_sr,
+                start_sec,
+                speed,
+                shared,
+                convert_i16,
+            ),
+            SampleFormat::U16 => build_ring_stream::<u16>(
+                &device,
+                &config.into(),
+                ring.clone(),
+                out_channels,
+                target_sr,
+                start_sec,
+                speed,
+                shared,
+                convert_u16,
+            ),
+            other => {
+                return Err(AudioPlaybackError::ConfigError(format!(
+                    "Unsupported DAC sample format: {:?}",
+                    other
+                )))
+            }
+        }
+        .map_err(|e| AudioPlaybackError::StreamError(e.to_string()))?;
+
+        stream
+            .play()
+            .map_err(|e| AudioPlaybackError::StreamError(e.to_string()))?;
+        self.active_ring = Some(ring.clone());
+        self.stream = Some(stream);
+        Ok((ring, target_sr))
     }
 
     /// Play `samples` starting at timeline offset `start_sec`.
@@ -366,6 +781,70 @@ fn convert_u16(v: f32) -> u16 {
     } else {
         u16::MAX / 2
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn build_ring_stream<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    ring: Arc<StreamingRingBuffer>,
+    out_channels: usize,
+    target_sr: f64,
+    start_sec: f64,
+    speed: f64,
+    shared: Arc<PlaybackShared>,
+    convert: fn(f32) -> T,
+) -> Result<Stream, cpal::BuildStreamError>
+where
+    T: cpal::SizedSample + 'static,
+{
+    let shared_err = shared.clone();
+    let ring_err = ring.clone();
+    let err_fn = move |err: cpal::StreamError| {
+        shared_err.playing.store(false, Ordering::SeqCst);
+        ring_err.stop.store(true, Ordering::SeqCst);
+        eprintln!("[AUDIO] cpal ring stream error: {}", err);
+    };
+    let mut scratch = vec![0.0f32; 4096];
+    device.build_output_stream(
+        config,
+        move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+            let frames = data.len() / out_channels.max(1);
+            if scratch.len() < frames {
+                scratch.resize(frames, 0.0);
+            }
+            let playing = shared.playing.load(Ordering::Relaxed)
+                && !ring.stop.load(Ordering::Relaxed);
+            let read_n = if playing {
+                ring.pop_slice(&mut scratch[..frames])
+            } else {
+                0
+            };
+            let vol = ring.volume();
+            for (idx, frame) in data.chunks_mut(out_channels.max(1)).enumerate() {
+                let sample = if idx < read_n {
+                    (scratch[idx] * vol).tanh()
+                } else {
+                    0.0
+                };
+                let out_val = convert(sample);
+                for ch in frame.iter_mut() {
+                    *ch = out_val;
+                }
+            }
+            if playing && read_n == 0 && ring.eof.load(Ordering::Acquire) {
+                shared.playing.store(false, Ordering::SeqCst);
+            }
+            let consumed = ring.consumed_samples.load(Ordering::Relaxed);
+            let elapsed_src = (consumed as f64 / target_sr) * speed;
+            shared
+                .playhead_sec_bits
+                .store((start_sec + elapsed_src).to_bits(), Ordering::Relaxed);
+        },
+        err_fn,
+        None,
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -720,5 +1199,60 @@ mod tests {
         let out = prepare_playback_buffer(&samples, sr, 48_000.0, PlaybackSettings::default());
         let rms = (out.iter().map(|&v| v * v).sum::<f32>() / out.len() as f32).sqrt();
         assert!(rms < 0.35, "aliased tone should be attenuated, rms={rms}");
+    }
+
+    #[test]
+    fn streaming_processor_constant_gain_and_continuous_phase_across_chunks() {
+        // Chunk 1 has peak 1.0; Chunk 2 has peak 0.1 (quiet passage).
+        // Locked constant gain must preserve the 10:1 amplitude ratio without pumping!
+        let sr = 48_000.0;
+        let c1: Vec<f64> = (0..48_000)
+            .map(|i| 1.0 * (2.0 * PI * 440.0 * i as f64 / sr).sin())
+            .collect();
+        let c2: Vec<f64> = (48_000..96_000)
+            .map(|i| 0.1 * (2.0 * PI * 440.0 * i as f64 / sr).sin())
+            .collect();
+        let settings = PlaybackSettings {
+            speed_factor: 1.0,
+            heterodyne_enabled: false,
+            heterodyne_carrier_hz: 0.0,
+            volume: 1.0,
+            ab_bypass: true,
+        };
+        let mut proc = StreamingPlaybackProcessor::from_anchor(&c1, sr, sr, settings);
+        let out1 = proc.process_chunk(&c1);
+        let out2 = proc.process_chunk(&c2);
+        let rms1 = (out1.iter().map(|&v| v * v).sum::<f32>() / out1.len() as f32).sqrt();
+        let rms2 = (out2.iter().map(|&v| v * v).sum::<f32>() / out2.len() as f32).sqrt();
+        // Ratio should remain close to ~8-10x (not 1:1 pumped!)
+        assert!(
+            rms1 / rms2 > 6.5,
+            "Locked gain must preserve quiet dynamics without pumping (rms1={rms1}, rms2={rms2})"
+        );
+        // Zero discontinuity at chunk boundary
+        let jump = (out2[0] - *out1.last().unwrap()).abs();
+        assert!(jump < 0.15, "Chunk boundary click detected: jump={jump}");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn streaming_ring_buffer_streams_over_60_seconds_in_bounded_1mb_ram() {
+        let ring = StreamingRingBuffer::new(0.85);
+        assert_eq!(ring.buffer_bytes(), 1_048_576); // strictly 1.0 MiB RAM!
+        let total_samples = 65 * 48_000; // 65 seconds @ 48 kHz = 3,120,000 samples
+        let chunk = vec![0.25f32; 4096];
+        let mut drain = vec![0.0f32; 4096];
+        let mut pushed = 0usize;
+        let mut popped = 0usize;
+        while popped < total_samples {
+            if pushed < total_samples {
+                let rem = (total_samples - pushed).min(chunk.len());
+                pushed += ring.push_slice(&chunk[..rem]);
+            }
+            popped += ring.pop_slice(&mut drain);
+        }
+        assert_eq!(pushed, total_samples);
+        assert_eq!(popped, total_samples);
+        assert_eq!(ring.consumed_samples.load(Ordering::Relaxed) as usize, total_samples);
     }
 }

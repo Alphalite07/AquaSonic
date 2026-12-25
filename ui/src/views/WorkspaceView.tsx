@@ -9,15 +9,19 @@ import {
   Loader2,
   Maximize2,
   Play,
+  Sliders,
   Sparkles,
   Trash2,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { sonicBackend } from '../backend/SonicBackend';
+import { DetectorConfigDrawer } from '../components/DetectorConfigDrawer';
 import { SpectrogramCanvas } from '../components/SpectrogramCanvas';
 import { Surface3DCanvas } from '../components/Surface3DCanvas';
 import { WaveformStrip } from '../components/WaveformStrip';
+import { buildDefaultDetectorParams } from '../data/detectorSchemas';
 import type {
   AudioSummary,
   CalibrationState,
@@ -58,7 +62,7 @@ interface WorkspaceViewProps {
   onRunDetector: (
     detectorMethod?: string,
     snrDb?: number,
-    opts?: { lowHz?: number; highHz?: number; fullFile?: boolean },
+    opts?: { lowHz?: number; highHz?: number; fullFile?: boolean; paramsJson?: string },
   ) => void;
   onCancelDetector?: () => void;
   onExportRaven: () => void;
@@ -149,6 +153,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const [detLowHz, setDetLowHz] = useState(200);
   const [detHighHz, setDetHighHz] = useState(4000);
   const [detFullFile, setDetFullFile] = useState(false);
+  const [configDrawerOpen, setConfigDrawerOpen] = useState(false);
+  const [detAdvancedParams, setDetAdvancedParams] = useState<Record<string, number | boolean | string>>(
+    () => buildDefaultDetectorParams('bled'),
+  );
   const [multiLineRows, setMultiLineRows] = useState(3);
 
   const nyqHz = Math.max(50, (summary?.sampleRateHz ?? 48000) * 0.5);
@@ -161,6 +169,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     setDetLowHz(clampedLo);
     setDetHighHz(clampedHi);
     setDetectorSnrDb(opt.defSnr);
+    setDetAdvancedParams(buildDefaultDetectorParams(id));
   };
 
   React.useEffect(() => {
@@ -440,12 +449,22 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           )}
           <button
             type="button"
+            onClick={() => setConfigDrawerOpen(true)}
+            title="Open 2-Tier Pro Detector Configuration (Commonly-Modified + Advanced + Save/Load JSON + TPWS1.mat)"
+            className="px-2 py-1 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] hover:border-[var(--accent)] text-[11px] text-[var(--text-primary)] flex items-center gap-1"
+          >
+            <Sliders className="w-3 h-3 text-[var(--accent)]" />
+            Configure
+          </button>
+          <button
+            type="button"
             disabled={detectorBusy}
             onClick={() =>
               onRunDetector(detectorMethod, detectorSnrDb, {
                 lowHz: detLowHz,
                 highHz: detHighHz,
                 fullFile: detFullFile,
+                paramsJson: JSON.stringify(detAdvancedParams),
               })
             }
             className="px-2.5 py-1 rounded-sm bg-[var(--accent)] text-[var(--accent-text)] disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1.5"
@@ -922,6 +941,24 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           </div>
         )}
       </div>
+
+      <DetectorConfigDrawer
+        open={configDrawerOpen}
+        detectorId={detectorMethod}
+        params={detAdvancedParams}
+        running={detectorBusy}
+        onChangeParams={setDetAdvancedParams}
+        onClose={() => setConfigDrawerOpen(false)}
+        onRun={() =>
+          onRunDetector(detectorMethod, detectorSnrDb, {
+            lowHz: detLowHz,
+            highHz: detHighHz,
+            fullFile: detFullFile,
+            paramsJson: JSON.stringify(detAdvancedParams),
+          })
+        }
+        onExportTpws={() => void sonicBackend.exportTpwsMat(summary?.name)}
+      />
     </div>
   );
 };

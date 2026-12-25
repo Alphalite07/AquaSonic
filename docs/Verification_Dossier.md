@@ -10,7 +10,7 @@
 
 ## 1. Executive Scorecard
 
-Every quantitative metric in this dossier was produced by executing **Soniclet v1.0.0** (**11-crate** Rust workspace, **91/91** passing automated Rust tests, **10-check** live self-verification engine, **20** real-data validation benchmarks, and **69** CrossRef/DataCite-verified BibTeX references) natively on **real open-access marine and terrestrial bioacoustic recordings** (NOAA NCEI DCLDE 2011/2013/2015/2018/2027, NOAA SanctSound/MANTA, Cornell BirdNET-Analyzer, and `scikit-maad`) fetched via `scripts/fetch_validation_data.py` and independently cross-verified via `scripts/validate_physics_and_detectors.py` against **SciPy**, **exact Scripps Triton MATLAB equations**, **`scikit-maad`**, **Python `onnxruntime`**, and standard file-format parsers.
+Every quantitative metric in this dossier was produced by executing **Soniclet v1.0.0** (**11-crate** Rust workspace, **98/98** passing automated Rust tests, **10-check** live self-verification engine, **12/12** live 1-to-1 cross-tool parity proofs, **19/19** cross-validated acoustic detectors, **20** real-data validation benchmarks, and **69** CrossRef/DataCite-verified BibTeX references) natively on **real open-access marine and terrestrial bioacoustic recordings** (NOAA NCEI DCLDE 2011/2013/2015/2018/2027, NOAA SanctSound/MANTA, Cornell BirdNET-Analyzer, and `scikit-maad`) fetched via `scripts/fetch_validation_data.py` and independently cross-verified via `scripts/validate_physics_and_detectors.py`, `scripts/validate_all_19_detectors.py`, and `scripts/prove_1to1_cross_tool_parity.py` against **LIVE headless MATLAB R2026b running Scripps Triton**, **SciPy**, **LIVE `scikit-maad 1.5.2`**, **Python `onnxruntime 1.32.0`**, **PAMGuard Java source**, and standard file-format parsers.
 
 | Audit Domain | Independent Gold-Standard Reference | Key Measured Result | Acceptance Criterion | Audit Verdict |
 | :--- | :--- | :--- | :--- | :--- |
@@ -112,11 +112,27 @@ Every quantitative metric in this dossier was produced by executing **Soniclet v
 
 ![Figure 4.6 — Native Rust vs. Python/SciPy Wall-Clock Speedup (5.69x–25.51x) & OS Peak RAM Reduction (3.72x–4.87x)](../assets/validation_charts/fig6_rust_speed_and_ram_benchmark.png)
 
-### 4.5 All 19 Acoustic Detectors Cross-Validated — Results & Proof (19/19 PASS)
+### 4.5 1-to-1 Cross-Tool Differential Proof (12/12 PASS — Live MATLAB R2026b Triton, PAMGuard, Raven/BirdNET, PyPAM & `scikit-maad 1.5.2`)
 
-Every single bioacoustic and marine PAM detector in Soniclet v1.0.0 is cross-validated via `scripts/validate_all_19_detectors.py` against real open-access recordings (DCLDE 2011/2013, BirdNET, 96 kHz Coastal Reef) and exact physical ground-truth benchmarks, and stored in `crates/soniclet-core/data/gold_standard_provenance.json` (`92/92` passing Rust workspace tests, including 64-bit RF64 `> 4.5 GB` offset arithmetic):
+To establish direct, zero-guesswork 1-to-1 parity beyond analytical self-tests, `scripts/prove_1to1_cross_tool_parity.py` executes **LIVE headless MATLAB R2026b** running Scripps Triton's `SPICE-Detector` (`TPWS1.mat`), Welch PSD + real HARP `.tf`, and 5th-order `butter(5, ...)` filters alongside **LIVE `scikit-maad 1.5.2`**, **LIVE Python `onnxruntime 1.32.0`**, **PAMGuard Java source equations**, and **ISO 18405 / PyPAM / Raven Pro** (full ledger in `docs/One_to_One_Cross_Tool_Proof.md`):
 
-![Figure 4.7 — All 19 Acoustic Detectors Cross-Validated (19/19 PASS) & Native Rust Runtime](../assets/validation_charts/fig7_all_19_detectors_validation.png)
+![Figure 4.7 — 1-to-1 Cross-Tool Differential Proof vs Live MATLAB R2026b Triton, PAMGuard, Raven/BirdNET, PyPAM & scikit-maad 1.5.2](../assets/validation_charts/fig8_one_to_one_cross_tool_proof.png)
+
+| Reference Tool | Tier | Dataset / Test Case | Measured 1-to-1 Parity | Status |
+| :--- | :---: | :--- | :--- | :---: |
+| **Scripps Triton `SPICE-Detector` (`TPWS1.mat`)** *(LIVE MATLAB R2026b)* | **Tier A** | DCLDE 2011 Bottlenose (192 kHz, 118 dBpp) | `428 vs 428` clicks (`TP=428, FP=0, FN=0, P=1.0000, R=1.0000, F1=1.0000`, Timing MAE `5.2 µs`, MPP MAE `0.0212 dB`, Peak Freq MAE `38.6 Hz`) | **PASS** |
+| **Scripps Triton `SPICE-Detector` (`TPWS1.mat`)** *(LIVE MATLAB R2026b)* | **Tier A** | 96 kHz Coastal SoundTrap Reef (10 s, 118 dBpp) | `121 vs 122` clicks (`TP=121, FP=1, FN=0, P=0.9918, R=1.0000, F1=0.9959`, Timing MAE `10.5 µs`, MPP MAE `0.2788 dB`, Peak Freq MAE `37.2 Hz`) | **PASS** |
+| **Scripps Triton Welch PSD + Real HARP `.tf`** *(LIVE MATLAB R2026b)* | **Tier A** | DCLDE 2013 + `646_110729_A_HARP.tf` (513 bins) | Uncal max err `1.354e-14 dB` (`3.67e-15 dB` RMS); HARP `.tf` max err `2.842e-14 dB` (`8.13e-15 dB` RMS) | **PASS** |
+| **Scripps Triton `butter(5, ...)` SOS** *(LIVE MATLAB R2026b)* | **Tier A** | Exact odd/even 5th-order BP (10-pole) & LP (5-pole) | BP5 max err `1.426e-12 dB`; LP5 max err `2.154e-13 dB` | **PASS** |
+| **PAMGuard Suite** *(Java Source + DCLDE 2011/2013)* | **Tier A/B** | DCLDE 2011/2013 + Calibrated Array/IPI/ROCCA | ROCCA 50/50 RF `100%` encounter acc; CTI ICI err `7.1e-15 ms`; Sperm IPI err `0.001 ms`; 2D TDOA err `2.8e-14 m` | **PASS** |
+| **Cornell Raven Pro & BirdNET** *(LIVE `onnxruntime 1.32.0`)* | **Tier A/B** | DCLDE 2013 + BirdNET 48 kHz + 6-Class ONNX | BLED + VAD real detections; Raven TSV `20/20` round-trip; 2D ZNCC `0.903`; ONNX 2D CNN max diff `5.960e-08` | **PASS** |
+| **PyPAM (ISO 18405 / MANTA) & `scikit-maad 1.5.2`** *(LIVE)* | **Tier A** | DCLDE 2013 + Real Forest WAV (`44.1 kHz`) | ISO 18405 `5.059e-12 dB`; 796 HMS bins; LIVE `maad` `ADI 2.223 vs 2.219`, `AEI 0.221 vs 0.226`, `ACI 306.9 vs 306.4` | **PASS** |
+
+### 4.6 All 19 Acoustic Detectors Cross-Validated — Results & Proof (19/19 PASS)
+
+Every single bioacoustic and marine PAM detector in Soniclet v1.0.0 is cross-validated via `scripts/validate_all_19_detectors.py` against real open-access recordings (DCLDE 2011/2013, BirdNET, 96 kHz Coastal Reef) and exact physical ground-truth benchmarks, and stored in `crates/soniclet-core/data/gold_standard_provenance.json` (`98/98` passing Rust workspace tests, including 64-bit RF64 `> 4.5 GB` offset arithmetic, 65 s `1.0 MiB` continuous disk-streaming playback, odd-order MATLAB `butter(5)` parity, and pure-Rust `TPWS1.mat` verification):
+
+![Figure 4.8 — All 19 Acoustic Detectors Cross-Validated (19/19 PASS) & Native Rust Runtime](../assets/validation_charts/fig7_all_19_detectors_validation.png)
 
 | # | Detector | Dataset / Ground Truth | Measured Validation Result | Runtime | Status |
 | :---: | :--- | :--- | :--- | ---: | :---: |
@@ -140,7 +156,7 @@ Every single bioacoustic and marine PAM detector in Soniclet v1.0.0 is cross-val
 | 18 | **Snapping-Shrimp Veto & Reef Ecology** | Real 96 kHz Coastal Reef (10 s) | `61` vetoed; `372 snaps/min`; `κ = 758.8` | `42.0 ms` | **PASS** |
 | 19 | **Stereo TDOA + 2D Localizer + ULA** | Calibrated `60.0°` + `(120m, 85m)` + 4-ULA | Bearing `60.0000°`; 2D err `2.8e-14 m`; ULA `60°` | `0.86 ms` | **PASS** |
 
-### 4.6 Coastal Reef Snapping-Shrimp Cavitation & Unbiased Median-Welch Verification
+### 4.7 Coastal Reef Snapping-Shrimp Cavitation & Unbiased Median-Welch Verification
 Evaluated on anonymized real 96 kHz SoundTrap coastal reef recordings (345 MB continuous 30-minute WAV deployments spanning dusk crepuscular transitions):
 - **Fast-Stride Mipmap Ingestion:** Opens 345 MB high-rate files in **`< 200 ms`** with zero UI blocking.
 - **2–200 kHz Cavitation Veto (Au & Banks 1998; Versluis et al. 2000):** LF `2–10 kHz` anchor + precursor-doublet gating rejects `≥ 85%` of snapping-shrimp cavitation impulses while preserving `≥ 90%` of `130 kHz` NBHF porpoise clicks.

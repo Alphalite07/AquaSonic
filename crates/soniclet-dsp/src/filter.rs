@@ -203,22 +203,67 @@ impl SecondOrderSection {
     }
 }
 
-/// Design a cascade of Butterworth Second-Order Sections via exact pre-warped Bilinear Transform.
-/// Stable even at extreme marine ratios (e.g., 10 Hz high-pass at 200,000 Hz sample rate).
+#[inline]
+fn c_add(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    (a.0 + b.0, a.1 + b.1)
+}
+#[inline]
+fn c_sub(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    (a.0 - b.0, a.1 - b.1)
+}
+#[inline]
+fn c_mul(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0)
+}
+#[inline]
+fn c_div(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let d = b.0 * b.0 + b.1 * b.1;
+    ((a.0 * b.0 + a.1 * b.1) / d, (a.1 * b.0 - a.0 * b.1) / d)
+}
+#[inline]
+fn c_sqrt(z: (f64, f64)) -> (f64, f64) {
+    let r = (z.0 * z.0 + z.1 * z.1).sqrt();
+    let re = ((r + z.0) * 0.5).max(0.0).sqrt();
+    let im_mag = ((r - z.0) * 0.5).max(0.0).sqrt();
+    (re, if z.1 < 0.0 { -im_mag } else { im_mag })
+}
+
+/// Evaluate magnitude response `|H(e^{j*omega})|` of an SOS cascade at digital radian frequency `omega`.
+pub fn sos_magnitude_at(sections: &[SecondOrderSection], omega: f64) -> f64 {
+    let ej1 = (omega.cos(), -omega.sin()); // e^{-j*w}
+    let ej2 = ((2.0 * omega).cos(), -(2.0 * omega).sin()); // e^{-j*2w}
+    let mut mag = 1.0;
+    for s in sections {
+        let num = c_add(
+            (s.b0, 0.0),
+            c_add((s.b1 * ej1.0, s.b1 * ej1.1), (s.b2 * ej2.0, s.b2 * ej2.1)),
+        );
+        let den = c_add(
+            (1.0, 0.0),
+            c_add((s.a1 * ej1.0, s.a1 * ej1.1), (s.a2 * ej2.0, s.a2 * ej2.1)),
+        );
+        let h = c_div(num, den);
+        mag *= (h.0 * h.0 + h.1 * h.1).sqrt();
+    }
+    mag
+}
+
+/// Design a cascade of Butterworth Second-Order Sections via exact pre-warped analog prototype
+/// Bilinear Transform — matching MATLAB `butter(N, Wn, type)` & SciPy `butter(..., output='sos')`
+/// for BOTH odd and even orders (e.g., 5th-order LP = 1 first-order + 2 biquads; 5th-order BP = 5 biquads).
 pub fn design_butterworth_sos(
     band: FilterBand,
     sample_rate: f64,
     order: usize,
 ) -> SonicResult<Vec<SecondOrderSection>> {
-    if !sample_rate.is_finite() || sample_rate <= 0.0 || order > 1_000 {
+    if !sample_rate.is_finite() || sample_rate <= 0.0 || order == 0 || order > 1_000 {
         return Err(SonicError::InvalidDspParam {
             param: "filter".into(),
-            reason: "sample_rate must be finite and > 0 and SOS order <= 1000".into(),
+            reason: "sample_rate must be finite and > 0 and SOS order in 1..=1000".into(),
         });
     }
     let nyq = sample_rate * 0.5;
-    let ord = order.max(2);
-    let even_ord = if ord.is_multiple_of(2) { ord } else { ord + 1 };
+    let ord = order;
 
     let design_lp_or_hp = |cutoff_hz: f64, highpass: bool| -> SonicResult<Vec<SecondOrderSection>> {
         if cutoff_hz <= 0.0 || cutoff_hz >= nyq {
@@ -229,11 +274,37 @@ pub fn design_butterworth_sos(
         }
         let k = (PI * cutoff_hz / sample_rate).tan();
         let k2 = k * k;
-        let num_sections = even_ord / 2;
-        let mut sections = Vec::with_capacity(num_sections);
+        let num_pairs = ord / 2;
+        let has_real = ord % 2 == 1;
+        let mut sections = Vec::with_capacity(num_pairs + usize::from(has_real));
 
-        for s in 0..num_sections {
-            let theta = PI * (2.0 * s as f64 + 1.0) / (2.0 * even_ord as f64);
+        if has_real {
+            // Exact first-order real pole section at p = -1
+            let norm = 1.0 + k;
+            let a1 = (k - 1.0) / norm;
+            if !highpass {
+                let b0 = k / norm;
+                sections.push(SecondOrderSection {
+                    b0,
+                    b1: b0,
+                    b2: 0.0,
+                    a1,
+                    a2: 0.0,
+                });
+            } else {
+                let b0 = 1.0 / norm;
+                sections.push(SecondOrderSection {
+                    b0,
+                    b1: -b0,
+                    b2: 0.0,
+                    a1,
+                    a2: 0.0,
+                });
+            }
+        }
+
+        for s in 0..num_pairs {
+            let theta = PI * (2.0 * s as f64 + 1.0) / (2.0 * ord as f64);
             let two_cos = 2.0 * theta.sin(); // -2*Re(p_k) for Butterworth prototype
             let norm = 1.0 + two_cos * k + k2;
             let a1 = 2.0 * (k2 - 1.0) / norm;
@@ -266,15 +337,91 @@ pub fn design_butterworth_sos(
         FilterBand::Lowpass { cutoff_hz } => design_lp_or_hp(cutoff_hz, false),
         FilterBand::Highpass { cutoff_hz } => design_lp_or_hp(cutoff_hz, true),
         FilterBand::Bandpass { low_hz, high_hz } => {
-            if low_hz >= high_hz {
+            if low_hz <= 0.0 || low_hz >= high_hz || high_hz >= nyq {
                 return Err(SonicError::InvalidDspParam {
                     param: "bandpass".into(),
-                    reason: "low_hz must be < high_hz".into(),
+                    reason: format!(
+                        "Bandpass [{}, {}] Hz must satisfy 0 < low < high < {} Hz",
+                        low_hz, high_hz, nyq
+                    ),
                 });
             }
-            let mut sos = design_lp_or_hp(low_hz, true)?;
-            sos.extend(design_lp_or_hp(high_hz, false)?);
-            Ok(sos)
+            // Exact analog LP -> BP transformation (MATLAB/SciPy `lp2bp_zpk` + `bilinear_zpk`):
+            // Produces EXACTLY `ord` second-order biquad sections (2*ord digital poles).
+            let w1 = 2.0 * (PI * low_hz / sample_rate).tan();
+            let w2 = 2.0 * (PI * high_hz / sample_rate).tan();
+            let bw = w2 - w1;
+            let w0_sq = w1 * w2;
+            let two = (2.0, 0.0);
+
+            let mut upper_z_poles: Vec<(f64, f64)> = Vec::with_capacity(ord);
+            let mut real_z_poles: Vec<f64> = Vec::new();
+
+            for k in 0..ord {
+                let angle = PI * (2.0 * k as f64 + ord as f64 + 1.0) / (2.0 * ord as f64);
+                let pk = (angle.cos(), angle.sin());
+                // Only process upper half-plane prototype poles (Im >= 0) + real pole (Im ~ 0)
+                if pk.1 < -1e-12 {
+                    continue;
+                }
+                let bp = (bw * pk.0, bw * pk.1);
+                let disc = c_sub(c_mul(bp, bp), (4.0 * w0_sq, 0.0));
+                let root = c_sqrt(disc);
+                let s1 = (0.5 * (bp.0 + root.0), 0.5 * (bp.1 + root.1));
+                let s2 = (0.5 * (bp.0 - root.0), 0.5 * (bp.1 - root.1));
+                for s in [s1, s2] {
+                    let z = c_div(c_add(two, s), c_sub(two, s));
+                    if pk.1.abs() <= 1e-12 {
+                        // Real prototype pole -> 1 conjugate pair (if Im(z) != 0) or 2 real poles
+                        if z.1 > 1e-12 {
+                            upper_z_poles.push(z);
+                        } else if z.1.abs() <= 1e-12 {
+                            real_z_poles.push(z.0);
+                        }
+                    } else {
+                        // Complex conjugate prototype pair -> each root s1, s2 has its conjugate twin
+                        upper_z_poles.push(z);
+                    }
+                }
+            }
+
+            let mut sections: Vec<SecondOrderSection> = Vec::with_capacity(ord);
+            for zp in upper_z_poles {
+                let a1 = -2.0 * zp.0;
+                let a2 = zp.0 * zp.0 + zp.1 * zp.1;
+                // Bandpass section has one zero at z = +1 and one zero at z = -1: (1 - z^-2)
+                sections.push(SecondOrderSection {
+                    b0: 1.0,
+                    b1: 0.0,
+                    b2: -1.0,
+                    a1,
+                    a2,
+                });
+            }
+            for [p0, p1] in real_z_poles.as_chunks::<2>().0 {
+                let a1 = -(p0 + p1);
+                let a2 = p0 * p1;
+                sections.push(SecondOrderSection {
+                    b0: 1.0,
+                    b1: 0.0,
+                    b2: -1.0,
+                    a1,
+                    a2,
+                });
+            }
+
+            // Normalize unity passband gain at exact geometric center frequency omega_0 = 2*atan(sqrt(w1*w2)/2)
+            let omega_c = 2.0 * (w0_sq.sqrt() * 0.5).atan();
+            let total_mag = sos_magnitude_at(&sections, omega_c);
+            if total_mag.is_finite() && total_mag > 1e-300 && !sections.is_empty() {
+                let per_sec = total_mag.powf(1.0 / sections.len() as f64);
+                for sec in &mut sections {
+                    sec.b0 /= per_sec;
+                    sec.b1 /= per_sec;
+                    sec.b2 /= per_sec;
+                }
+            }
+            Ok(sections)
         }
         FilterBand::Bandstop { low_hz, high_hz } => {
             // 2nd-order resonant notch centered at geometric mean
@@ -334,4 +481,47 @@ pub fn sosfiltfilt(sections: &[SecondOrderSection], x: &[f64]) -> Vec<f64> {
     buf.reverse();
 
     buf[pad..pad + n].to_vec()
+}
+
+#[cfg(test)]
+mod butter_order_tests {
+    use super::*;
+
+    #[test]
+    fn butterworth_5th_order_lp_and_bp_match_exact_3db_matlab_spec() {
+        let fs = 192_000.0;
+        // 5th-order LP at 150 Hz (Triton Airgun butter(5, 150/(fs/2), 'low')) = 1 first-order + 2 biquads
+        let lp5 = design_butterworth_sos(FilterBand::Lowpass { cutoff_hz: 150.0 }, 2_000.0, 5)
+            .expect("lp5");
+        assert_eq!(lp5.len(), 3, "5th-order LP must have 1 first-order + 2 biquads");
+        let dc_db = 20.0 * sos_magnitude_at(&lp5, 0.0).log10();
+        let fc_db = 20.0 * sos_magnitude_at(&lp5, 2.0 * PI * 150.0 / 2_000.0).log10();
+        assert!(dc_db.abs() < 1e-12, "LP5 DC gain must be 0 dB, got {dc_db}");
+        assert!(
+            (fc_db - (-3.0102999566)).abs() < 1e-6,
+            "LP5 -3 dB cutoff mismatch: {fc_db}"
+        );
+
+        // 5th-order BP [5000, 90000] Hz @ 192 kHz (Triton SPICE butter(5, [5k, 90k]/(fs/2), 'bandpass'))
+        let bp5 = design_butterworth_sos(
+            FilterBand::Bandpass {
+                low_hz: 5_000.0,
+                high_hz: 90_000.0,
+            },
+            fs,
+            5,
+        )
+        .expect("bp5");
+        assert_eq!(bp5.len(), 5, "5th-order BP must have exactly 5 biquads (10 poles)");
+        let lo_db = 20.0 * sos_magnitude_at(&bp5, 2.0 * PI * 5_000.0 / fs).log10();
+        let hi_db = 20.0 * sos_magnitude_at(&bp5, 2.0 * PI * 90_000.0 / fs).log10();
+        assert!(
+            (lo_db - (-3.0102999566)).abs() < 1e-6,
+            "BP5 low cutoff must be -3.0103 dB, got {lo_db}"
+        );
+        assert!(
+            (hi_db - (-3.0102999566)).abs() < 1e-6,
+            "BP5 high cutoff must be -3.0103 dB, got {hi_db}"
+        );
+    }
 }

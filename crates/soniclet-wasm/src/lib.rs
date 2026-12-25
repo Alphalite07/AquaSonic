@@ -337,6 +337,48 @@ impl SonicletWasmEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub fn get_playback_pcm_chunk(
+        &mut self,
+        channel: usize,
+        start_sec: f64,
+        span_sec: f64,
+        speed_factor: f64,
+        heterodyne: bool,
+        carrier_hz: f64,
+        filter_mode: String,
+        filter_low_hz: f64,
+        filter_high_hz: f64,
+        shrimp_veto: bool,
+        denoise_enabled: bool,
+        ab_bypass: bool,
+        volume: Option<f32>,
+        locked_dc: Option<f64>,
+        locked_peak: Option<f64>,
+    ) -> Result<Uint8Array, JsValue> {
+        let bytes = self
+            .inner
+            .get_playback_pcm_chunk(
+                channel,
+                start_sec,
+                span_sec,
+                speed_factor,
+                heterodyne,
+                carrier_hz,
+                filter_mode,
+                filter_low_hz,
+                filter_high_hz,
+                shrimp_veto,
+                denoise_enabled,
+                ab_bypass,
+                volume,
+                locked_dc,
+                locked_peak,
+            )
+            .map_err(|e| JsValue::from_str(&e))?;
+        Ok(Uint8Array::from(bytes.as_slice()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn run_detector_chunked(
         &mut self,
         method: String,
@@ -349,6 +391,7 @@ impl SonicletWasmEngine {
         shrimp_veto: bool,
         denoise_enabled: bool,
         full_file: bool,
+        params_json: Option<String>,
     ) -> Result<String, JsValue> {
         self.inner
             .run_detector_chunked(
@@ -362,8 +405,17 @@ impl SonicletWasmEngine {
                 shrimp_veto,
                 denoise_enabled,
                 full_file,
+                params_json,
             )
             .map_err(|e| JsValue::from_str(&e))
+    }
+
+    pub fn export_tpws_mat_bytes(&self) -> Result<Uint8Array, JsValue> {
+        let bytes = self
+            .inner
+            .export_tpws_mat_bytes()
+            .map_err(|e| JsValue::from_str(&e))?;
+        Ok(Uint8Array::from(bytes.as_slice()))
     }
 
     pub fn cancel_active_operation(&self) {

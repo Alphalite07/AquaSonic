@@ -33,3 +33,7 @@ serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 web-time.workspace = true
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

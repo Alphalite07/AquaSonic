@@ -427,6 +427,21 @@ interface WasmEngineHandle {
   export_selections_text: (format: string, selections_json: string) => string;
   get_telemetry: () => string;
   set_memory_budget: (budget_mb: number) => string;
+  run_detector_chunked: (
+    method: string,
+    channel: number,
+    start_sec: number,
+    span_sec: number,
+    low_hz: number,
+    high_hz: number,
+    snr_db: number,
+    shrimp_veto: boolean,
+    denoise_enabled: boolean,
+    full_file: boolean,
+  ) => string;
+  cancel_active_operation: () => void;
+  decimate_audio_wav_bytes: (channel: number, factor: number) => Uint8Array;
+  run_live_detector_smoke_test: () => string;
 }
 
 function mapReefEcology(r: RustReefSnapEcology): ReefSnapEcology {
@@ -445,6 +460,11 @@ function mapReefEcology(r: RustReefSnapEcology): ReefSnapEcology {
 
 export function mapDetectorMethodName(detectorLabel: string): string {
   const s = detectorLabel.toLowerCase();
+  if (s === 'xcorr_blue_bcall' || s.includes('blue_bcall') || s.includes('b-call')) return 'xcorr_blue_bcall';
+  if (s === 'xcorr_fish') return 'xcorr_fish';
+  if (s === 'click_template' || s.includes('matched-template') || s.includes('template_click')) return 'click_template';
+  if (s === 'cti' || s.includes('click_train') || s.includes('click train')) return 'cti';
+  if (s === 'chinese_whispers' || s.includes('whispers') || s === 'cw_cluster') return 'chinese_whispers';
   if (s === 'xcorr' || s.includes('xcorr') || s.includes('template')) return 'xcorr';
   if (s === 'beamformer' || s.includes('beamform') || s.includes('localize')) return 'beamformer';
   if (s.includes('reef') || s.includes('shrimp')) return 'reef_snap';
@@ -495,6 +515,7 @@ export class SonicBackend {
   public onError?: (source: string, message: string) => void;
 
   private wasmEngine: WasmEngineHandle | null = null;
+  private initPromise: Promise<void> | null = null;
   private audioCtx: AudioContext | null = null;
   private sourceNode: AudioBufferSourceNode | null = null;
   private gainNode: GainNode | null = null;
@@ -538,22 +559,30 @@ export class SonicBackend {
   }
 
   public async init(): Promise<void> {
-    if (this.isTauri) return;
-    try {
-      const wasmUrl = new URL('./wasm/soniclet_wasm.js', window.location.href).href;
-      const mod = await import(/* @vite-ignore */ wasmUrl);
-      if (mod && typeof mod.default === 'function') {
-        await mod.default();
-      }
-      if (mod && typeof mod.SonicletWasmEngine === 'function') {
-        this.wasmEngine = new mod.SonicletWasmEngine() as WasmEngineHandle;
-      } else {
-        throw new Error('SonicletWasmEngine export missing from soniclet_wasm.js');
-      }
-    } catch (err) {
-      this.wasmEngine = null;
-      this.reportError('WASM Init', err);
+    if (this.isTauri || this.wasmEngine) return;
+    if (this.initPromise) {
+      await this.initPromise;
+      return;
     }
+    this.initPromise = (async () => {
+      try {
+        const wasmUrl = new URL('./wasm/soniclet_wasm.js', window.location.href).href;
+        const mod = await import(/* @vite-ignore */ wasmUrl);
+        if (mod && typeof mod.default === 'function') {
+          await mod.default();
+        }
+        if (mod && typeof mod.SonicletWasmEngine === 'function') {
+          this.wasmEngine = new mod.SonicletWasmEngine() as WasmEngineHandle;
+        } else {
+          throw new Error('SonicletWasmEngine export missing from soniclet_wasm.js');
+        }
+      } catch (err) {
+        this.wasmEngine = null;
+        this.initPromise = null;
+        this.reportError('WASM Init', err);
+      }
+    })();
+    await this.initPromise;
   }
 
   private async invokeTauri<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -1124,16 +1153,20 @@ export class SonicBackend {
     tEnd: number,
     params: DspParams,
     snrDb = 6.0,
+    opts?: { lowHz?: number; highHz?: number; fullFile?: boolean },
   ): Promise<DetectorRunOutput> {
     const method = mapDetectorMethodName(detectorLabel);
     const spanSec = Math.max(0.1, tEnd - tStart);
     const nyq = (this.summary?.sampleRateHz ?? 48000) / 2;
-    const lowHz = Math.max(10, Math.min(nyq * 0.9, params.filterLowHz));
-    const highHz = Math.max(lowHz + 10, Math.min(nyq * 0.98, params.filterHighHz));
+    const reqLow = opts?.lowHz ?? params.filterLowHz;
+    const reqHigh = opts?.highHz ?? params.filterHighHz;
+    const lowHz = Math.max(1, Math.min(nyq * 0.94, reqLow));
+    const highHz = Math.max(lowHz + 5, Math.min(nyq * 0.99, reqHigh));
+    const fullFile = Boolean(opts?.fullFile);
 
     try {
       const raw = this.isTauri
-        ? await this.invokeTauri<string>('run_detector', {
+        ? await this.invokeTauri<string>('run_detector_chunked', {
             method,
             channel,
             startSec: tStart,
@@ -1143,8 +1176,9 @@ export class SonicBackend {
             snrDb,
             shrimpVeto: params.shrimpVetoEnabled,
             denoiseEnabled: params.denoiseEnabled,
+            fullFile,
           })
-        : this.requireWasm().run_detector(
+        : this.requireWasm().run_detector_chunked(
             method,
             channel,
             tStart,
@@ -1154,6 +1188,7 @@ export class SonicBackend {
             snrDb,
             params.shrimpVetoEnabled,
             params.denoiseEnabled,
+            fullFile,
           );
 
       const resp = JSON.parse(raw) as RustDetectorRunResponse;
@@ -1917,6 +1952,100 @@ export class SonicBackend {
     }
   }
 
+  public async cancelActiveOperation(): Promise<void> {
+    try {
+      if (this.isTauri) {
+        await this.invokeTauri('cancel_active_operation');
+      } else if (this.wasmEngine) {
+        this.wasmEngine.cancel_active_operation();
+      }
+    } catch (err) {
+      this.reportError('Cancel', err);
+    }
+  }
+
+  public async decimateAudioWav(channel: number, factor: number, outName?: string): Promise<void> {
+    try {
+      const raw = this.isTauri
+        ? await this.invokeTauri<ArrayBuffer | Uint8Array | number[]>('decimate_audio_wav_bytes', {
+            channel,
+            factor,
+          })
+        : this.requireWasm().decimate_audio_wav_bytes(channel, factor);
+      const bytes = new Uint8Array(toAlignedArrayBuffer(raw));
+      const base = (outName ?? this.summary?.name ?? 'audio').replace(/\.[^.]+$/, '');
+      this.downloadBinaryFile(`${base}_decim_${factor}x.wav`, bytes, 'audio/wav');
+    } catch (err) {
+      throw this.reportError('Decimate', err);
+    }
+  }
+
+  public async getProvenanceDetectorValidations(): Promise<DetectorValidationEntry[]> {
+    try {
+      await this.init();
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('get_provenance_json')
+        : this.requireWasm().get_provenance_json();
+      const parsed = JSON.parse(raw) as { detector_validations?: DetectorValidationEntry[] };
+      return Array.isArray(parsed.detector_validations) ? parsed.detector_validations : [];
+    } catch (err) {
+      this.reportError('DetectorValidations', err);
+      return [];
+    }
+  }
+
+  public async runLiveDetectorSmokeTest(): Promise<{
+    passed: number;
+    total: number;
+    elapsed_ms: number;
+    checks: Array<{ detector: string; passed: boolean; detail: string; ms: number }>;
+  }> {
+    try {
+      await this.init();
+      const raw = this.isTauri
+        ? await this.invokeTauri<string>('run_live_detector_smoke_test')
+        : this.requireWasm().run_live_detector_smoke_test();
+      return JSON.parse(raw);
+    } catch (err) {
+      throw this.reportError('DetectorSmokeTest', err);
+    }
+  }
+
+  public async openNativeFilesDialog(): Promise<string[]> {
+    if (!this.isTauri) return [];
+    try {
+      const dialog = await import('@tauri-apps/plugin-dialog');
+      const picked = await dialog.open({
+        multiple: true,
+        directory: false,
+        filters: [
+          {
+            name: 'Bioacoustic Audio',
+            extensions: ['wav', 'xwav', 'flac', 'ogg', 'mp3', 'm4a', 'aac', 'aiff', 'sud', 'hrp'],
+          },
+        ],
+      });
+      if (!picked) return [];
+      return Array.isArray(picked) ? picked : [picked];
+    } catch (err) {
+      this.reportError('OpenFilesDialog', err);
+      return [];
+    }
+  }
+
+  public async batchProcessNativeFiles(
+    paths: string[],
+    method: string,
+  ): Promise<Array<{ file: string; duration_sec: number; detections_count: number; summary: string; error?: string | null }>> {
+    if (!this.isTauri) return [];
+    try {
+      const raw = await this.invokeTauri<string>('batch_process_files', { paths, method });
+      return JSON.parse(raw);
+    } catch (err) {
+      throw this.reportError('BatchFiles', err);
+    }
+  }
+
   public downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8'): void {
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
@@ -1942,6 +2071,21 @@ export class SonicBackend {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+}
+
+export interface DetectorValidationEntry {
+  id: string;
+  index: number;
+  detector_name: string;
+  ecosystem_basis: string;
+  dataset_or_signal: string;
+  dataset_kind: string;
+  independent_reference: string;
+  measured_result: string;
+  pass_criterion: string;
+  proof_rationale: string;
+  runtime_ms: number;
+  passed: boolean;
 }
 
 export const sonicBackend = new SonicBackend();

@@ -11,7 +11,7 @@ use soniclet_detect::{
 };
 use soniclet_dsp::{
     compute_decidecade_bands, compute_ecoacoustic_indices, compute_ltsa_columns,
-    compute_selection_metrics, compute_spectrogram, compute_trihyb_hms_batch, compute_welch_psd,
+    compute_selection_metrics, compute_spectrogram, compute_trihyb_hms_batch,
     compute_welch_psd_with_mode, export_trihyb_csv, LtsaConfig, SpectrogramConfig, WelchAveraging,
     WindowKind,
 };
@@ -325,43 +325,71 @@ fn main() -> ExitCode {
     }
 }
 
-/// Read a whole channel (or up to `max_sec` seconds from start) through the bounded page cache.
-fn read_channel_samples(
-    src: &Arc<UniversalAudioSource>,
-    channel: usize,
-    max_sec: Option<f64>,
-) -> Result<Vec<f64>, String> {
-    let full_total = usize::try_from(src.meta.total_frames).map_err(|_| {
-        format!(
-            "'{}' has {} frames, too many to address on this platform",
-            src.meta.path.display(),
-            src.meta.total_frames
-        )
-    })?;
-    let total = match max_sec {
+const CLI_CHUNK_FRAMES: u64 = 1_500_000;
+
+/// Compute total frames to process honoring optional `--max-sec`.
+fn bounded_total_frames(src: &UniversalAudioSource, max_sec: Option<f64>) -> u64 {
+    match max_sec {
         Some(sec) if sec.is_finite() && sec > 0.0 => {
-            let cap = (sec * src.meta.sample_rate as f64).round() as usize;
-            cap.min(full_total)
+            let cap = (sec * src.meta.sample_rate as f64).round() as u64;
+            cap.min(src.meta.total_frames)
         }
-        _ => full_total,
-    };
-    if total > 250_000_000 {
-        eprintln!(
-            "[WARN] '{}' channel {} is {} frames (~{:.1} GB as f64); Phase 2 CLI loads it fully into RAM",
-            src.meta.path.display(),
-            channel,
-            total,
-            total as f64 * 8.0 / 1e9
-        );
+        _ => src.meta.total_frames,
     }
-    let engine = PagedAudioEngine::with_default_budgets(Arc::clone(src));
-    engine
-        .read_cached_window(channel, 0, total)
-        .map_err(|e| e.to_string())
 }
 
-fn read_all_samples(src: &Arc<UniversalAudioSource>, channel: usize) -> Result<Vec<f64>, String> {
-    read_channel_samples(src, channel, None)
+/// Stream a channel in O(1) constant RAM (`CLI_CHUNK_FRAMES` ~12 MB) and compute frame-weighted Welch PSD.
+fn compute_chunked_welch_psd(
+    src: &Arc<UniversalAudioSource>,
+    channel: usize,
+    total_frames: u64,
+    cfg: &SpectrogramConfig,
+    cal: &CalibrationMode,
+    welch_mode: WelchAveraging,
+) -> Result<(Vec<f64>, Vec<f64>), String> {
+    let fs = src.meta.sample_rate as f64;
+    let pager = PagedAudioEngine::with_default_budgets(Arc::clone(src));
+    if total_frames <= CLI_CHUNK_FRAMES {
+        let samples = pager
+            .read_cached_window(channel, 0, total_frames as usize)
+            .map_err(|e| e.to_string())?;
+        let w = compute_welch_psd_with_mode(&samples, fs, cfg, cal, src.meta.sample_repr, welch_mode)
+            .map_err(|e| e.to_string())?;
+        return Ok((w.freqs_hz, w.psd_db));
+    }
+    let mut freqs_hz: Vec<f64> = Vec::new();
+    let mut accum_lin: Vec<f64> = Vec::new();
+    let mut weight_sum = 0.0_f64;
+    let mut cursor = 0u64;
+    while cursor < total_frames {
+        let take = (total_frames - cursor).min(CLI_CHUNK_FRAMES) as usize;
+        if take < cfg.nfft.max(64) {
+            break;
+        }
+        let samples = pager
+            .read_cached_window(channel, cursor, take)
+            .map_err(|e| e.to_string())?;
+        let w = compute_welch_psd_with_mode(&samples, fs, cfg, cal, src.meta.sample_repr, welch_mode)
+            .map_err(|e| e.to_string())?;
+        if freqs_hz.is_empty() {
+            freqs_hz = w.freqs_hz;
+            accum_lin = vec![0.0; w.psd_db.len()];
+        }
+        let wt = take as f64;
+        for (acc, &db) in accum_lin.iter_mut().zip(w.psd_db.iter()) {
+            *acc += 10.0_f64.powf(db / 10.0) * wt;
+        }
+        weight_sum += wt;
+        cursor += take as u64;
+    }
+    if weight_sum <= 0.0 {
+        return Err("Audio file too short for Welch PSD".into());
+    }
+    let psd_db = accum_lin
+        .into_iter()
+        .map(|v| 10.0 * (v / weight_sum).max(1e-300).log10())
+        .collect();
+    Ok((freqs_hz, psd_db))
 }
 
 /// Refuse to overwrite the input file with an output/report.
@@ -525,21 +553,50 @@ fn cmd_ltsa(
             ref_sr = Some(sr);
         }
 
-        let samples = read_all_samples(&src, channel)?;
+        // Stream LTSA in tave-aligned bounded chunks (~1.5M frames = 12 MB f64) so 4-50 GB files run in O(1) RAM!
+        let frames_per_col = ((tave * sr as f64).round() as u64).max(nfft as u64);
+        let cols_per_chunk = (1_500_000u64 / frames_per_col).max(1);
+        let chunk_frames = (cols_per_chunk * frames_per_col) as usize;
+        let pager = PagedAudioEngine::with_default_budgets(Arc::clone(&src));
+        let mut cursor = 0u64;
+        let mut file_cols = 0usize;
+        let mut file_nfreq = nfft / 2 + 1;
 
-        let res = compute_ltsa_columns(
-            &samples,
-            sr as f64,
-            &LtsaConfig {
-                tave_sec: tave,
-                nfft,
-                window: WindowKind::TritonHanning,
-                detrend_mean: true,
-            },
-            &cal,
-            src.meta.sample_repr,
-        )
-        .map_err(|e| e.to_string())?;
+        while cursor < src.meta.total_frames {
+            let to_read = (chunk_frames as u64)
+                .min(src.meta.total_frames - cursor) as usize;
+            if to_read < nfft || (file_cols > 0 && (to_read as u64) < frames_per_col) {
+                break;
+            }
+            let chunk = pager
+                .read_cached_window(channel, cursor, to_read)
+                .map_err(|e| e.to_string())?;
+            if chunk.len() < nfft {
+                break;
+            }
+            let res = compute_ltsa_columns(
+                &chunk,
+                sr as f64,
+                &LtsaConfig {
+                    tave_sec: tave,
+                    nfft,
+                    window: WindowKind::TritonHanning,
+                    detrend_mean: true,
+                },
+                &cal,
+                src.meta.sample_repr,
+            )
+            .map_err(|e| e.to_string())?;
+            file_nfreq = res.nfreq;
+            file_cols += res.ntime;
+            for &db in &res.data_db_f32 {
+                all_i8.push(db.round().clamp(-127.0, 127.0) as i8);
+                all_f32.push(db);
+            }
+            cursor = cursor.saturating_add(chunk.len() as u64);
+        }
+        let res_ntime = file_cols;
+        let _ = file_nfreq;
 
         let dt = match src.meta.start_utc {
             Some(dt) => dt,
@@ -565,13 +622,11 @@ fn cmd_ltsa(
             second: dt.second() as u8,
             ticks_ms: (dt.timestamp_subsec_millis()).min(999) as u16,
             byte_loc: 0,
-            nave: u32::try_from(res.ntime)
+            nave: u32::try_from(res_ntime)
                 .map_err(|_| "LTSA column count exceeds u32".to_string())?,
             rfile_id: (idx + 1) as u32,
             filename: fname,
         });
-        all_i8.extend_from_slice(&res.data_db_i8);
-        all_f32.extend_from_slice(&res.data_db_f32);
     }
 
     let sr = ref_sr.ok_or("no audio files were processed")?;
@@ -661,8 +716,9 @@ fn cmd_metrics(
     }
     let cal = load_calibration(tf, medium)?;
     let src = Arc::new(UniversalAudioSource::open(file, log).map_err(|e| e.to_string())?);
-    let samples = read_channel_samples(&src, channel, max_sec)?;
+    let total_frames = bounded_total_frames(&src, max_sec);
     let fs = src.meta.sample_rate as f64;
+    let pager = PagedAudioEngine::with_default_budgets(Arc::clone(&src));
 
     let cfg = SpectrogramConfig {
         nfft,
@@ -671,35 +727,93 @@ fn cmd_metrics(
         detrend_mean: true,
         window_len: None,
     };
-    let metrics = compute_selection_metrics(&samples, fs, &cfg, &cal, src.meta.sample_repr)
-        .map_err(|e| e.to_string())?;
-    let welch = compute_welch_psd_with_mode(
-        &samples,
-        fs,
-        &cfg,
-        &cal,
-        src.meta.sample_repr,
-        welch_mode,
-    )
-    .map_err(|e| e.to_string())?;
-    let df = if welch.freqs_hz.len() > 1 {
-        welch.freqs_hz[1] - welch.freqs_hz[0]
+    let (welch_freqs_hz, welch_psd_db) =
+        compute_chunked_welch_psd(&src, channel, total_frames, &cfg, &cal, welch_mode)?;
+    let df = if welch_freqs_hz.len() > 1 {
+        welch_freqs_hz[1] - welch_freqs_hz[0]
     } else {
         1.0
     };
     let welch_integrated_spl_db = 10.0
-        * (welch
-            .psd_db
+        * (welch_psd_db
             .iter()
             .map(|&db| 10.0_f64.powf(db / 10.0))
             .sum::<f64>()
             * df)
             .max(1e-300)
             .log10();
-    let decidecades = compute_decidecade_bands(&welch.freqs_hz, &welch.psd_db);
-    let spec = compute_spectrogram(&samples, fs, &cfg, &cal, src.meta.sample_repr)
-        .map_err(|e| e.to_string())?;
-    let eco = compute_ecoacoustic_indices(&spec, (1000.0, 2000.0), (2000.0, 8000.0), -50.0, 10);
+    let decidecades = compute_decidecade_bands(&welch_freqs_hz, &welch_psd_db);
+
+    // Bounded O(1) RAM chunked metrics & ecoacoustic summary (exact single-pass for <=1.5M frames)
+    let (metrics, eco) = if total_frames <= CLI_CHUNK_FRAMES {
+        let samples = pager
+            .read_cached_window(channel, 0, total_frames as usize)
+            .map_err(|e| e.to_string())?;
+        let m = compute_selection_metrics(&samples, fs, &cfg, &cal, src.meta.sample_repr)
+            .map_err(|e| e.to_string())?;
+        let spec = compute_spectrogram(&samples, fs, &cfg, &cal, src.meta.sample_repr)
+            .map_err(|e| e.to_string())?;
+        let e = compute_ecoacoustic_indices(&spec, (1000.0, 2000.0), (2000.0, 8000.0), -50.0, 10);
+        (m, e)
+    } else {
+        let mut cursor = 0u64;
+        let mut first_metrics = None;
+        let mut rms_lin_sum = 0.0_f64;
+        let mut peak_db = f64::NEG_INFINITY;
+        let mut pk_pk_db = f64::NEG_INFINITY;
+        let mut kurt_sum = 0.0_f64;
+        let mut aci_sum = 0.0_f64;
+        let mut adi_sum = 0.0_f64;
+        let mut aei_sum = 0.0_f64;
+        let mut bi_sum = 0.0_f64;
+        let mut ndsi_sum = 0.0_f64;
+        let mut n_chunks = 0.0_f64;
+        let mut total_dur = 0.0_f64;
+        while cursor < total_frames {
+            let take = (total_frames - cursor).min(CLI_CHUNK_FRAMES) as usize;
+            if take < cfg.nfft.max(64) {
+                break;
+            }
+            let samples = pager
+                .read_cached_window(channel, cursor, take)
+                .map_err(|e| e.to_string())?;
+            let m = compute_selection_metrics(&samples, fs, &cfg, &cal, src.meta.sample_repr)
+                .map_err(|e| e.to_string())?;
+            let spec = compute_spectrogram(&samples, fs, &cfg, &cal, src.meta.sample_repr)
+                .map_err(|e| e.to_string())?;
+            let e = compute_ecoacoustic_indices(&spec, (1000.0, 2000.0), (2000.0, 8000.0), -50.0, 10);
+            rms_lin_sum += 10.0_f64.powf(m.spl_rms_db / 10.0) * m.duration_sec;
+            peak_db = peak_db.max(m.spl_peak_db);
+            pk_pk_db = pk_pk_db.max(m.spl_pk_pk_db);
+            kurt_sum += m.excess_kurtosis_2_20khz;
+            aci_sum += e.aci;
+            adi_sum += e.adi;
+            aei_sum += e.aei;
+            bi_sum += e.bi;
+            ndsi_sum += e.ndsi;
+            total_dur += m.duration_sec;
+            n_chunks += 1.0;
+            if first_metrics.is_none() {
+                first_metrics = Some(m);
+            }
+            cursor += take as u64;
+        }
+        let mut agg = first_metrics.ok_or_else(|| "Audio too short for metrics".to_string())?;
+        agg.duration_sec = total_dur;
+        agg.spl_rms_db = 10.0 * (rms_lin_sum / total_dur.max(1e-9)).max(1e-300).log10();
+        agg.spl_peak_db = peak_db;
+        agg.spl_pk_pk_db = pk_pk_db;
+        agg.sel_db = agg.spl_rms_db + 10.0 * total_dur.max(1e-9).log10();
+        agg.excess_kurtosis_2_20khz = kurt_sum / n_chunks.max(1.0);
+        let eco_avg = soniclet_dsp::EcoacousticIndices {
+            aci: aci_sum / n_chunks.max(1.0),
+            adi: adi_sum / n_chunks.max(1.0),
+            aei: aei_sum / n_chunks.max(1.0),
+            bi: bi_sum / n_chunks.max(1.0),
+            ndsi: ndsi_sum / n_chunks.max(1.0),
+        };
+        (agg, eco_avg)
+    };
 
     let unit_label = cal.psd_unit_label(src.meta.sample_repr);
     let welch_mode_label = match welch_mode {
@@ -822,7 +936,8 @@ fn cmd_detect(
         ensure_output_not_input(file, out)?;
     }
     let src = Arc::new(UniversalAudioSource::open(file, log).map_err(|e| e.to_string())?);
-    let samples = read_channel_samples(&src, channel, max_sec)?;
+    let total_frames = bounded_total_frames(&src, max_sec);
+    let pager = PagedAudioEngine::with_default_budgets(Arc::clone(&src));
     let fs = src.meta.sample_rate as f64;
     let cal = CalibrationMode::Uncalibrated;
 
@@ -831,17 +946,50 @@ fn cmd_detect(
             dt.hour() as f64 + dt.minute() as f64 / 60.0 + dt.second() as f64 / 3600.0
         });
         let win_sec = background_window_sec.unwrap_or(10.0);
-        let eco = compute_reef_snap_ecology(
-            &samples,
-            fs,
-            start_utc_hour,
-            win_sec,
-            &VetoConfig::default(),
-        );
+        let mut cursor = 0u64;
+        let mut all_ts = Vec::new();
+        let mut all_rates = Vec::new();
+        let mut spl_lin_sum = 0.0_f64;
+        let mut kurt_sum = 0.0_f64;
+        let mut chunks = 0.0_f64;
+        let mut last_eco: Option<soniclet_detect::ReefSnapEcology> = None;
+        while cursor < total_frames {
+            let take = (total_frames - cursor).min(CLI_CHUNK_FRAMES) as usize;
+            if take < 512 {
+                break;
+            }
+            let chunk_offset = cursor as f64 / fs;
+            let chunk_utc = start_utc_hour.map(|h| (h + chunk_offset / 3600.0) % 24.0);
+            let samples = pager
+                .read_cached_window(channel, cursor, take)
+                .map_err(|e| e.to_string())?;
+            let e = compute_reef_snap_ecology(&samples, fs, chunk_utc, win_sec, &VetoConfig::default());
+            for (&t, &r) in e.timestamps_sec.iter().zip(e.snaps_per_min_series.iter()) {
+                all_ts.push(t + chunk_offset);
+                all_rates.push(r);
+            }
+            spl_lin_sum += 10.0_f64.powf(e.reef_spl_2_20khz_db / 10.0);
+            kurt_sum += e.excess_kurtosis_2_20khz;
+            chunks += 1.0;
+            last_eco = Some(e);
+            cursor += take as u64;
+        }
+        let mut eco = last_eco.ok_or_else(|| "Audio too short for reef snap ecology".to_string())?;
+        if chunks > 1.0 {
+            eco.mean_snaps_per_min = if all_rates.is_empty() {
+                0.0
+            } else {
+                all_rates.iter().sum::<f64>() / all_rates.len() as f64
+            };
+            eco.reef_spl_2_20khz_db = 10.0 * (spl_lin_sum / chunks).max(1e-300).log10();
+            eco.excess_kurtosis_2_20khz = kurt_sum / chunks;
+            eco.timestamps_sec = all_ts;
+            eco.snaps_per_min_series = all_rates;
+        }
         println!("=== Soniclet Reef Snap Ecology ({}) ===", file.display());
         println!(
             "Analyzed Duration:          {:.2} s ({} windows @ {:.1} s)",
-            samples.len() as f64 / fs,
+            total_frames as f64 / fs,
             eco.timestamps_sec.len(),
             win_sec
         );
@@ -887,84 +1035,114 @@ fn cmd_detect(
         return Ok(());
     }
 
-    let events = match mode {
-        DetectMode::Bled => {
-            let spec = compute_spectrogram(
+    let overlap_frames = ((2.0 * fs) as u64).min(CLI_CHUNK_FRAMES / 4);
+    let step_frames = CLI_CHUNK_FRAMES.saturating_sub(overlap_frames).max(1);
+    let mut cursor = 0u64;
+    let mut events: Vec<soniclet_detect::DetectionEvent> = Vec::new();
+    while cursor < total_frames {
+        let take = (total_frames - cursor).min(CLI_CHUNK_FRAMES) as usize;
+        if take < 512 {
+            break;
+        }
+        let t_off = cursor as f64 / fs;
+        let samples = pager
+            .read_cached_window(channel, cursor, take)
+            .map_err(|e| e.to_string())?;
+        let chunk_events = match mode {
+            DetectMode::Bled => {
+                let spec = compute_spectrogram(
+                    &samples,
+                    fs,
+                    &SpectrogramConfig::default(),
+                    &cal,
+                    src.meta.sample_repr,
+                )
+                .map_err(|e| e.to_string())?;
+                run_bled(
+                    &spec,
+                    &BledConfig {
+                        low_freq_hz: low_hz,
+                        high_freq_hz: high_hz,
+                        snr_threshold_db: snr_db,
+                        background_window_sec: background_window_sec
+                            .unwrap_or_else(|| BledConfig::default().background_window_sec),
+                        min_duration_sec: min_duration_sec
+                            .unwrap_or_else(|| BledConfig::default().min_duration_sec),
+                        ..Default::default()
+                    },
+                )
+            }
+            DetectMode::Click => {
+                let clicks = run_spice_click_detector(
+                    &samples,
+                    fs,
+                    &SpiceClickConfig {
+                        low_freq_hz: low_hz,
+                        high_freq_hz: high_hz,
+                        tkeo_mad_multiplier: snr_db,
+                        ..Default::default()
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+                clicks.into_iter().map(|c| c.event).collect()
+            }
+            DetectMode::Ship => {
+                let ltsa = compute_ltsa_columns(
+                    &samples,
+                    fs,
+                    &LtsaConfig {
+                        tave_sec: 5.0,
+                        nfft: 1024,
+                        window: WindowKind::TritonHanning,
+                        detrend_mean: true,
+                    },
+                    &cal,
+                    src.meta.sample_repr,
+                )
+                .map_err(|e| e.to_string())?;
+                run_ship_detector(
+                    &ltsa,
+                    &ShipDetectorConfig {
+                        low_freq_hz: low_hz,
+                        high_freq_hz: high_hz,
+                        snr_threshold_db: snr_db,
+                        background_window_sec: background_window_sec
+                            .unwrap_or_else(|| ShipDetectorConfig::default().background_window_sec),
+                        min_duration_sec: min_duration_sec
+                            .unwrap_or_else(|| ShipDetectorConfig::default().min_duration_sec),
+                        ..Default::default()
+                    },
+                )
+            }
+            DetectMode::Vad => run_vad_segmenter(
                 &samples,
                 fs,
-                &SpectrogramConfig::default(),
-                &cal,
-                src.meta.sample_repr,
-            )
-            .map_err(|e| e.to_string())?;
-            run_bled(
-                &spec,
-                &BledConfig {
-                    low_freq_hz: low_hz,
-                    high_freq_hz: high_hz,
-                    snr_threshold_db: snr_db,
-                    background_window_sec: background_window_sec
-                        .unwrap_or_else(|| BledConfig::default().background_window_sec),
+                &VadConfig {
+                    threshold_db: snr_db,
                     min_duration_sec: min_duration_sec
-                        .unwrap_or_else(|| BledConfig::default().min_duration_sec),
+                        .unwrap_or_else(|| VadConfig::default().min_duration_sec),
                     ..Default::default()
                 },
-            )
+            ),
+            DetectMode::ReefSnap => Vec::new(),
+        };
+        for mut ev in chunk_events {
+            ev.start_sec += t_off;
+            ev.end_sec += t_off;
+            let is_dup = events.iter().rev().take(32).any(|p| {
+                p.label == ev.label
+                    && (p.start_sec - ev.start_sec).abs() < 0.15
+                    && (p.end_sec - ev.end_sec).abs() < 0.25
+            });
+            if !is_dup {
+                events.push(ev);
+            }
         }
-        DetectMode::Click => {
-            let clicks = run_spice_click_detector(
-                &samples,
-                fs,
-                &SpiceClickConfig {
-                    low_freq_hz: low_hz,
-                    high_freq_hz: high_hz,
-                    tkeo_mad_multiplier: snr_db,
-                    ..Default::default()
-                },
-            )
-            .map_err(|e| e.to_string())?;
-            clicks.into_iter().map(|c| c.event).collect()
+        if cursor + take as u64 >= total_frames {
+            break;
         }
-        DetectMode::Ship => {
-            let ltsa = compute_ltsa_columns(
-                &samples,
-                fs,
-                &LtsaConfig {
-                    tave_sec: 5.0,
-                    nfft: 1024,
-                    window: WindowKind::TritonHanning,
-                    detrend_mean: true,
-                },
-                &cal,
-                src.meta.sample_repr,
-            )
-            .map_err(|e| e.to_string())?;
-            run_ship_detector(
-                &ltsa,
-                &ShipDetectorConfig {
-                    low_freq_hz: low_hz,
-                    high_freq_hz: high_hz,
-                    snr_threshold_db: snr_db,
-                    background_window_sec: background_window_sec
-                        .unwrap_or_else(|| ShipDetectorConfig::default().background_window_sec),
-                    min_duration_sec: min_duration_sec
-                        .unwrap_or_else(|| ShipDetectorConfig::default().min_duration_sec),
-                    ..Default::default()
-                },
-            )
-        }
-        DetectMode::Vad => run_vad_segmenter(
-            &samples,
-            fs,
-            &VadConfig {
-                threshold_db: snr_db,
-                min_duration_sec: min_duration_sec
-                    .unwrap_or_else(|| VadConfig::default().min_duration_sec),
-                ..Default::default()
-            },
-        ),
-        DetectMode::ReefSnap => unreachable!("handled above"),
-    };
+        cursor += step_frames;
+    }
 
     let channel_1based =
         u16::try_from(channel + 1).map_err(|_| format!("channel {} is too large", channel))?;
@@ -1184,20 +1362,19 @@ fn cmd_trihyb(
     for path in &files {
         ensure_output_not_input(path, output)?;
         let src = Arc::new(UniversalAudioSource::open(path, log).map_err(|e| e.to_string())?);
-        let samples = read_all_samples(&src, channel)?;
-        let welch = compute_welch_psd(
-            &samples,
-            src.meta.sample_rate as f64,
+        let (freqs_hz, psd_db) = compute_chunked_welch_psd(
+            &src,
+            channel,
+            src.meta.total_frames,
             &cfg,
             &cal,
-            src.meta.sample_repr,
-        )
-        .map_err(|e| e.to_string())?;
+            WelchAveraging::Mean,
+        )?;
         let label = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        labeled.push((label, welch.freqs_hz, welch.psd_db));
+        labeled.push((label, freqs_hz, psd_db));
     }
     let rows = compute_trihyb_hms_batch(&labeled);
     export_trihyb_csv(&rows, output).map_err(|e| e.to_string())?;
@@ -1222,30 +1399,77 @@ fn cmd_clips(
     log: &DiagnosticLog,
 ) -> Result<(), String> {
     let src = Arc::new(UniversalAudioSource::open(file, log).map_err(|e| e.to_string())?);
-    let samples = read_all_samples(&src, channel)?;
+    let pager = PagedAudioEngine::with_default_budgets(Arc::clone(&src));
     let fs = src.meta.sample_rate as f64;
-    let spec = compute_spectrogram(
-        &samples,
-        fs,
-        &SpectrogramConfig::default(),
-        &CalibrationMode::Uncalibrated,
-        src.meta.sample_repr,
-    )
-    .map_err(|e| e.to_string())?;
-    let events = run_bled(
-        &spec,
-        &BledConfig {
-            low_freq_hz: low_hz,
-            high_freq_hz: high_hz,
-            snr_threshold_db: snr_db,
-            ..Default::default()
-        },
-    );
-    let written = export_detection_clips(&samples, fs, &events, out_dir, pad_sec)
+    let total_frames = src.meta.total_frames;
+    let overlap_frames = ((2.0 * fs) as u64).min(CLI_CHUNK_FRAMES / 4);
+    let step_frames = CLI_CHUNK_FRAMES.saturating_sub(overlap_frames).max(1);
+    let mut cursor = 0u64;
+    let mut events: Vec<soniclet_detect::DetectionEvent> = Vec::new();
+    while cursor < total_frames {
+        let take = (total_frames - cursor).min(CLI_CHUNK_FRAMES) as usize;
+        if take < 512 {
+            break;
+        }
+        let t_off = cursor as f64 / fs;
+        let samples = pager
+            .read_cached_window(channel, cursor, take)
+            .map_err(|e| e.to_string())?;
+        let spec = compute_spectrogram(
+            &samples,
+            fs,
+            &SpectrogramConfig::default(),
+            &CalibrationMode::Uncalibrated,
+            src.meta.sample_repr,
+        )
         .map_err(|e| e.to_string())?;
+        for mut ev in run_bled(
+            &spec,
+            &BledConfig {
+                low_freq_hz: low_hz,
+                high_freq_hz: high_hz,
+                snr_threshold_db: snr_db,
+                ..Default::default()
+            },
+        ) {
+            ev.start_sec += t_off;
+            ev.end_sec += t_off;
+            let is_dup = events.iter().rev().take(32).any(|p| {
+                p.label == ev.label
+                    && (p.start_sec - ev.start_sec).abs() < 0.15
+                    && (p.end_sec - ev.end_sec).abs() < 0.25
+            });
+            if !is_dup {
+                events.push(ev);
+            }
+        }
+        if cursor + take as u64 >= total_frames {
+            break;
+        }
+        cursor += step_frames;
+    }
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("could not create '{}': {}", out_dir.display(), e))?;
+    let mut written_count = 0usize;
+    for (idx, ev) in events.iter().enumerate() {
+        let s_sec = (ev.start_sec - pad_sec).max(0.0);
+        let e_sec = (ev.end_sec + pad_sec).min(src.meta.duration_sec);
+        let s_frame = (s_sec * fs).floor() as u64;
+        let count = (((e_sec - s_sec).max(0.05) * fs).ceil() as usize).min(CLI_CHUNK_FRAMES as usize);
+        let clip_samples = pager
+            .read_cached_window(channel, s_frame, count)
+            .map_err(|e| e.to_string())?;
+        let mut local_ev = ev.clone();
+        local_ev.start_sec = (ev.start_sec - s_sec).max(0.0);
+        local_ev.end_sec = (ev.end_sec - s_sec).max(local_ev.start_sec + 0.01);
+        local_ev.label = format!("{}_{:04}", ev.label, idx + 1);
+        let w = export_detection_clips(&clip_samples, fs, &[local_ev], out_dir, 0.0)
+            .map_err(|e| e.to_string())?;
+        written_count += w.len();
+    }
     println!(
         "Exported {} WAV detection clip(s) -> {}",
-        written.len(),
+        written_count,
         out_dir.display()
     );
     Ok(())

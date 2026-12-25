@@ -33,6 +33,15 @@ impl WavHeader {
     pub fn bytes_per_sample(&self) -> usize {
         (self.bits_per_sample as usize).div_ceil(8)
     }
+
+    /// Compute exact 64-bit byte offset for `frame_index` inside the WAV/RF64 file using checked
+    /// `u64` arithmetic so files > 4 GiB (e.g. 4.5–50 GB RF64/XWAV) never suffer `u32` truncation.
+    pub fn frame_byte_offset(&self, frame_index: u64) -> Option<u64> {
+        let frame_bytes = (self.block_align as u64)
+            .max((self.num_channels as u64).checked_mul(self.bytes_per_sample() as u64)?);
+        let rel = frame_index.checked_mul(frame_bytes)?;
+        self.data_offset.checked_add(rel)
+    }
 }
 
 /// One 32-byte raw-file entry inside a Scripps HARP `harp` subchunk.
@@ -335,7 +344,16 @@ pub fn parse_wav_or_xwav(path: &Path, log: &DiagnosticLog) -> SonicResult<XwavHe
             source,
         })?
         .len();
+    parse_wav_or_xwav_from_reader(&mut f, path, file_len, log)
+}
 
+/// Reader-generic WAV / RF64 (>4 GB) / XWAV header parser (enables 64-bit >4.5 GB header testing in RAM).
+pub fn parse_wav_or_xwav_from_reader<R: Read + Seek>(
+    f: &mut R,
+    path: &Path,
+    file_len: u64,
+    log: &DiagnosticLog,
+) -> SonicResult<XwavHeader> {
     let mut top = [0u8; 12];
     f.read_exact(&mut top).map_err(|_| SonicError::HeaderParse {
         path: path.to_path_buf(),
@@ -714,4 +732,72 @@ fn write_padded_ascii<W: Write>(w: &mut W, s: &str, len: usize) -> std::io::Resu
         w.write_u8(b' ')?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod rf64_64bit_tests {
+    use super::*;
+
+    #[test]
+    fn rf64_ds64_exceeding_4_5_gb_preserves_64bit_offsets_without_truncation() {
+        // Synthesize an RF64 header declaring a 5.0 GB (5_000_000_000 B) 96 kHz 16-bit mono payload
+        // purely in memory — verifies 64-bit ds64 parsing & >4.5 GB frame-to-byte arithmetic cleanly.
+        let declared_data_bytes: u64 = 5_000_000_000; // > 4.65 GiB (> u32::MAX)
+        let declared_riff_bytes: u64 = declared_data_bytes + 80;
+        let sample_rate: u32 = 96_000;
+        let block_align: u16 = 2;
+
+        let mut hdr = Vec::new();
+        hdr.extend_from_slice(b"RF64");
+        hdr.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        hdr.extend_from_slice(b"WAVE");
+
+        // ds64 chunk (28 bytes body)
+        hdr.extend_from_slice(b"ds64");
+        hdr.extend_from_slice(&28u32.to_le_bytes());
+        hdr.extend_from_slice(&declared_riff_bytes.to_le_bytes());
+        hdr.extend_from_slice(&declared_data_bytes.to_le_bytes());
+        hdr.extend_from_slice(&(declared_data_bytes / block_align as u64).to_le_bytes());
+        hdr.extend_from_slice(&0u32.to_le_bytes()); // tableLength = 0
+
+        // fmt chunk (16 bytes body)
+        hdr.extend_from_slice(b"fmt ");
+        hdr.extend_from_slice(&16u32.to_le_bytes());
+        hdr.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        hdr.extend_from_slice(&1u16.to_le_bytes()); // mono
+        hdr.extend_from_slice(&sample_rate.to_le_bytes());
+        hdr.extend_from_slice(&(sample_rate * block_align as u32).to_le_bytes());
+        hdr.extend_from_slice(&block_align.to_le_bytes());
+        hdr.extend_from_slice(&16u16.to_le_bytes());
+
+        // data chunk header with RF64 0xFFFF_FFFF sentinel
+        hdr.extend_from_slice(b"data");
+        hdr.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        let data_offset = hdr.len() as u64;
+
+        // Parse against synthetic reader whose declared file_len covers full 5.0 GB
+        let mut cur = Cursor::new(hdr.as_slice());
+        let log = DiagnosticLog::new();
+        let parsed = parse_wav_or_xwav_from_reader(
+            &mut cur,
+            Path::new("synthetic_5gb.rf64"),
+            data_offset + declared_data_bytes,
+            &log,
+        )
+        .expect("RF64 >4.5 GB header must parse cleanly");
+
+        assert!(parsed.wav.is_rf64);
+        assert_eq!(parsed.wav.data_offset, data_offset);
+        assert_eq!(parsed.wav.data_size, declared_data_bytes);
+        assert_eq!(parsed.wav.total_frames, 2_500_000_000u64);
+
+        // Seek past 4.5 GB (frame 2_300_000_000 -> byte offset 4_600_000_000 + data_offset > u32::MAX)
+        let frame_past_4_5gb: u64 = 2_300_000_000;
+        let byte_off = parsed
+            .wav
+            .frame_byte_offset(frame_past_4_5gb)
+            .expect("64-bit frame offset must not overflow");
+        assert_eq!(byte_off, data_offset + frame_past_4_5gb * 2);
+        assert!(byte_off > u32::MAX as u64);
+    }
 }

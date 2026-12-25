@@ -44,7 +44,7 @@ export const ClickQaView: React.FC<ClickQaViewProps> = ({
   onPushSelections,
   onLog,
 }) => {
-  const [preset, setPreset] = useState<'click_classifier' | 'beaked' | 'nbhf'>('click_classifier');
+  const [preset, setPreset] = useState<'click_classifier' | 'beaked' | 'nbhf' | 'click_template'>('click_classifier');
   const [clicks, setClicks] = useState<ClickQaItem[]>([]);
   const [undoClicks, setUndoClicks] = useState<ClickQaItem[][]>([]);
   const [freqsKhz, setFreqsKhz] = useState<number[]>([]);
@@ -61,24 +61,38 @@ export const ClickQaView: React.FC<ClickQaViewProps> = ({
     if (!summary) return;
     setLoading(true);
     try {
-      const span = Math.min(summary.durationSec, 30.0);
-      const [clkRes, ipiRes, brgRes] = await Promise.all([
-        sonicBackend.runDetectorsAsync(preset, channel, 0, span, params, 5.0),
-        sonicBackend.runDetectorsAsync('sperm_ipi', channel, 0, span, params, 5.0),
-        summary.channels >= 2
-          ? sonicBackend.runDetectorsAsync('bearing', channel, 0, span, params, 5.0)
-          : Promise.resolve(null),
-      ]);
+      // Bounded 15 s window & sequential execution to keep O(1) RAM & avoid concurrent spikes
+      const span = Math.min(summary.durationSec, 15.0);
+      const nyq = summary.sampleRateHz * 0.5;
+      const band =
+        preset === 'nbhf'
+          ? { lowHz: 100_000, highHz: Math.min(nyq * 0.98, 160_000) }
+          : preset === 'beaked'
+            ? { lowHz: 20_000, highHz: Math.min(nyq * 0.98, 60_000) }
+            : { lowHz: Math.min(nyq * 0.25, 10_000), highHz: Math.min(nyq * 0.98, 90_000) };
+      const clkRes = await sonicBackend.runDetectorsAsync(preset, channel, 0, span, params, 5.0, band);
       setClicks(clkRes.clicks);
       setUndoClicks([]);
       setBulkIds(new Set());
       setSelectedClickId(clkRes.clicks[0]?.id ?? null);
       setFreqsKhz(clkRes.clickFreqsKhz);
       setVetoedShrimp(clkRes.vetoedShrimpCount);
-      setSpermIpi(ipiRes.spermIpi);
-      setBearings(brgRes?.bearings ?? []);
-      setLoc2d(brgRes?.localization2d ?? null);
       onLog?.(clkRes.summary);
+
+      const ipiRes = await sonicBackend.runDetectorsAsync('sperm_ipi', channel, 0, span, params, 5.0, {
+        lowHz: Math.min(nyq * 0.2, 2000),
+        highHz: Math.min(nyq * 0.95, 16_000),
+      });
+      setSpermIpi(ipiRes.spermIpi);
+
+      if (summary.channels >= 2) {
+        const brgRes = await sonicBackend.runDetectorsAsync('bearing', channel, 0, span, params, 5.0);
+        setBearings(brgRes.bearings);
+        setLoc2d(brgRes.localization2d);
+      } else {
+        setBearings([]);
+        setLoc2d(null);
+      }
     } catch (err) {
       onLog?.(`Click QA analysis failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -209,6 +223,7 @@ export const ClickQaView: React.FC<ClickQaViewProps> = ({
             <option value="click_classifier">Delphinid Classifier</option>
             <option value="beaked">Beaked Whale Sweep</option>
             <option value="nbhf">NBHF Porpoise / Kogia</option>
+            <option value="click_template">Matched-Template Click</option>
           </select>
           <button
             type="button"

@@ -12,7 +12,7 @@ pub struct PeakBucket {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct MipmapLevel {
-    stride_frames: usize,
+    stride_frames: u64,
     buckets: Vec<PeakBucket>,
 }
 
@@ -36,15 +36,15 @@ impl WaveformMipmap {
 
         if total > 15_000_000 {
             let n_buckets = 2048usize;
-            let stride = ((total / n_buckets as u64).max(256)) as usize;
-            let sample_win = 1024usize.min(stride);
+            let stride: u64 = (total / n_buckets as u64).max(256);
+            let sample_win = 1024usize.min(stride.min(usize::MAX as u64) as usize);
             let mut buckets = Vec::with_capacity(n_buckets);
             for b in 0..n_buckets {
-                let start = (b as u64) * (stride as u64);
+                let start = (b as u64).saturating_mul(stride);
                 if start >= total {
                     break;
                 }
-                let cnt = sample_win.min((total - start) as usize);
+                let cnt = sample_win.min((total - start).min(usize::MAX as u64) as usize);
                 let page = src.read_channel_page(channel, start, cnt)?;
                 if page.is_empty() {
                     break;

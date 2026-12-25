@@ -18,6 +18,24 @@ pub struct GoldStandardProvenance {
     pub methodology: Vec<MethodologyStep>,
     pub validation_results: Vec<ValidationMetric>,
     pub references: Vec<ReferenceEntry>,
+    #[serde(default)]
+    pub detector_validations: Vec<DetectorValidationEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DetectorValidationEntry {
+    pub id: String,
+    pub index: usize,
+    pub detector_name: String,
+    pub ecosystem_basis: String,
+    pub dataset_or_signal: String,
+    pub dataset_kind: String,
+    pub independent_reference: String,
+    pub measured_result: String,
+    pub pass_criterion: String,
+    pub proof_rationale: String,
+    pub runtime_ms: f64,
+    pub passed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +160,15 @@ mod tests {
         assert!(!prov.datasets.is_empty());
         assert!(!prov.methodology.is_empty());
         assert!(!prov.validation_results.is_empty());
+        assert!(
+            prov.detector_validations.len() == 19,
+            "Expected 19 cross-validated detectors, found {}",
+            prov.detector_validations.len()
+        );
+        assert!(
+            prov.detector_validations.iter().all(|d| d.passed),
+            "All 19 cross-validated detectors must pass"
+        );
         for vm in &prov.validation_results {
             assert!(
                 !vm.why_chosen.trim().is_empty(),

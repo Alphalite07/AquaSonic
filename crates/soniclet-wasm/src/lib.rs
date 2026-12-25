@@ -335,4 +335,56 @@ impl SonicletWasmEngine {
             .set_memory_budget(budget_mb)
             .map_err(|e| JsValue::from_str(&e))
     }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_detector_chunked(
+        &mut self,
+        method: String,
+        channel: usize,
+        start_sec: f64,
+        span_sec: f64,
+        low_hz: f64,
+        high_hz: f64,
+        snr_db: f64,
+        shrimp_veto: bool,
+        denoise_enabled: bool,
+        full_file: bool,
+    ) -> Result<String, JsValue> {
+        self.inner
+            .run_detector_chunked(
+                method,
+                channel,
+                start_sec,
+                span_sec,
+                low_hz,
+                high_hz,
+                snr_db,
+                shrimp_veto,
+                denoise_enabled,
+                full_file,
+            )
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    pub fn cancel_active_operation(&self) {
+        self.inner.cancel_active_operation();
+    }
+
+    pub fn decimate_audio_wav_bytes(
+        &mut self,
+        channel: usize,
+        factor: usize,
+    ) -> Result<Uint8Array, JsValue> {
+        let bytes = self
+            .inner
+            .decimate_audio_wav_bytes(channel, factor)
+            .map_err(|e| JsValue::from_str(&e))?;
+        Ok(Uint8Array::from(bytes.as_slice()))
+    }
+
+    pub fn run_live_detector_smoke_test(&mut self) -> Result<String, JsValue> {
+        self.inner
+            .run_live_detector_smoke_test()
+            .map_err(|e| JsValue::from_str(&e))
+    }
 }

@@ -150,6 +150,8 @@ export const SelectionDrawer: React.FC<SelectionDrawerProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<Partial<SelectionRow>>({});
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [pageIdx, setPageIdx] = useState(0);
+  const PAGE_SIZE = 100;
 
   const visibleRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -172,6 +174,13 @@ export const SelectionDrawer: React.FC<SelectionDrawerProps> = ({
       return sortAsc ? cmp : -cmp;
     });
   }, [selections, query, statusFilter, sortKey, sortAsc]);
+
+  const totalPages = Math.max(1, Math.ceil(visibleRows.length / PAGE_SIZE));
+  const safePage = Math.min(pageIdx, totalPages - 1);
+  const pagedRows = useMemo(
+    () => visibleRows.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE),
+    [visibleRows, safePage],
+  );
 
   if (!open) return null;
 
@@ -216,6 +225,29 @@ export const SelectionDrawer: React.FC<SelectionDrawerProps> = ({
           <span className="text-[11px] font-semibold text-[var(--text-primary)]">
             Selections ({visibleRows.length}/{selections.length})
           </span>
+          {totalPages > 1 && (
+            <div className="flex items-center gap-1 text-[10.5px] font-mono-num text-[var(--text-muted)]">
+              <button
+                type="button"
+                disabled={safePage <= 0}
+                onClick={() => setPageIdx((p) => Math.max(0, p - 1))}
+                className="px-1.5 py-0.5 rounded-xs bg-[var(--bg-elevated)] border border-[var(--border)] disabled:opacity-35"
+              >
+                Prev
+              </button>
+              <span>
+                {safePage + 1}/{totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages - 1}
+                onClick={() => setPageIdx((p) => Math.min(totalPages - 1, p + 1))}
+                className="px-1.5 py-0.5 rounded-xs bg-[var(--bg-elevated)] border border-[var(--border)] disabled:opacity-35"
+              >
+                Next
+              </button>
+            </div>
+          )}
           <div className="relative">
             <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2" />
             <input
@@ -403,7 +435,7 @@ export const SelectionDrawer: React.FC<SelectionDrawerProps> = ({
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map((row) => {
+              {pagedRows.map((row) => {
                 const isSel = row.id === selectedId;
                 const isEditing = editingId === row.id;
                 return (

@@ -69,6 +69,7 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
   onRunQuickDetector,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const boxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<SpectrogramWebGL | null>(null);
   const colorbarRef = useRef<HTMLDivElement | null>(null);
@@ -268,12 +269,121 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
     }
   };
 
+  const findSelectionAtPoint = useCallback(
+    (xPx: number, yPx: number, rectW: number, rectH: number): SelectionRow | null => {
+      if (rectW <= 0 || rectH <= 0 || selections.length === 0) return null;
+      const spanT = Math.max(1e-6, viewEndSec - viewStartSec);
+      // Search newest first so topmost box wins
+      for (let i = selections.length - 1; i >= 0; i--) {
+        const sel = selections[i];
+        const x0 = ((sel.beginTimeSec - viewStartSec) / spanT) * rectW;
+        const x1 = Math.max(x0 + 6, ((sel.endTimeSec - viewStartSec) / spanT) * rectW);
+        if (xPx < x0 - 3 || xPx > x1 + 3) continue;
+        const y0 = freqToYNormFromTop(sel.highFreqHz) * rectH;
+        const y1 = Math.max(y0 + 8, freqToYNormFromTop(sel.lowFreqHz) * rectH);
+        if (yPx >= y0 - 3 && yPx <= y1 + 3) return sel;
+      }
+      return null;
+    },
+    [selections, viewStartSec, viewEndSec, freqToYNormFromTop],
+  );
+
+  // Hardware-accelerated 2D <canvas> overlay for 50,000+ selections & detector hits (zero DOM thrashing on mousemove!)
+  useEffect(() => {
+    const c = boxCanvasRef.current;
+    if (!c) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(1, Math.floor(c.clientWidth * dpr));
+    const h = Math.max(1, Math.floor(c.clientHeight * dpr));
+    if (c.width !== w || c.height !== h) {
+      c.width = w;
+      c.height = h;
+    }
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, w, h);
+
+    const cs = getComputedStyle(document.documentElement);
+    const colAccent = cs.getPropertyValue('--accent').trim() || '#38bdf8';
+    const colOk = cs.getPropertyValue('--ok').trim() || '#22c55e';
+    const colErr = cs.getPropertyValue('--err').trim() || '#ef4444';
+    const colWarn = cs.getPropertyValue('--warn').trim() || '#f59e0b';
+    const colSurface = cs.getPropertyValue('--bg-surface').trim() || '#0f172a';
+    const spanT = Math.max(1e-6, viewEndSec - viewStartSec);
+
+    // Draw detector hits (dashed amber)
+    if (hits.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = colWarn;
+      ctx.lineWidth = Math.max(1, dpr);
+      ctx.setLineDash([4 * dpr, 3 * dpr]);
+      for (let i = 0; i < hits.length; i++) {
+        const hit = hits[i];
+        if (hit.tEnd < viewStartSec || hit.tStart > viewEndSec) continue;
+        const x = ((hit.tStart - viewStartSec) / spanT) * w;
+        const bw = Math.max(2 * dpr, ((hit.tEnd - hit.tStart) / spanT) * w);
+        const yTop = freqToYNormFromTop(hit.fHigh) * h;
+        const yBot = freqToYNormFromTop(hit.fLow) * h;
+        const bh = Math.max(3 * dpr, yBot - yTop);
+        ctx.strokeRect(x, yTop, bw, bh);
+      }
+      ctx.restore();
+    }
+
+    // Draw selections (solid crisp boxes; draw text labels when <= 80 visible so canvas stays ultra-fast)
+    let visibleCount = 0;
+    for (let i = 0; i < selections.length; i++) {
+      if (selections[i].endTimeSec >= viewStartSec && selections[i].beginTimeSec <= viewEndSec) {
+        visibleCount++;
+      }
+    }
+    const drawLabels = visibleCount <= 80;
+    ctx.font = `${Math.round(10 * dpr)}px "JetBrains Mono", monospace`;
+
+    for (let i = 0; i < selections.length; i++) {
+      const sel = selections[i];
+      if (sel.endTimeSec < viewStartSec || sel.beginTimeSec > viewEndSec) continue;
+      const x = ((sel.beginTimeSec - viewStartSec) / spanT) * w;
+      const bw = Math.max(3 * dpr, ((sel.endTimeSec - sel.beginTimeSec) / spanT) * w);
+      const yTop = freqToYNormFromTop(sel.highFreqHz) * h;
+      const yBot = freqToYNormFromTop(sel.lowFreqHz) * h;
+      const bh = Math.max(4 * dpr, yBot - yTop);
+      const isSelected = sel.id === selectedRowId;
+      const stroke =
+        sel.status === 'accepted' ? colOk : sel.status === 'rejected' ? colErr : colAccent;
+
+      if (isSelected) {
+        ctx.fillStyle = `${colAccent}33`;
+        ctx.fillRect(x, yTop, bw, bh);
+      }
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = (isSelected ? 2 : 1.25) * dpr;
+      ctx.strokeRect(x, yTop, bw, bh);
+
+      if (drawLabels || isSelected) {
+        const lbl = sel.species !== 'Unassigned' ? sel.species : sel.label;
+        const tw = ctx.measureText(lbl).width + 6 * dpr;
+        const th = 13 * dpr;
+        const ly = Math.max(th, yTop - 2 * dpr);
+        ctx.fillStyle = colSurface;
+        ctx.fillRect(x, ly - th, tw, th);
+        ctx.fillStyle = stroke;
+        ctx.fillText(lbl, x + 3 * dpr, ly - 3 * dpr);
+      }
+    }
+  }, [selections, hits, selectedRowId, viewStartSec, viewEndSec, freqToYNormFromTop, tile?.cols, tile?.rows]);
+
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     setCtxMenu(null);
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+    const hitSel = findSelectionAtPoint(x, y, rect.width, rect.height);
+    if (hitSel && onSelectSelection) {
+      onSelectSelection(hitSel.id);
+      return;
+    }
     setDragBox({ x0: x, y0: y, x1: x, y1: y });
   };
 
@@ -486,81 +596,26 @@ export const SpectrogramCanvas: React.FC<SpectrogramCanvasProps> = ({
           onWheel={handleWheel}
           onContextMenu={(e) => {
             e.preventDefault();
-            setCtxMenu({ x: e.clientX, y: e.clientY });
+            const rect = e.currentTarget.getBoundingClientRect();
+            const hitSel = findSelectionAtPoint(
+              e.clientX - rect.left,
+              e.clientY - rect.top,
+              rect.width,
+              rect.height,
+            );
+            if (hitSel) {
+              onSelectSelection?.(hitSel.id);
+              setCtxMenu({ x: e.clientX, y: e.clientY, selection: hitSel });
+            } else {
+              setCtxMenu({ x: e.clientX, y: e.clientY });
+            }
           }}
         >
           <canvas ref={canvasRef} className="w-full h-full block" />
-
-          {/* Selection Boxes Overlay (Clickable + Right-Clickable) */}
-          {selections.map((sel) => {
-            const left = ((sel.beginTimeSec - viewStartSec) / Math.max(1e-6, viewEndSec - viewStartSec)) * 100;
-            const width = ((sel.endTimeSec - sel.beginTimeSec) / Math.max(1e-6, viewEndSec - viewStartSec)) * 100;
-            const top = freqToYNormFromTop(sel.highFreqHz) * 100;
-            const bottom = freqToYNormFromTop(sel.lowFreqHz) * 100;
-            if (left + width < 0 || left > 100) return null;
-            const isSelected = sel.id === selectedRowId;
-            const strokeColor =
-              sel.status === 'accepted'
-                ? 'var(--ok)'
-                : sel.status === 'rejected'
-                  ? 'var(--err)'
-                  : 'var(--accent)';
-            return (
-              <div
-                key={sel.id}
-                onMouseDown={(e) => {
-                  if (e.button === 0 && onSelectSelection) {
-                    e.stopPropagation();
-                    onSelectSelection(sel.id);
-                  }
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onSelectSelection?.(sel.id);
-                  setCtxMenu({ x: e.clientX, y: e.clientY, selection: sel });
-                }}
-                className="absolute cursor-pointer"
-                style={{
-                  left: `${left}%`,
-                  width: `${Math.max(0.6, width)}%`,
-                  top: `${top}%`,
-                  height: `${Math.max(1.5, bottom - top)}%`,
-                  border: `${isSelected ? 2 : 1.5}px solid ${strokeColor}`,
-                  background: isSelected ? 'var(--accent-soft)' : 'transparent',
-                }}
-                title={`${sel.species !== 'Unassigned' ? sel.species : sel.label} (${sel.beginTimeSec.toFixed(2)}–${sel.endTimeSec.toFixed(2)}s)`}
-              >
-                <span
-                  className="absolute -top-4 left-0 text-[10px] font-mono-num px-1 rounded-xs whitespace-nowrap pointer-events-none"
-                  style={{ background: 'var(--bg-surface)', color: strokeColor, border: '1px solid var(--border)' }}
-                >
-                  {sel.species !== 'Unassigned' ? sel.species : sel.label}
-                </span>
-              </div>
-            );
-          })}
-
-          {/* Detector Hits Overlay */}
-          {hits.map((h) => {
-            const left = ((h.tStart - viewStartSec) / Math.max(1e-6, viewEndSec - viewStartSec)) * 100;
-            const width = ((h.tEnd - h.tStart) / Math.max(1e-6, viewEndSec - viewStartSec)) * 100;
-            const top = freqToYNormFromTop(h.fHigh) * 100;
-            const bottom = freqToYNormFromTop(h.fLow) * 100;
-            if (left + width < 0 || left > 100) return null;
-            return (
-              <div
-                key={h.id}
-                className="absolute pointer-events-none border border-dashed border-[var(--warn)]"
-                style={{
-                  left: `${left}%`,
-                  width: `${Math.max(0.4, width)}%`,
-                  top: `${top}%`,
-                  height: `${Math.max(1, bottom - top)}%`,
-                }}
-              />
-            );
-          })}
+          <canvas
+            ref={boxCanvasRef}
+            className="absolute inset-0 w-full h-full pointer-events-none"
+          />
 
           {/* Playhead Line */}
           {playheadPct >= 0 && playheadPct <= 100 && (

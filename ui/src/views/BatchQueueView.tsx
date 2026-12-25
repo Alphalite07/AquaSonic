@@ -29,6 +29,7 @@ interface BatchItem {
   fileName: string;
   sizeMb: string;
   file?: File;
+  nativePath?: string;
   folderPath?: string;
   operation: BatchOperation;
   progress: number;
@@ -116,6 +117,24 @@ export const BatchQueueView: React.FC<{
     setCompletionSummary(null);
   };
 
+  const addNativeFilesDesktop = async () => {
+    const paths = await sonicBackend.openNativeFilesDialog();
+    if (!paths.length) return;
+    const added: BatchItem[] = paths.map((p, idx) => ({
+      id: `nat-${Date.now()}-${idx}`,
+      fileName: p.split(/[\\/]/).pop() || p,
+      sizeMb: 'Native Disk Stream',
+      nativePath: p,
+      operation,
+      progress: 0,
+      hits: 0,
+      summary: 'Queued (zero-copy disk stream)',
+      status: 'queued',
+    }));
+    setQueue((prev) => [...prev, ...added]);
+    setCompletionSummary(null);
+  };
+
   const addFolderDesktop = async () => {
     const folder = await sonicBackend.openNativeFolderDialog();
     if (!folder) return;
@@ -168,7 +187,30 @@ export const BatchQueueView: React.FC<{
       );
 
       try {
-        if (item.folderPath && sonicBackend.isTauri) {
+        if (item.nativePath && sonicBackend.isTauri) {
+          const results = await sonicBackend.batchProcessNativeFiles(
+            [item.nativePath],
+            opToDetectorMethod(item.operation),
+          );
+          const r0 = results[0];
+          const sumHits = r0?.detections_count ?? 0;
+          totalHits += sumHits;
+          succeeded++;
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? {
+                    ...q,
+                    status: r0?.error ? 'error' : 'done',
+                    progress: 100,
+                    hits: sumHits,
+                    error: r0?.error ?? undefined,
+                    summary: r0?.error ? r0.error : (r0?.summary || `${sumHits} detections`),
+                  }
+                : q,
+            ),
+          );
+        } else if (item.folderPath && sonicBackend.isTauri) {
           const results = await sonicBackend.batchProcessFolder(
             item.folderPath,
             opToDetectorMethod(item.operation),
@@ -207,6 +249,37 @@ export const BatchQueueView: React.FC<{
             const res = await sonicBackend.runFlowchart(presets[0], 0, 0, span);
             hitCount = res.detections.length;
             msg = `Flowchart: ${hitCount} detections (${res.computeMs.toFixed(1)} ms)`;
+          } else if (item.operation === 'Decimate') {
+            await sonicBackend.decimateAudioWav(0, 4, item.fileName);
+            hitCount = 1;
+            msg = `Decimated 4x WAV exported (${(loaded.sampleRateHz / 4000).toFixed(1)} kHz)`;
+          } else if (item.operation === 'Batch Clips') {
+            const res = await sonicBackend.runDetectorsAsync('bled', 0, 0, span, BATCH_DSP_DEFAULTS, 6.0);
+            const clipHits = res.hits.slice(0, 5);
+            for (const h of clipHits) {
+              await sonicBackend.exportSelectionWavClip(
+                {
+                  id: h.id,
+                  beginTimeSec: h.tStart,
+                  endTimeSec: h.tEnd,
+                  lowFreqHz: h.fLow,
+                  highFreqHz: h.fHigh,
+                  peakFreqHz: h.peakFreqHz ?? Math.round((h.fLow + h.fHigh) * 0.5),
+                  deltaTimeMs: Math.round((h.tEnd - h.tStart) * 1000),
+                  deltaFreqHz: Math.round(h.fHigh - h.fLow),
+                  snrDb: h.snrDb ?? 0,
+                  label: h.label,
+                  species: h.label,
+                  status: 'unreviewed',
+                  confidence: h.score,
+                  source: 'detector',
+                },
+                0,
+                BATCH_DSP_DEFAULTS,
+              );
+            }
+            hitCount = clipHits.length;
+            msg = `Exported ${clipHits.length} WAV clip(s) from ${res.hits.length} detections`;
           } else {
             const res = await sonicBackend.runDetectorsAsync(
               opToDetectorMethod(item.operation),
@@ -286,20 +359,31 @@ export const BatchQueueView: React.FC<{
             ))}
           </select>
 
-          <label className="px-2.5 py-1.5 rounded-sm bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--accent)] text-[11px] flex items-center gap-1.5 cursor-pointer">
-            <FolderPlus className="w-3.5 h-3.5 text-[var(--accent)]" />
-            Add Files
-            <input
-              type="file"
-              multiple
-              accept=".wav,.flac,.ogg,.mp3,.xwav,.ltsa"
-              className="hidden"
-              onChange={(e) => {
-                addFiles(e.target.files);
-                e.target.value = '';
-              }}
-            />
-          </label>
+          {sonicBackend.isTauri ? (
+            <button
+              type="button"
+              onClick={() => void addNativeFilesDesktop()}
+              className="px-2.5 py-1.5 rounded-sm bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--accent)] text-[11px] flex items-center gap-1.5"
+            >
+              <FolderPlus className="w-3.5 h-3.5 text-[var(--accent)]" />
+              Add Files
+            </button>
+          ) : (
+            <label className="px-2.5 py-1.5 rounded-sm bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--accent)] text-[11px] flex items-center gap-1.5 cursor-pointer">
+              <FolderPlus className="w-3.5 h-3.5 text-[var(--accent)]" />
+              Add Files
+              <input
+                type="file"
+                multiple
+                accept=".wav,.flac,.ogg,.mp3,.xwav,.ltsa"
+                className="hidden"
+                onChange={(e) => {
+                  addFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          )}
 
           {sonicBackend.isTauri && (
             <button

@@ -25,7 +25,7 @@ export type SubModeId =
   | 'triton'
   | 'raven';
 
-export type HubTabId = 1 | 2 | 3 | 4;
+export type HubTabId = 1 | 2 | 3 | 4 | 5;
 
 export type ColormapId =
   | 'viridis'
@@ -49,6 +49,7 @@ export interface AudioSummary {
   durationSec: number;
   bitDepth: number;
   isLtsa?: boolean;
+  startUtc?: string;
   demoIndex?: 1 | 2 | 3;
   excessKurtosis2To20kHz?: number;
   snapsPerMin?: number;

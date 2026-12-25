@@ -55,7 +55,12 @@ interface WorkspaceViewProps {
   onDeleteSelection: (id: string) => void;
   onUpdateSelection: (id: string, patch: Partial<SelectionRow>) => void;
   onPlaySelection: (sel: SelectionRow) => void;
-  onRunDetector: (detectorMethod?: string, snrDb?: number) => void;
+  onRunDetector: (
+    detectorMethod?: string,
+    snrDb?: number,
+    opts?: { lowHz?: number; highHz?: number; fullFile?: boolean },
+  ) => void;
+  onCancelDetector?: () => void;
   onExportRaven: () => void;
   onLoadDemo: (idx: 1 | 2 | 3) => void;
   onOpenFile: () => void;
@@ -75,26 +80,38 @@ const SUBMODES: { id: SubModeId; label: string }[] = [
   { id: 'raven', label: 'Raven Pro' },
 ];
 
-const DETECTOR_OPTIONS: { id: string; label: string }[] = [
-  { id: 'bled', label: 'BLED Energy' },
-  { id: 'spice', label: 'SPICE Clicks' },
-  { id: 'click_classifier', label: 'PAMGuard Click (Delphinid)' },
-  { id: 'beaked', label: 'Beaked Whale Sweep' },
-  { id: 'nbhf', label: 'NBHF Porpoise' },
-  { id: 'whistle', label: 'Whistle & Moan' },
-  { id: 'rocca', label: 'ROCCA 50-Feature' },
-  { id: 'gpl', label: 'PAMGuard GPL' },
-  { id: 'airgun', label: 'Triton Airgun' },
-  { id: 'fin_whale', label: 'Fin Whale 20Hz' },
-  { id: 'ship', label: 'Ship Passage' },
-  { id: 'fish_chorus', label: 'Fish Chorus' },
-  { id: 'sperm_ipi', label: 'Sperm Whale IPI' },
-  { id: 'right_whale', label: 'Right Whale Upcall' },
-  { id: 'xcorr', label: 'Spectrogram XCorr' },
-  { id: 'bearing', label: 'Stereo TDOA Bearing' },
-  { id: 'beamformer', label: '2D Beamformer' },
-  { id: 'reef_snap', label: 'Reef Snap Ecology' },
-  { id: 'vad', label: 'VAD Segmenter' },
+const DETECTOR_OPTIONS: {
+  id: string;
+  label: string;
+  defLowHz: number;
+  defHighHz: number;
+  defSnr: number;
+  minNyqHz?: number;
+}[] = [
+  { id: 'bled', label: 'BLED Energy', defLowHz: 200, defHighHz: 4000, defSnr: 6 },
+  { id: 'spice', label: 'SPICE Clicks', defLowHz: 10000, defHighHz: 90000, defSnr: 8 },
+  { id: 'click_classifier', label: 'PAMGuard Click (Delphinid)', defLowHz: 10000, defHighHz: 90000, defSnr: 8 },
+  { id: 'beaked', label: 'Beaked Whale Sweep', defLowHz: 20000, defHighHz: 60000, defSnr: 6, minNyqHz: 25000 },
+  { id: 'nbhf', label: 'NBHF Porpoise / Kogia', defLowHz: 100000, defHighHz: 160000, defSnr: 6, minNyqHz: 110000 },
+  { id: 'click_template', label: 'Matched-Template Click', defLowHz: 10000, defHighHz: 90000, defSnr: 7 },
+  { id: 'cti', label: 'PAMGuard Click Train (CTI)', defLowHz: 10000, defHighHz: 90000, defSnr: 8 },
+  { id: 'chinese_whispers', label: 'Chinese Whispers Cluster', defLowHz: 10000, defHighHz: 90000, defSnr: 8 },
+  { id: 'whistle', label: 'Whistle & Moan', defLowHz: 1500, defHighHz: 20000, defSnr: 6 },
+  { id: 'rocca', label: 'ROCCA 50-Feature RF', defLowHz: 1500, defHighHz: 20000, defSnr: 6 },
+  { id: 'gpl', label: 'PAMGuard GPL Whale', defLowHz: 15, defHighHz: 400, defSnr: 5 },
+  { id: 'airgun', label: 'Triton Airgun', defLowHz: 10, defHighHz: 500, defSnr: 6 },
+  { id: 'fin_whale', label: 'Fin Whale 20Hz', defLowHz: 15, defHighHz: 30, defSnr: 3 },
+  { id: 'ship', label: 'Ship Passage', defLowHz: 20, defHighHz: 500, defSnr: 5 },
+  { id: 'fish_chorus', label: 'Fish Chorus', defLowHz: 100, defHighHz: 1200, defSnr: 6 },
+  { id: 'sperm_ipi', label: 'Sperm Whale IPI', defLowHz: 2000, defHighHz: 16000, defSnr: 6 },
+  { id: 'right_whale', label: 'Right Whale Upcall', defLowHz: 50, defHighHz: 250, defSnr: 6 },
+  { id: 'xcorr', label: 'Spectrogram XCorr (Auto)', defLowHz: 100, defHighHz: 8000, defSnr: 9 },
+  { id: 'xcorr_blue_bcall', label: 'XCorr Blue Whale B-Call', defLowHz: 35, defHighHz: 55, defSnr: 8 },
+  { id: 'xcorr_fish', label: 'XCorr Fish Pulse', defLowHz: 100, defHighHz: 450, defSnr: 8 },
+  { id: 'bearing', label: 'Stereo TDOA Bearing', defLowHz: 50, defHighHz: 4000, defSnr: 6 },
+  { id: 'beamformer', label: '2D Localizer / Beamformer', defLowHz: 50, defHighHz: 4000, defSnr: 6 },
+  { id: 'reef_snap', label: 'Reef Snap Ecology', defLowHz: 2000, defHighHz: 20000, defSnr: 6 },
+  { id: 'vad', label: 'VAD Segmenter', defLowHz: 50, defHighHz: 12000, defSnr: 6 },
 ];
 
 export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
@@ -122,13 +139,36 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   onDeleteSelection,
   onPlaySelection,
   onRunDetector,
+  onCancelDetector,
   onExportRaven,
   onLoadDemo,
   onOpenFile,
 }) => {
-  const [detectorMethod, setDetectorMethod] = useState('whistle');
+  const [detectorMethod, setDetectorMethod] = useState('bled');
   const [detectorSnrDb, setDetectorSnrDb] = useState(6.0);
+  const [detLowHz, setDetLowHz] = useState(200);
+  const [detHighHz, setDetHighHz] = useState(4000);
+  const [detFullFile, setDetFullFile] = useState(false);
   const [multiLineRows, setMultiLineRows] = useState(3);
+
+  const nyqHz = Math.max(50, (summary?.sampleRateHz ?? 48000) * 0.5);
+
+  const applyDetectorDefaults = (id: string, nyq: number) => {
+    const opt = DETECTOR_OPTIONS.find((d) => d.id === id);
+    if (!opt) return;
+    const clampedLo = Math.max(1, Math.min(Math.round(nyq * 0.75), opt.defLowHz));
+    const clampedHi = Math.max(clampedLo + 10, Math.min(Math.round(nyq * 0.98), opt.defHighHz));
+    setDetLowHz(clampedLo);
+    setDetHighHz(clampedHi);
+    setDetectorSnrDb(opt.defSnr);
+  };
+
+  React.useEffect(() => {
+    applyDetectorDefaults(detectorMethod, nyqHz);
+  }, [detectorMethod, nyqHz]);
+
+  const activeDetOpt = DETECTOR_OPTIONS.find((d) => d.id === detectorMethod);
+  const nyqWarning = Boolean(activeDetOpt?.minNyqHz && nyqHz < activeDetOpt.minNyqHz);
 
   const totalDur = summary?.durationSec ?? 0;
   const title = summary?.name ?? 'Untitled Recording';
@@ -332,12 +372,12 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
             </button>
           </div>
 
-          {/* Detector Selector + SNR + Run */}
+          {/* Detector Selector + Auto-Clamped Band + Threshold + Scope + Run/Cancel */}
           <select
             value={detectorMethod}
             onChange={(e) => setDetectorMethod(e.target.value)}
             aria-label="Select Detector"
-            className="bg-[var(--bg-elevated)] border border-[var(--border)] rounded-sm px-1.5 py-1 text-[11px] text-[var(--text-primary)] outline-none max-w-[155px]"
+            className="bg-[var(--bg-elevated)] border border-[var(--border)] rounded-sm px-1.5 py-1 text-[11px] text-[var(--text-primary)] outline-none max-w-[165px]"
           >
             {DETECTOR_OPTIONS.map((d) => (
               <option key={d.id} value={d.id}>
@@ -345,6 +385,28 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               </option>
             ))}
           </select>
+          <div className="flex items-center gap-0.5 text-[10px] font-mono-num text-[var(--text-muted)]" title="Detector Frequency Band (Hz, auto-clamped to Nyquist)">
+            <input
+              type="number"
+              min={1}
+              max={Math.round(nyqHz)}
+              value={detLowHz}
+              onChange={(e) => setDetLowHz(Number(e.target.value))}
+              aria-label="Detector Low Hz"
+              className="w-14 bg-[var(--bg-elevated)] border border-[var(--border)] rounded-sm px-1 py-1 text-[10.5px] text-[var(--text-primary)]"
+            />
+            <span>–</span>
+            <input
+              type="number"
+              min={10}
+              max={Math.round(nyqHz)}
+              value={detHighHz}
+              onChange={(e) => setDetHighHz(Number(e.target.value))}
+              aria-label="Detector High Hz"
+              className="w-16 bg-[var(--bg-elevated)] border border-[var(--border)] rounded-sm px-1 py-1 text-[10.5px] text-[var(--text-primary)]"
+            />
+            <span className="hidden xl:inline">Hz</span>
+          </div>
           <input
             type="number"
             step={1}
@@ -352,23 +414,59 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
             max={30}
             value={detectorSnrDb}
             onChange={(e) => setDetectorSnrDb(Number(e.target.value))}
-            title="Detector SNR / Threshold (dB)"
+            title="Detector SNR / MAD Threshold"
             aria-label="Detector Threshold dB"
-            className="w-12 bg-[var(--bg-elevated)] border border-[var(--border)] rounded-sm px-1.5 py-1 font-mono-num text-[11px] text-[var(--text-primary)]"
+            className="w-11 bg-[var(--bg-elevated)] border border-[var(--border)] rounded-sm px-1 py-1 font-mono-num text-[11px] text-[var(--text-primary)]"
           />
           <button
             type="button"
+            onClick={() => setDetFullFile((v) => !v)}
+            title="Toggle Detector Scope: Active Window vs Full File (Chunked Streaming)"
+            className={`px-1.5 py-1 rounded-sm border text-[10.5px] font-mono-num ${
+              detFullFile
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border)] bg-[var(--bg-elevated)] text-[var(--text-muted)]'
+            }`}
+          >
+            {detFullFile ? 'Full File' : 'Window'}
+          </button>
+          {nyqWarning && (
+            <span
+              className="px-1.5 py-0.5 rounded-xs bg-[var(--warn-soft)] text-[var(--warn)] text-[10px] font-mono-num"
+              title={`File Nyquist (${(nyqHz / 1000).toFixed(1)} kHz) is below target band (${((activeDetOpt?.minNyqHz ?? 0) / 1000).toFixed(0)} kHz)`}
+            >
+              Nyq &lt; {((activeDetOpt?.minNyqHz ?? 0) / 1000).toFixed(0)}k
+            </span>
+          )}
+          <button
+            type="button"
             disabled={detectorBusy}
-            onClick={() => onRunDetector(detectorMethod, detectorSnrDb)}
-            className="px-2.5 py-1 rounded-sm bg-[var(--bg-elevated)] border border-[var(--border)] hover:border-[var(--accent)] disabled:opacity-50 text-[11px] text-[var(--text-primary)] flex items-center gap-1.5"
+            onClick={() =>
+              onRunDetector(detectorMethod, detectorSnrDb, {
+                lowHz: detLowHz,
+                highHz: detHighHz,
+                fullFile: detFullFile,
+              })
+            }
+            className="px-2.5 py-1 rounded-sm bg-[var(--accent)] text-[var(--accent-text)] disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1.5"
           >
             {detectorBusy ? (
-              <Loader2 className="w-3 h-3 animate-spin text-[var(--accent)]" />
+              <Loader2 className="w-3 h-3 animate-spin" />
             ) : (
-              <Sparkles className="w-3 h-3 text-[var(--accent)]" />
+              <Sparkles className="w-3 h-3" />
             )}
             {detectorBusy ? 'Running…' : 'Run Detector'}
           </button>
+          {detectorBusy && onCancelDetector && (
+            <button
+              type="button"
+              onClick={onCancelDetector}
+              className="px-2 py-1 rounded-sm bg-[var(--err)] text-white text-[10.5px] font-semibold"
+              title="Cancel active chunked scan"
+            >
+              Cancel
+            </button>
+          )}
         </div>
       </div>
 

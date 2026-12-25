@@ -27,14 +27,18 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
 }) => {
   const [sc, setSc] = useState<SoundscapeResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     if (!summary) {
       setSc(null);
+      setErrorMsg(null);
       return;
     }
     let cancelled = false;
     setLoading(true);
+    setErrorMsg(null);
     void sonicBackend
       .computeSoundscapeAsync(channel, welchMode, selections)
       .then((res) => {
@@ -43,13 +47,32 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
           setLoading(false);
         }
       })
-      .catch(() => {
-        if (!cancelled) setLoading(false);
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : String(err));
+          setLoading(false);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [calibration, summary, channel, selections, welchMode]);
+    // Decouple heavy LTSA/Welch/Ecoacoustic recomputation from every selection edit
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calibration, summary?.id, channel, welchMode, retryTick]);
+
+  // Update 24h diel counts locally whenever selections change without re-running Rust LTSA
+  const liveDielCounts = React.useMemo(() => {
+    const counts = Array.from({ length: 24 }, () => 0);
+    if (selections.length > 0) {
+      const baseHour = summary?.startUtc ? new Date(summary.startUtc).getUTCHours() : 0;
+      for (const s of selections) {
+        const h = Math.floor((baseHour + s.beginTimeSec / 3600) % 24);
+        counts[((h % 24) + 24) % 24]++;
+      }
+      return counts;
+    }
+    return sc?.dielCounts ?? counts;
+  }, [selections, summary?.startUtc, sc?.dielCounts]);
 
   if (!summary) {
     return (
@@ -62,6 +85,26 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
           Open a recording or demo clip to compute real ISO 18405 L5–L95 exceedance percentiles,
           Martin et al. (2021) Hybrid Millidecade Spectra, ACI/ADI/BI/NDSI, and Reef Snap-Rate Ecology.
         </p>
+      </div>
+    );
+  }
+
+  if (errorMsg && !sc) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center p-6 bg-[var(--bg-app)] text-center gap-3">
+        <div className="text-[13px] font-semibold text-[var(--err)]">
+          Soundscape computation failed
+        </div>
+        <div className="text-[11.5px] font-mono-num text-[var(--text-secondary)] max-w-md bg-[var(--bg-surface)] border border-[var(--border)] rounded-sm px-3 py-2">
+          {errorMsg}
+        </div>
+        <button
+          type="button"
+          onClick={() => setRetryTick((t) => t + 1)}
+          className="px-3 py-1.5 rounded-sm bg-[var(--accent)] text-[var(--accent-text)] text-[11.5px] font-semibold"
+        >
+          Retry Soundscape Analysis
+        </button>
       </div>
     );
   }
@@ -108,7 +151,7 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
     sonicBackend.downloadTextFile('soniclet_reef_snap_ecology.csv', lines.join('\n'), 'text/csv');
   };
 
-  const maxDiel = Math.max(...sc.dielCounts, 1);
+  const maxDiel = Math.max(...liveDielCounts, 1);
   const eco = sc.reefEcology;
 
   return (
@@ -363,7 +406,7 @@ export const SoundscapeView: React.FC<SoundscapeViewProps> = ({
         >
           <rect x="20" y="8" width="145" height="118" fill="var(--accent-soft)" fillOpacity={0.35} />
           <rect x="550" y="8" width="150" height="118" fill="var(--accent-soft)" fillOpacity={0.35} />
-          {sc.dielCounts.map((cnt, h) => {
+          {liveDielCounts.map((cnt, h) => {
             const x = 24 + h * 28.5;
             const barH = (cnt / maxDiel) * 106;
             return (

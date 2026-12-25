@@ -28,6 +28,7 @@ import {
 import { parseUrlLaunchConfig, sonicBackend } from './backend/SonicBackend';
 import { type CommandItem, CommandPalette } from './components/CommandPalette';
 import { DiagnosticsDrawer } from './components/DiagnosticsDrawer';
+import { PanelErrorBoundary } from './components/ErrorBoundary';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { SelectionDrawer } from './components/SelectionDrawer';
 import { SettingsModal } from './components/SettingsModal';
@@ -113,10 +114,35 @@ const RAIL_ITEMS: { id: ViewId; label: string; icon: React.ComponentType<{ class
   { id: 'tutorial', label: 'Tutorial', icon: BookOpen },
 ];
 
+const SESSION_STORAGE_KEY = 'soniclet.session.v1';
+
+interface SavedSessionSnapshot {
+  theme?: ThemeId;
+  packId?: string;
+  params?: Partial<DspParams>;
+  calibration?: Partial<CalibrationState>;
+  selections?: SelectionRow[];
+  ramLimitMb?: number;
+  lastNativePath?: string | null;
+}
+
+function loadSavedSession(): SavedSessionSnapshot {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as SavedSessionSnapshot;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export const App: React.FC = () => {
   const launchCfg = useMemo(() => parseUrlLaunchConfig(), []);
+  const savedSession = useMemo(() => loadSavedSession(), []);
 
-  const [theme, setTheme] = useState<ThemeId>(launchCfg.theme ?? 'obsidian');
+  const [theme, setTheme] = useState<ThemeId>(launchCfg.theme ?? savedSession.theme ?? 'obsidian');
   const [view, setView] = useState<ViewId>(
     launchCfg.welcome ? 'welcome' : launchCfg.view ?? (launchCfg.demo ? 'workspace' : 'welcome'),
   );
@@ -135,15 +161,21 @@ export const App: React.FC = () => {
   const [audioPopOpen, setAudioPopOpen] = useState(false);
   const [popoutMenuOpen, setPopoutMenuOpen] = useState(false);
 
-  const [packId, setPackId] = useState(REGIONAL_PRESET_PACKS[0].pack_id);
+  const [packId, setPackId] = useState(savedSession.packId ?? REGIONAL_PRESET_PACKS[0].pack_id);
   const [activeSpecies, setActiveSpecies] = useState<SpeciesPreset | null>(
     REGIONAL_PRESET_PACKS[0].presets[0],
   );
 
   const [summary, setSummary] = useState<AudioSummary | null>(null);
   const [activeChannel, setActiveChannel] = useState(0);
-  const [params, setParams] = useState<DspParams>(DEFAULT_DSP);
-  const [calibration, setCalibration] = useState<CalibrationState>(DEFAULT_CAL);
+  const [params, setParams] = useState<DspParams>(() => ({
+    ...DEFAULT_DSP,
+    ...(savedSession.params ?? {}),
+  }));
+  const [calibration, setCalibration] = useState<CalibrationState>(() => ({
+    ...DEFAULT_CAL,
+    ...(savedSession.calibration ?? {}),
+  }));
   const [calVersion, setCalVersion] = useState(0);
   const [tile, setTile] = useState<SpectrogramTile | null>(null);
   const [ltsaTile, setLtsaTile] = useState<SpectrogramTile | null>(null);
@@ -154,16 +186,21 @@ export const App: React.FC = () => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [detectorBusy, setDetectorBusy] = useState(false);
+  const [toastBanner, setToastBanner] = useState<{ kind: 'ok' | 'info' | 'warn'; text: string } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  // Selections with Undo / Redo history
-  const [selections, setSelections] = useState<SelectionRow[]>([]);
+  // Selections with bounded Undo / Redo history (auto-restored across reload!)
+  const [selections, setSelections] = useState<SelectionRow[]>(() =>
+    Array.isArray(savedSession.selections) ? savedSession.selections : [],
+  );
   const [undoStack, setUndoStack] = useState<SelectionRow[][]>([]);
   const [redoStack, setRedoStack] = useState<SelectionRow[][]>([]);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const [hits, setHits] = useState<DetectorHit[]>([]);
 
   const [selfTest, setSelfTest] = useState<SelfTestReport | null>(null);
-  const [ramLimitMb, setRamLimitMb] = useState(4096);
+  const [ramLimitMb, setRamLimitMb] = useState(savedSession.ramLimitMb ?? 4096);
+  const [lastNativePath, setLastNativePath] = useState<string | null>(savedSession.lastNativePath ?? null);
   const [telemetry, setTelemetry] = useState<TelemetryState>({
     dspMs: 0,
     cacheUsedMb: 0,
@@ -201,6 +238,31 @@ export const App: React.FC = () => {
     },
     [],
   );
+
+  const showToast = useCallback((text: string, kind: 'ok' | 'info' | 'warn' = 'info') => {
+    setToastBanner({ kind, text });
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastBanner(null), 6500);
+  }, []);
+
+  // Auto-persist session state across reloads (selections capped safely to 2,000 for quota safety)
+  useEffect(() => {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const snap: SavedSessionSnapshot = {
+        theme,
+        packId,
+        params,
+        calibration: { ...calibration, tfText: null },
+        selections: selections.slice(-2000),
+        ramLimitMb,
+        lastNativePath,
+      };
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(snap));
+    } catch {
+      // Storage quota exceeded in private browsing; ignore without crashing
+    }
+  }, [theme, packId, params, calibration, selections, ramLimitMb, lastNativePath]);
 
   // Sync theme to <html data-theme="...">
   useEffect(() => {
@@ -281,7 +343,10 @@ export const App: React.FC = () => {
 
   const pushSelectionHistory = useCallback(
     (next: SelectionRow[]) => {
-      setUndoStack((u) => [...u.slice(-29), selections]);
+      // Bound undo stack memory cleanly so 50k+ click sessions never OOM
+      if (selections.length <= 5000) {
+        setUndoStack((u) => [...u.slice(-11), selections]);
+      }
       setRedoStack([]);
       setSelections(next);
     },
@@ -373,6 +438,7 @@ export const App: React.FC = () => {
     async (path: string) => {
       try {
         const s = await sonicBackend.openAudioPath(path);
+        setLastNativePath(path);
         applyLoadedSummary(s, true, `Opened native file: ${s.name} (${s.sampleRateHz} Hz, ${s.durationSec.toFixed(2)}s)`);
       } catch (err) {
         logDiag(`Native file load failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 'IO');
@@ -385,6 +451,7 @@ export const App: React.FC = () => {
     try {
       const s = await sonicBackend.openNativeFileDialog();
       if (s) {
+        if (s.path) setLastNativePath(s.path);
         applyLoadedSummary(s, true, `Opened native file: ${s.name} (${s.sampleRateHz} Hz, ${s.durationSec.toFixed(2)}s)`);
       }
     } catch (err) {
@@ -743,7 +810,11 @@ export const App: React.FC = () => {
   );
 
   const handleRunDetector = useCallback(
-    (detectorMethod?: string, snrDb = 6.0) => {
+    (
+      detectorMethod?: string,
+      snrDb = 6.0,
+      opts?: { lowHz?: number; highHz?: number; fullFile?: boolean },
+    ) => {
       if (!summary) {
         setErrorBanner({ source: 'Detector', message: 'Load an audio file before running a detector.' });
         return;
@@ -751,7 +822,7 @@ export const App: React.FC = () => {
       const det = detectorMethod ?? activeSpecies?.recommended_detector ?? 'WhistleMoan + ROCCA';
       setDetectorBusy(true);
       void sonicBackend
-        .runDetectorsAsync(det, activeChannel, viewStartSec, viewEndSec, params, snrDb)
+        .runDetectorsAsync(det, activeChannel, viewStartSec, viewEndSec, params, snrDb, opts)
         .then((res) => {
           setHits(res.hits);
           const asRows: SelectionRow[] = res.hits.map((h) => ({
@@ -774,8 +845,14 @@ export const App: React.FC = () => {
           }));
           if (asRows.length > 0) {
             pushSelectionHistory([...selections, ...asRows]);
+            showToast(`${res.summary} (${res.computeMs.toFixed(1)} ms)`, 'ok');
+          } else {
+            showToast(
+              `${res.summary} (${res.computeMs.toFixed(1)} ms) — try lowering threshold or widening band`,
+              'warn',
+            );
           }
-          logDiag(res.summary);
+          logDiag(`${res.summary} [${res.computeMs.toFixed(1)} ms]`, 'info', 'Detector');
         })
         .catch((err) => {
           logDiag(`Detector failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 'Detector');
@@ -784,7 +861,7 @@ export const App: React.FC = () => {
           setDetectorBusy(false);
         });
     },
-    [summary, activeSpecies, activeChannel, viewStartSec, viewEndSec, params, pushSelectionHistory, selections, logDiag],
+    [summary, activeSpecies, activeChannel, viewStartSec, viewEndSec, params, pushSelectionHistory, selections, logDiag, showToast],
   );
 
   const handleAddSelection = useCallback(
@@ -1551,6 +1628,41 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {/* Visible Auto-Dismissing Detector & Action Toast */}
+      {toastBanner && (
+        <div
+          role="status"
+          className="shrink-0 px-3 py-1.5 border-b text-[11.5px] flex items-center justify-between gap-3 z-20"
+          style={{
+            background:
+              toastBanner.kind === 'ok'
+                ? 'var(--ok-soft)'
+                : toastBanner.kind === 'warn'
+                  ? 'var(--warn-soft)'
+                  : 'var(--accent-soft)',
+            borderColor:
+              toastBanner.kind === 'ok'
+                ? 'var(--ok)'
+                : toastBanner.kind === 'warn'
+                  ? 'var(--warn)'
+                  : 'var(--accent)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <span className="font-mono-num truncate" title={toastBanner.text}>
+            {toastBanner.text}
+          </span>
+          <button
+            type="button"
+            onClick={() => setToastBanner(null)}
+            aria-label="Dismiss notification"
+            className="p-0.5 rounded-xs hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Main Studio Body: 48px Left Rail + 276px Context Inspector + Active View */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* 48 px Icon-Only Left Activity Rail */}
@@ -1612,6 +1724,11 @@ export const App: React.FC = () => {
         {/* Main Content + Bottom Drawers */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           <main className="flex-1 min-h-0 overflow-hidden">
+            <PanelErrorBoundary
+              key={view}
+              panelName={view.toUpperCase()}
+              onErrorLog={(panel, msg) => logDiag(msg, 'error', `ErrorBoundary:${panel}`)}
+            >
             {view === 'welcome' && (
               <WelcomeView
                 onOpenFile={(f) => void handleOpenLocalFile(f)}
@@ -1672,6 +1789,7 @@ export const App: React.FC = () => {
                 onUpdateSelection={handleUpdateSelection}
                 onPlaySelection={(sel) => handlePlayRange(sel.beginTimeSec, sel.endTimeSec)}
                 onRunDetector={handleRunDetector}
+                onCancelDetector={() => void sonicBackend.cancelActiveOperation()}
                 onExportRaven={() => void sonicBackend.exportSelections('raven_tsv', selections)}
                 onLoadDemo={(idx) => void handleLoadDemo(idx)}
                 onOpenFile={triggerOpenFile}
@@ -1769,6 +1887,7 @@ export const App: React.FC = () => {
             {view === 'tutorial' && (
               <TutorialView initialPdf={tutorialPdf} initialMode={tutorialMode} />
             )}
+            </PanelErrorBoundary>
           </main>
 
           <SelectionDrawer

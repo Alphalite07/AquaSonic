@@ -133,9 +133,12 @@ soniclet-cli verify --pdf cert.pdf --json cert.json --bib refs.bib
 ## Chapter 7: Gold-Standard Proof Hub, Embedded Tutorial & Complete Bibliography
 
 1. Open **Proof & References** from the left rail and click **Run Live 10-Check Self-Test** to execute all **10/10** analytical DSP, calibration, zero-phase filter, TDOA/2D localization, ROCCA, Shrimp Veto, Sperm IPI, Wiener Denoise, and ONNX parity checks live on your hardware.
-2. Export a **Verification Certificate (PDF / JSON)** or a **1-Click Journal Reproducibility Pack (`.zip`)** containing session parameters, detection tables, PDF 1.4 Verification Certificate, and all **69** CrossRef/DataCite-verified BibTeX entries (`docs/REFERENCES.bib`).
-3. Open **Tutorial** from the left rail for offline searchable 10-chapter documentation and native embedded PDF viewing + 1-click Open External / Download of `Tutorial.pdf`, `Verification_Dossier.pdf`, and `Engineering_Chronicle.pdf` in both standalone `Soniclet.exe` and WebAssembly.
+2. Switch to **Tab 5 (`5. All 19 Detectors Validated`)** inside **Proof & References** to inspect the complete 19-detector cross-validation table (with clickable proof rationale per row), Figure 7, and click **Run Live Detector Smoke Test** to verify core detectors live inside the running app.
+3. Export a **Verification Certificate (PDF / JSON)** or a **1-Click Journal Reproducibility Pack (`.zip`)** containing session parameters, detection tables, PDF 1.4 Verification Certificate, and all **69** CrossRef/DataCite-verified BibTeX entries (`docs/REFERENCES.bib`).
+4. Open **Tutorial** from the left rail for offline searchable 10-chapter documentation and native embedded PDF viewing + 1-click Open External / Download of `Tutorial.pdf`, `Verification_Dossier.pdf`, and `Engineering_Chronicle.pdf` in both standalone `Soniclet.exe` and WebAssembly.
 
 ![Figure 7.1 — Soniclet Proof & References Hub displaying live 10/10 self-verification residuals, cross-software scorecard, and 1-click PDF export](../assets/screenshots/gold_standard_hub.png)
 
-![Figure 7.2 — Soniclet Embedded In-App Tutorial & Complete Categorized Bibliography with offline PDF launcher](../assets/screenshots/in_app_user_guide.png)
+![Figure 7.2 — All 19 Acoustic Detectors Cross-Validated (19/19 PASS) & Native Rust Runtime](../assets/validation_charts/fig7_all_19_detectors_validation.png)
+
+![Figure 7.3 — Soniclet Embedded In-App Tutorial & Complete Categorized Bibliography with offline PDF launcher](../assets/screenshots/in_app_user_guide.png)

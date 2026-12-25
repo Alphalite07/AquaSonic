@@ -320,18 +320,35 @@ const FlowchartCanvasInner: React.FC<FlowchartViewProps> = ({
     [nodes, edges, setNodes, setEdges],
   );
 
-  // Load canonical Rust presets on mount
+  // Load persisted flowchart from localStorage or canonical Rust presets on mount
   useEffect(() => {
+    let restored = false;
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('soniclet.flowchart.v1') : null;
+      if (saved) {
+        const parsed = JSON.parse(saved) as { nodes?: Node<FlowNodeData>[]; edges?: Edge[] };
+        if (Array.isArray(parsed.nodes) && parsed.nodes.length > 0 && Array.isArray(parsed.edges)) {
+          setNodes(parsed.nodes);
+          setEdges(parsed.edges);
+          setSelectedNodeId(parsed.nodes[0]?.id ?? null);
+          restored = true;
+        }
+      }
+    } catch {
+      // Fallback to Rust preset
+    }
     void sonicBackend
       .listFlowchartPresets()
       .then((list) => {
         if (list.length > 0) {
           setPresets(list);
-          setPresetIdx(0);
-          const conv = rustGraphToReactFlow(list[0]);
-          setNodes(conv.nodes);
-          setEdges(conv.edges);
-          setSelectedNodeId(conv.nodes[0]?.id ?? null);
+          if (!restored) {
+            setPresetIdx(0);
+            const conv = rustGraphToReactFlow(list[0]);
+            setNodes(conv.nodes);
+            setEdges(conv.edges);
+            setSelectedNodeId(conv.nodes[0]?.id ?? null);
+          }
         }
       })
       .catch((err) => {
@@ -339,6 +356,17 @@ const FlowchartCanvasInner: React.FC<FlowchartViewProps> = ({
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Auto-persist flowchart edits across reloads
+  useEffect(() => {
+    try {
+      if (typeof localStorage !== 'undefined' && nodes.length > 0) {
+        localStorage.setItem('soniclet.flowchart.v1', JSON.stringify({ nodes, edges }));
+      }
+    } catch {
+      // Quota exceeded; ignore
+    }
+  }, [nodes, edges]);
 
   const handleUndo = useCallback(() => {
     if (undoStack.length === 0) return;

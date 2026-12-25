@@ -11,24 +11,29 @@ use soniclet_detect::DetectionEvent;
 use soniclet_io::UniversalAudioSource;
 use soniclet_store::{export_detection_clips, SelectionRecord};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{ipc::Response, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
 struct AppState {
-    engine: Mutex<SonicletEngine>,
+    engine: Arc<Mutex<SonicletEngine>>,
+    cancel_flag: Arc<AtomicBool>,
     audio: AudioWorker,
     last_recording: Mutex<Option<(Vec<f64>, u32)>>,
 }
 
 impl AppState {
     fn new() -> Self {
+        let eng = SonicletEngine::new(format!(
+            "Native Desktop Tauri v2 ({}-{})",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ));
+        let cancel_flag = Arc::clone(&eng.cancel_flag);
         Self {
-            engine: Mutex::new(SonicletEngine::new(format!(
-                "Native Desktop Tauri v2 ({}-{})",
-                std::env::consts::OS,
-                std::env::consts::ARCH
-            ))),
+            engine: Arc::new(Mutex::new(eng)),
+            cancel_flag,
             audio: AudioWorker::spawn(),
             last_recording: Mutex::new(None),
         }
@@ -42,35 +47,53 @@ fn lock_engine<'a>(state: &'a State<'a, AppState>) -> Result<std::sync::MutexGua
         .map_err(|_| "Engine state lock poisoned".to_string())
 }
 
+async fn run_engine_blocking<T, F>(state: &State<'_, AppState>, f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut SonicletEngine) -> Result<T, String> + Send + 'static,
+{
+    let arc = Arc::clone(&state.engine);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = arc
+            .lock()
+            .map_err(|_| "Engine state lock poisoned".to_string())?;
+        f(&mut guard)
+    })
+    .await
+    .map_err(|e| format!("Background DSP task failed: {e}"))?
+}
+
 // ============================================================================
 // SHARED CONTRACT COMMANDS (100% parity with soniclet-wasm)
 // ============================================================================
 
 #[tauri::command]
-fn open_audio_bytes(
+async fn open_audio_bytes(
     state: State<'_, AppState>,
     name: String,
     bytes: Vec<u8>,
 ) -> Result<String, String> {
-    lock_engine(&state)?.open_audio_bytes(name, bytes)
+    run_engine_blocking(&state, move |eng| eng.open_audio_bytes(name, bytes)).await
 }
 
 #[tauri::command]
-fn open_audio_path(state: State<'_, AppState>, path: String) -> Result<String, String> {
-    let mut eng = lock_engine(&state)?;
-    let p = PathBuf::from(&path);
-    let src = UniversalAudioSource::open(&p, &eng.log)
-        .map_err(|e| format!("Failed to open '{}': {e}", p.display()))?;
-    let name = p
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(&path)
-        .to_string();
-    eng.load_source(name, src)
+async fn open_audio_path(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    run_engine_blocking(&state, move |eng| {
+        let p = PathBuf::from(&path);
+        let src = UniversalAudioSource::open(&p, &eng.log)
+            .map_err(|e| format!("Failed to open '{}': {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&path)
+            .to_string();
+        eng.load_source(name, src)
+    })
+    .await
 }
 
 #[tauri::command]
-fn load_demo_clip(
+async fn load_demo_clip(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     demo_index: usize,
@@ -118,10 +141,13 @@ fn load_demo_clip(
         .find(|p| p.is_file())
         .ok_or_else(|| format!("Bundled demo clip '{filename}' not found in resource or workspace directories"))?;
 
-    let mut eng = lock_engine(&state)?;
-    let src = UniversalAudioSource::open(&found, &eng.log)
-        .map_err(|e| format!("Failed to open demo clip '{}': {e}", found.display()))?;
-    eng.load_source(filename.to_string(), src)
+    let fname_owned = filename.to_string();
+    run_engine_blocking(&state, move |eng| {
+        let src = UniversalAudioSource::open(&found, &eng.log)
+            .map_err(|e| format!("Failed to open demo clip '{}': {e}", found.display()))?;
+        eng.load_source(fname_owned, src)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -176,7 +202,7 @@ fn clear_calibration(state: State<'_, AppState>) -> Result<String, String> {
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-fn compute_spectrogram_tile(
+async fn compute_spectrogram_tile(
     state: State<'_, AppState>,
     channel: usize,
     start_sec: f64,
@@ -193,27 +219,30 @@ fn compute_spectrogram_tile(
     denoise_strength: f64,
     ab_bypass: bool,
 ) -> Result<Response, String> {
-    let bytes = lock_engine(&state)?.compute_spectrogram_tile(
-        channel,
-        start_sec,
-        span_sec,
-        nfft,
-        window_len,
-        overlap_pct,
-        window_kind,
-        filter_mode,
-        filter_low_hz,
-        filter_high_hz,
-        shrimp_veto,
-        denoise_enabled,
-        denoise_strength,
-        ab_bypass,
-    )?;
+    let bytes = run_engine_blocking(&state, move |eng| {
+        eng.compute_spectrogram_tile(
+            channel,
+            start_sec,
+            span_sec,
+            nfft,
+            window_len,
+            overlap_pct,
+            window_kind,
+            filter_mode,
+            filter_low_hz,
+            filter_high_hz,
+            shrimp_veto,
+            denoise_enabled,
+            denoise_strength,
+            ab_bypass,
+        )
+    })
+    .await?;
     Ok(Response::new(bytes))
 }
 
 #[tauri::command]
-fn compute_transform_tile(
+async fn compute_transform_tile(
     state: State<'_, AppState>,
     kind: String,
     channel: usize,
@@ -221,7 +250,10 @@ fn compute_transform_tile(
     span_sec: f64,
     nfft: usize,
 ) -> Result<Response, String> {
-    let bytes = lock_engine(&state)?.compute_transform_tile(kind, channel, start_sec, span_sec, nfft)?;
+    let bytes = run_engine_blocking(&state, move |eng| {
+        eng.compute_transform_tile(kind, channel, start_sec, span_sec, nfft)
+    })
+    .await?;
     Ok(Response::new(bytes))
 }
 
@@ -268,7 +300,7 @@ fn list_regional_presets(state: State<'_, AppState>) -> Result<String, String> {
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-fn run_detector(
+async fn run_detector(
     state: State<'_, AppState>,
     method: String,
     channel: usize,
@@ -280,17 +312,73 @@ fn run_detector(
     shrimp_veto: bool,
     denoise_enabled: bool,
 ) -> Result<String, String> {
-    lock_engine(&state)?.run_detector(
-        method,
-        channel,
-        start_sec,
-        span_sec,
-        low_hz,
-        high_hz,
-        snr_db,
-        shrimp_veto,
-        denoise_enabled,
-    )
+    run_engine_blocking(&state, move |eng| {
+        eng.run_detector(
+            method,
+            channel,
+            start_sec,
+            span_sec,
+            low_hz,
+            high_hz,
+            snr_db,
+            shrimp_veto,
+            denoise_enabled,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn run_detector_chunked(
+    state: State<'_, AppState>,
+    method: String,
+    channel: usize,
+    start_sec: f64,
+    span_sec: f64,
+    low_hz: f64,
+    high_hz: f64,
+    snr_db: f64,
+    shrimp_veto: bool,
+    denoise_enabled: bool,
+    full_file: bool,
+) -> Result<String, String> {
+    run_engine_blocking(&state, move |eng| {
+        eng.run_detector_chunked(
+            method,
+            channel,
+            start_sec,
+            span_sec,
+            low_hz,
+            high_hz,
+            snr_db,
+            shrimp_veto,
+            denoise_enabled,
+            full_file,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+fn cancel_active_operation(state: State<'_, AppState>) -> Result<String, String> {
+    state.cancel_flag.store(true, Ordering::SeqCst);
+    Ok("cancelled".into())
+}
+
+#[tauri::command]
+async fn decimate_audio_wav_bytes(
+    state: State<'_, AppState>,
+    channel: usize,
+    factor: usize,
+) -> Result<Response, String> {
+    let bytes = run_engine_blocking(&state, move |eng| eng.decimate_audio_wav_bytes(channel, factor)).await?;
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
+async fn run_live_detector_smoke_test(state: State<'_, AppState>) -> Result<String, String> {
+    run_engine_blocking(&state, move |eng| eng.run_live_detector_smoke_test()).await
 }
 
 #[tauri::command]
@@ -306,13 +394,16 @@ fn compute_selection_metrics(
 }
 
 #[tauri::command]
-fn compute_soundscape_and_diel(
+async fn compute_soundscape_and_diel(
     state: State<'_, AppState>,
     channel: usize,
     selections_json: String,
     welch_mode: Option<String>,
 ) -> Result<String, String> {
-    lock_engine(&state)?.compute_soundscape_and_diel(channel, selections_json, welch_mode)
+    run_engine_blocking(&state, move |eng| {
+        eng.compute_soundscape_and_diel(channel, selections_json, welch_mode)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -321,35 +412,44 @@ fn list_flowchart_presets(state: State<'_, AppState>) -> Result<String, String> 
 }
 
 #[tauri::command]
-fn run_flowchart(
+async fn run_flowchart(
     state: State<'_, AppState>,
     graph_json: String,
     channel: usize,
     start_sec: f64,
     span_sec: f64,
 ) -> Result<String, String> {
-    lock_engine(&state)?.run_flowchart(graph_json, channel, start_sec, span_sec)
+    run_engine_blocking(&state, move |eng| {
+        eng.run_flowchart(graph_json, channel, start_sec, span_sec)
+    })
+    .await
 }
 
 #[tauri::command]
-fn train_ai_model(
+async fn train_ai_model(
     state: State<'_, AppState>,
     arch: String,
     selections_json: String,
     channel: usize,
     epochs: usize,
 ) -> Result<String, String> {
-    lock_engine(&state)?.train_ai_model(arch, selections_json, channel, epochs)
+    run_engine_blocking(&state, move |eng| {
+        eng.train_ai_model(arch, selections_json, channel, epochs)
+    })
+    .await
 }
 
 #[tauri::command]
-fn build_similarity_and_pca(
+async fn build_similarity_and_pca(
     state: State<'_, AppState>,
     selections_json: String,
     channel: usize,
     k: usize,
 ) -> Result<String, String> {
-    lock_engine(&state)?.build_similarity_and_pca(selections_json, channel, k)
+    run_engine_blocking(&state, move |eng| {
+        eng.build_similarity_and_pca(selections_json, channel, k)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -607,30 +707,47 @@ struct BatchFileResult {
 }
 
 #[tauri::command]
-fn batch_process_folder(folder: String, method: String) -> Result<String, String> {
-    let dir = PathBuf::from(&folder);
-    if !dir.is_dir() {
-        return Err(format!("Folder does not exist: '{folder}'"));
-    }
-    let exts = ["wav", "xwav", "flac", "mp3", "ogg", "m4a", "aac", "aiff", "aif"];
-    let mut files: Vec<PathBuf> = Vec::new();
-    let entries = std::fs::read_dir(&dir)
-        .map_err(|e| format!("Failed to read directory '{folder}': {e}"))?;
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.is_file() {
-            let ok = p
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| exts.contains(&e.to_ascii_lowercase().as_str()))
-                .unwrap_or(false);
-            if ok {
-                files.push(p);
+async fn batch_process_folder(folder: String, method: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = PathBuf::from(&folder);
+        if !dir.is_dir() {
+            return Err(format!("Folder does not exist: '{folder}'"));
+        }
+        let exts = ["wav", "xwav", "flac", "mp3", "ogg", "m4a", "aac", "aiff", "aif"];
+        let mut files: Vec<PathBuf> = Vec::new();
+        let entries = std::fs::read_dir(&dir)
+            .map_err(|e| format!("Failed to read directory '{folder}': {e}"))?;
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                let ok = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| exts.contains(&e.to_ascii_lowercase().as_str()))
+                    .unwrap_or(false);
+                if ok {
+                    files.push(p);
+                }
             }
         }
-    }
-    files.sort();
+        files.sort();
+        run_batch_paths(files, method)
+    })
+    .await
+    .map_err(|e| format!("Batch task failed: {e}"))?
+}
 
+#[tauri::command]
+async fn batch_process_files(paths: Vec<String>, method: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let files: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        run_batch_paths(files, method)
+    })
+    .await
+    .map_err(|e| format!("Batch task failed: {e}"))?
+}
+
+fn run_batch_paths(files: Vec<PathBuf>, method: String) -> Result<String, String> {
     let mut results = Vec::with_capacity(files.len());
     for file_path in files {
         let fname = file_path.display().to_string();
@@ -649,7 +766,7 @@ fn batch_process_folder(folder: String, method: String) -> Result<String, String
                     });
                     continue;
                 }
-                match temp.run_detector(
+                match temp.run_detector_chunked(
                     method.clone(),
                     0,
                     0.0,
@@ -659,6 +776,7 @@ fn batch_process_folder(folder: String, method: String) -> Result<String, String
                     6.0,
                     false,
                     false,
+                    true,
                 ) {
                     Ok(json) => {
                         let parsed: Result<engine::DetectorRunResponse, _> =
@@ -698,7 +816,6 @@ fn batch_process_folder(folder: String, method: String) -> Result<String, String
             }),
         }
     }
-
     serde_json::to_string(&results).map_err(|e| e.to_string())
 }
 
@@ -717,16 +834,22 @@ fn generate_clips_to_dir(
     let selections: Vec<SelectionRecord> = serde_json::from_str(&selections_json)
         .map_err(|e| format!("Invalid selections JSON: {e}"))?;
     let sr = pager.source.meta.sample_rate as f64;
-    let total_frames = pager.source.meta.total_frames.min(eng.memory_cfg.max_viewport_frames() as u64) as usize;
-    let samples = pager
-        .read_cached_window(0, 0, total_frames)
-        .map_err(|e| format!("Failed reading audio for clips: {e}"))?;
+    let total_dur = pager.source.meta.duration_sec;
+    let pad = pad_sec.clamp(0.0, 5.0);
 
-    let detections: Vec<DetectionEvent> = selections
-        .iter()
-        .map(|s| DetectionEvent {
-            start_sec: s.begin_time_sec,
-            end_sec: s.end_time_sec,
+    // Read ONLY each selection's individual [begin - pad, end + pad] window (O(1) RAM even on 50 GB files!)
+    let mut out_paths: Vec<String> = Vec::with_capacity(selections.len());
+    for s in &selections {
+        let w_start = (s.begin_time_sec - pad).max(0.0);
+        let w_end = (s.end_time_sec + pad).min(total_dur).max(w_start + 0.02);
+        let start_frame = (w_start * sr).floor() as u64;
+        let frame_count = (((w_end - w_start) * sr).ceil() as usize).clamp(1, 1_500_000);
+        let samples = pager
+            .read_cached_window(0, start_frame, frame_count)
+            .map_err(|e| format!("Failed reading clip window: {e}"))?;
+        let rel_ev = DetectionEvent {
+            start_sec: (s.begin_time_sec - w_start).max(0.0),
+            end_sec: (s.end_time_sec - w_start).max(0.02),
             low_freq_hz: s.low_freq_hz,
             high_freq_hz: s.high_freq_hz,
             peak_freq_hz: s.peak_freq_hz,
@@ -735,13 +858,14 @@ fn generate_clips_to_dir(
             label: s.label.clone(),
             detector: s.detector_source.clone(),
             notes: s.notes.clone(),
-        })
-        .collect();
-
-    let paths = export_detection_clips(&samples, sr, &detections, Path::new(&out_dir), pad_sec)
-        .map_err(|e| format!("Clip export failed: {e}"))?;
-    let out: Vec<String> = paths.into_iter().map(|p| p.display().to_string()).collect();
-    serde_json::to_string(&out).map_err(|e| e.to_string())
+        };
+        let paths = export_detection_clips(&samples, sr, &[rel_ev], Path::new(&out_dir), 0.0)
+            .map_err(|e| format!("Clip export failed: {e}"))?;
+        for p in paths {
+            out_paths.push(p.display().to_string());
+        }
+    }
+    serde_json::to_string(&out_paths).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -835,7 +959,26 @@ fn load_live_recording_to_workspace(
     lock_engine(&state)?.open_audio_bytes(clip_name, wav)
 }
 
+fn install_crash_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let log_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("soniclet_logs")))
+            .unwrap_or_else(|| PathBuf::from("soniclet_logs"));
+        let _ = std::fs::create_dir_all(&log_dir);
+        let ts = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+        let path = log_dir.join(format!("crash-{ts}.log"));
+        let msg = format!(
+            "Soniclet v1.0.0 Panic Report ({})\n{}\n",
+            chrono::Utc::now().to_rfc3339(),
+            info
+        );
+        let _ = std::fs::write(&path, msg);
+    }));
+}
+
 fn main() {
+    install_crash_panic_hook();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -855,6 +998,10 @@ fn main() {
             get_playback_pcm,
             list_regional_presets,
             run_detector,
+            run_detector_chunked,
+            cancel_active_operation,
+            decimate_audio_wav_bytes,
+            run_live_detector_smoke_test,
             compute_selection_metrics,
             compute_soundscape_and_diel,
             list_flowchart_presets,
@@ -877,6 +1024,7 @@ fn main() {
             save_workspace_file,
             load_workspace_file,
             batch_process_folder,
+            batch_process_files,
             generate_clips_to_dir,
             start_live_capture,
             stop_live_capture,

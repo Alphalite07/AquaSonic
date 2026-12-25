@@ -449,7 +449,7 @@ def build_chronicle_html(md_text: str) -> str:
     <div class="sub">Genesis, Tauri v2 + React 19 + WebGL2 + React Flow Architecture, Arabian Sea &amp; Regional Marine Suite, 6 Visual Benchmarks, Honest Limitations &amp; 18-Question Viva Q&amp;A</div>
     <div>
       <span class="pill">11-Crate Rust Core</span>
-      <span class="pill">91/91 Passing Tests</span>
+      <span class="pill">92/92 Passing Tests</span>
       <span class="pill">69 Verified References</span>
       <span class="pill">18 Viva Defenses</span>
     </div>

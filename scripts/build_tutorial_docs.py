@@ -279,7 +279,7 @@ BASE_CSS = """
   }
   pre {
     background: #0f172a; color: #e2e8f0; padding: 10px 12px; border-radius: 6px;
-    font-size: 8.1pt; overflow-x: auto; page-break-inside: avoid;
+    font-size: 8.1pt; overflow-x: auto; white-space: pre-wrap; word-break: break-word; page-break-inside: avoid;
   }
   pre code { background: none; color: inherit; padding: 0; }
   table {
@@ -446,12 +446,12 @@ def build_chronicle_html(md_text: str) -> str:
     <img src="{logo_uri}" alt="Soniclet Logo"/>
     <div class="kicker">Complete Engineering Chronicle &amp; Architectural Defense</div>
     <h1>Soniclet v1.0.0 (2027)<br/>Engineering Chronicle</h1>
-    <div class="sub">Genesis, Tauri v2 + React 19 + WebGL2 + React Flow Architecture, Arabian Sea &amp; Regional Marine Suite, 6 Visual Benchmarks, Honest Limitations &amp; 15-Question Viva Q&amp;A</div>
+    <div class="sub">Genesis, Tauri v2 + React 19 + WebGL2 + React Flow Architecture, Arabian Sea &amp; Regional Marine Suite, 6 Visual Benchmarks, Honest Limitations &amp; 18-Question Viva Q&amp;A</div>
     <div>
       <span class="pill">11-Crate Rust Core</span>
-      <span class="pill">85+ Passing Tests</span>
-      <span class="pill">65 Verified References</span>
-      <span class="pill">15 Viva Defenses</span>
+      <span class="pill">91/91 Passing Tests</span>
+      <span class="pill">69 Verified References</span>
+      <span class="pill">18 Viva Defenses</span>
     </div>
     <div class="kpi-strip">
       <div class="kpi"><div class="val">5.7x–25.5x</div><div class="lbl">Faster vs Python/SciPy</div></div>

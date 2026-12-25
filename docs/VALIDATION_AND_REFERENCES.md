@@ -3,7 +3,7 @@
 **Author:** Anbu Saravanan ([ORCID: 0009-0009-1770-7700](https://orcid.org/0009-0009-1770-7700))  
 **Version:** `v1.0.0` (2027) • **Zenodo DOI:** [10.5281/zenodo.25562296](https://doi.org/10.5281/zenodo.25562296)
 
-Every metric on this page was produced by executing **Soniclet v1.0.0** (**11-crate** Rust workspace, **85+** passing automated Rust tests, **10-check** live self-verification engine, **65** CrossRef-verified BibTeX references) natively on **real open-access bioacoustics recordings** downloaded via [`scripts/fetch_validation_data.py`](../scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](../scripts/validate_physics_and_detectors.py) against **SciPy**, **Scripps Triton MATLAB equations**, **`scikit-maad`**, and **Python `onnxruntime`**.
+Every metric on this page was produced by executing **Soniclet v1.0.0** (**11-crate** Rust workspace, **91/91** passing automated Rust tests, **10-check** live self-verification engine, **69** CrossRef/DataCite-verified BibTeX references) natively on **real open-access bioacoustics recordings** downloaded via [`scripts/fetch_validation_data.py`](../scripts/fetch_validation_data.py) and cross-validated independently via [`scripts/validate_physics_and_detectors.py`](../scripts/validate_physics_and_detectors.py) against **SciPy**, **Scripps Triton MATLAB equations**, **`scikit-maad`**, and **Python `onnxruntime`**.
 
 ---
 
@@ -78,14 +78,14 @@ Evaluated on real NOAA NEFSC Stellwagen Bank recording `NOPP6_EST_20090328_00000
 | **VAD Energy Segmenter** | Cornell BirdNET `soundscape.wav` (30 s, 48 kHz) | `9` vocal activity segments | `4.38 ms` |
 | **Visual Flowchart DAG (`Odontocete Preset`)** | DCLDE 2011 Bottlenose Dolphin (click-bout excerpt) | `8` nodes executed → `137` clicks, `0` whistles | `26.60 ms` |
 
-### 4.2 New Verified Scientific Modules (85+ Workspace Tests & 10-Check Live Self-Test)
+### 4.2 New Verified Scientific Modules (91/91 Workspace Tests & 10-Check Live Self-Test)
 - **ROCCA 50-Feature Random Forest (`soniclet-detect/src/rocca.rs`):** Extracts all 50 Oswald et al. (2007) whistle contour features (start/end/min/max/mean/median/std/quartiles, slope stats, inflection counts, sweep percentages, time-step ratios) and classifies individual whistles and encounter-level dolphin groups with deterministic RF voting.
-- **Snapping-Shrimp Impulse Veto (`soniclet-detect/src/veto.rs`):** Broadband kurtosis + Teager-Kaiser transient detector that masks tropical *Alpheus*/*Synalpheus* snapping-shrimp clicks prior to tonal whistle/baleen detection without distorting narrowband contours.
+- **2–200 kHz Snapping-Shrimp Cavitation Veto & Reef Snap-Rate Ecology (`soniclet-detect/src/veto.rs`):** Broadband kurtosis (`κ = µ₄ / µ₂² − 3`) + Teager-Kaiser transient detector with `2–10 kHz` LF cavitation anchor & precursor-doublet gating (Au & Banks 1998; Versluis et al. 2000) paired with Unbiased Median-Welch (`+1.5917 dB`) and Dual-Mode Reef Snap-Rate & Diel Ecology (Everest et al. 1948; Lillis et al. 2017) — verified on anonymized 96 kHz coastal reef SoundTrap recordings (`< 200 ms` open of 345 MB files, removing `2.29–9.89 dB` impulsive PSD bias).
 - **Sperm Whale Cepstral IPI (`soniclet-detect/src/sperm_ipi.rs`):** Ensemble power-cepstrum Inter-Pulse Interval (IPI) estimator converting multi-pulse click reflections (`2–9 ms`) into acoustic body-length estimates via Gordon (1991) and Growcott et al. (2011) regression equations.
 - **Fish Chorus Detector (`soniclet-detect/src/fish.rs`):** Band-integrated low/mid-frequency biological chorus bout detector (`100–2,000 Hz`) with diel dusk/dawn envelope tracking.
 - **Multi-Pair 2D TDOA Localization & Delay-and-Sum Beamforming (`soniclet-detect/src/localize.rs`):** Hyperbolic Gauss-Newton 2D source localization across multi-hydrophone arrays plus steerable delay-and-sum spatial response scanning.
 - **Spectral Gating / Wiener Denoise & Morlet Wavelet / Cepstrogram (`soniclet-dsp/src/denoise.rs`, `wavelet.rs`):** Stationary noise-floor estimation with Wiener gain smoothing (verified SNR improvement in live self-test) plus continuous Morlet wavelet scalograms and real cepstrograms.
-- **10-Check Live Self-Verification (`soniclet verify` & `Proof & References` Hub):** Verifies (1) Parseval energy conservation, (2) Triton `hanning(N)` vs. periodic Hann, (3) ISO 18405 SPL/SEL calibration, (4) Zero-phase FIR/SOS `filtfilt` symmetry, (5) HARP `.tf` interpolation, (6) TDOA bearing & 2D localization, (7) Click/Flowchart DAG determinism, (8) ONNX IR v7 parity, (9) ROCCA 50-feature & Snapping-Shrimp Veto integrity, and (10) Sperm Whale Cepstral IPI & Wiener Denoise SNR gain.
+- **10-Check Live Self-Verification (`soniclet-cli verify` & `Proof & References` Hub):** Verifies (1) Parseval energy conservation, (2) Triton `hanning(N)` vs. periodic Hann, (3) ISO 18405 SPL/SEL calibration, (4) Zero-phase FIR/SOS `filtfilt` symmetry, (5) HARP `.tf` interpolation, (6) TDOA bearing & 2D localization, (7) Click/Flowchart DAG determinism, (8) ONNX IR v7 parity, (9) ROCCA 50-feature & Snapping-Shrimp Veto integrity, and (10) Sperm Whale Cepstral IPI & Wiener Denoise SNR gain.
 
 ---
 
@@ -116,13 +116,13 @@ Trained natively in Rust using shuffled mini-batch AdamW on **6 real bioacoustic
 | **ImageSet PNG** | Opened & decoded with Pillow (`PIL.Image`) | **PASS** (`127×513 px`) |
 | **Triton `.ltsa` v4 & `.ltsa64`** | Exact byte-for-byte write + readback equality | **PASS** (`v4=True`, `ltsa64=True`) |
 | **Scripps `.x.wav` (`harp` chunk)** | Write + magic-byte reopen with HARP metadata preserved | **PASS** (`True`) |
-| **Flowchart `.sflow.json`** | Valid JSON schema round-trip | **PASS** (`8` nodes) |
+| **Flowchart `.sletflow.json`** | Valid JSON schema round-trip | **PASS** (`8` nodes) |
 
 ---
 
-## 7. Authoritative Scientific References & Open-Access Datasets (65 BibTeX Entries)
+## 7. Authoritative Scientific References & Open-Access Datasets (69 BibTeX Entries)
 
-Complete CrossRef-verified BibTeX entries (**65** categorized references) live in [`docs/REFERENCES.bib`](REFERENCES.bib).
+Complete CrossRef/DataCite-verified BibTeX entries (**69** categorized references) live in [`docs/REFERENCES.bib`](REFERENCES.bib).
 
 ### Key Open-Access Datasets Used
 1. **DCLDE Challenges & Datasets (2011, 2013, 2015, 2018, 2022, 2027)** — NOAA NCEI Passive Acoustic Data Archive (`10.25921/PF0H-SQ72`, `gs://noaa-passive-bioacoustic`).

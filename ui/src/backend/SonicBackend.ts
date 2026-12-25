@@ -484,6 +484,7 @@ function toRustSelectionRecords(selections: SelectionRow[], sourceName: string) 
     spl_rms_db: s.snrDb,
     peak_freq_hz: s.peakFreqHz,
     notes: s.notes ?? '',
+    created_utc: new Date().toISOString(),
   }));
 }
 
@@ -1293,6 +1294,7 @@ export class SonicBackend {
 
   public async listFlowchartPresets(): Promise<RustFlowGraph[]> {
     try {
+      await this.init();
       const raw = this.isTauri
         ? await this.invokeTauri<string>('list_flowchart_presets')
         : this.requireWasm().list_flowchart_presets();
@@ -1372,14 +1374,28 @@ export class SonicBackend {
         accuracy: r.report.accuracy ?? 0,
         classes: r.labels ?? [],
         confusionMatrix: r.report.confusion_matrix ?? [],
-        pcaPoints: (r.cluster_pts ?? []).map((pt, i) => ({
-          id: `pt-${pt.id ?? i}`,
-          label: pt.label,
-          x: pt.x,
-          y: pt.y,
-          cluster: pt.cluster,
-          tSec: pt.start_sec ?? selections[i]?.beginTimeSec ?? 0,
-        })),
+        pcaPoints: (r.cluster_pts ?? []).map((pt, i) => {
+          const p = pt as unknown as {
+            id?: number;
+            index?: number;
+            label?: string;
+            x?: number;
+            y?: number;
+            cluster?: number;
+            cluster_id?: number;
+            start_sec?: number;
+          };
+          return {
+            id: `pt-${p.index ?? p.id ?? i}`,
+            label: p.label ?? 'Clip',
+            x: Number.isFinite(p.x) ? Number(p.x) : 0,
+            y: Number.isFinite(p.y) ? Number(p.y) : 0,
+            cluster: p.cluster_id ?? p.cluster ?? 0,
+            tSec: Number.isFinite(p.start_sec)
+              ? Number(p.start_sec)
+              : (selections[i]?.beginTimeSec ?? 0),
+          };
+        }),
         heldOutMatches: [],
         computeMs: r.compute_ms ?? 0,
       };
@@ -1406,17 +1422,28 @@ export class SonicBackend {
         : this.requireWasm().build_similarity_and_pca(selectionsJson, channel, k);
       const parsed = JSON.parse(raw) as {
         count: number;
-        cluster_pts: Array<{ id: number; label: string; x: number; y: number; cluster: number }>;
+        cluster_pts: Array<{
+          id?: number;
+          index?: number;
+          label?: string;
+          x?: number;
+          y?: number;
+          cluster?: number;
+          cluster_id?: number;
+          start_sec?: number;
+        }>;
       };
       return {
         count: parsed.count,
         pcaPoints: (parsed.cluster_pts ?? []).map((pt, i) => ({
-          id: `pca-${pt.id ?? i}`,
-          label: pt.label,
-          x: pt.x,
-          y: pt.y,
-          cluster: pt.cluster,
-          tSec: selections[i]?.beginTimeSec ?? 0,
+          id: `pca-${pt.index ?? pt.id ?? i}`,
+          label: pt.label ?? 'Clip',
+          x: Number.isFinite(pt.x) ? Number(pt.x) : 0,
+          y: Number.isFinite(pt.y) ? Number(pt.y) : 0,
+          cluster: pt.cluster_id ?? pt.cluster ?? 0,
+          tSec: Number.isFinite(pt.start_sec)
+            ? Number(pt.start_sec)
+            : (selections[i]?.beginTimeSec ?? 0),
         })),
       };
     } catch (err) {
@@ -1441,21 +1468,36 @@ export class SonicBackend {
         : this.requireWasm().search_similar(startSec, endSec, channel, topK);
       const parsed = JSON.parse(raw) as {
         hits: Array<{
-          id: number;
-          label: string;
-          start_sec: number;
-          low_freq_hz: number;
-          high_freq_hz: number;
-          similarity: number;
+          index?: number;
+          id?: number;
+          cosine_similarity?: number;
+          similarity?: number;
+          label?: string;
+          start_sec?: number;
+          low_freq_hz?: number;
+          high_freq_hz?: number;
+          item?: {
+            id?: number;
+            label?: string;
+            start_sec?: number;
+            low_freq_hz?: number;
+            high_freq_hz?: number;
+          };
         }>;
       };
-      return (parsed.hits ?? []).map((h, i) => ({
-        id: `sim-${h.id ?? i}`,
-        tSec: h.start_sec,
-        similarity: h.similarity,
-        predicted: h.label,
-        fPeakHz: Math.round((h.low_freq_hz + h.high_freq_hz) * 0.5),
-      }));
+      return (parsed.hits ?? []).map((h, i) => {
+        const startSec = h.item?.start_sec ?? h.start_sec ?? 0;
+        const lowHz = h.item?.low_freq_hz ?? h.low_freq_hz ?? 500;
+        const highHz = h.item?.high_freq_hz ?? h.high_freq_hz ?? 4000;
+        const sim = h.cosine_similarity ?? h.similarity ?? 0;
+        return {
+          id: `sim-${h.item?.id ?? h.index ?? h.id ?? i}`,
+          tSec: Number.isFinite(startSec) ? startSec : 0,
+          similarity: Number.isFinite(sim) ? sim : 0,
+          predicted: h.item?.label ?? h.label ?? 'Match',
+          fPeakHz: Math.round(((Number.isFinite(lowHz) ? lowHz : 0) + (Number.isFinite(highHz) ? highHz : 0)) * 0.5),
+        };
+      });
     } catch (err) {
       throw this.reportError('SimilaritySearch', err);
     }

@@ -29,31 +29,34 @@
 
 ## Chapter 2: Guided Tour of the Studio Interface
 
-### 9 Primary Views + 4 Workspace Submodes
-Use the left navigation rail to switch views instantaneously without closing your active recording:
+### 9 Primary Views + 11 Workspace Submodes
+Use the left navigation rail to switch views instantaneously without closing your active recording, or click the close (`×`) button on the top file tab to cleanly unload audio and free caches:
 
 | View / Submode | Best Suited For |
 | :--- | :--- |
-| **Workspace — `Studio Pro`** | Everyday all-in-one browsing: WebGL2 `R32F` Spectrogram, Overview Minimap, Waveform, Welch PSD, and collapsible Context Inspector |
-| **Workspace — `Triton 4-Panel`** | Linked Scripps Triton workflow: LTSA Overview ↔ High-Res Spectrogram ↔ Waveform Mipmap ↔ Calibrated Welch PSD |
-| **Workspace — `3D Surface`** | Interactive GPU-accelerated 3D Surface / Waterfall spectrogram with calibrated `Time / Freq / dB` cage |
-| **Workspace — `Wavelet / Cepstrogram`** | Continuous Morlet Wavelet scalogram and real Cepstrogram for transient impulse and Sperm Whale IPI inspection |
-| **Flowchart** | Interactive **React Flow** visual DAG pipeline builder (`.sflow.json`) with draggable nodes, Bézier edges, and live per-node timing/hit badges |
-| **Click & DetEdit QA** | Rapid odontocete click QA (`MSN` waveform stack, `MSP` mean spectrum, ICI histogram) + **Sperm Whale Cepstral IPI** body-length estimation |
-| **Soundscape & Diel** | ISO 18405 broadband metrics, exceedance percentiles (L₅–L₉₅), MANTA Hybrid Millidecade Spectra (HMS), **24h Diel Activity** heatmap, **Fish Chorus**, **Stereo Bearing-Time**, and **Multi-Pair 2D TDOA Localization** |
-| **AI Studio** | **ROCCA** 50-feature Random Forest whistle classification, BirdNET v2.4 ONNX scanning, Active Learning (`Y`/`N`), Agile Few-Shot MLP & 2D CNN training, Similarity Search & 2D PCA |
-| **Live Capture** | Real-time scrolling spectrogram, VU meter, and direct WAV recording from any OS audio device or USB hydrophone ADC |
-| **Batch Queue** | Multi-core folder-level BatchLTSA, metrics, and detector scheduling |
-| **Proof & References** | Live **10/10** numerical self-verification, 20-benchmark metrology scorecard, dataset provenance, **65** CrossRef-verified BibTeX references, and 1-click PDF / Reproducibility Pack `.zip` export |
-| **Tutorial** | Embedded offline searchable documentation, keyboard shortcuts, calibration formulas, and 1-click PDF launcher |
+| **Workspace — `Spectrogram` (Studio Pro)** | Everyday all-in-one browsing: WebGL2 `R32F` Spectrogram, Overview Minimap scrub, Zoom/Pan/Fit bar, Waveform, draggable Min/Max dB Colorbar, and collapsible Context Inspector |
+| **Workspace — `LTSA` & `Multi-Line`** | Multi-day Long-Term Spectral Average browsing and Raven-style multi-row wraparound spectrograms |
+| **Workspace — `Mel`, `Wavelet` & `Cepstrogram`** | Mel-frequency spectrograms, Continuous Morlet Wavelet scalograms, and real Cepstrograms for transient impulse and Sperm Whale IPI inspection |
+| **Workspace — `3D Surface`** | Interactive GPU-accelerated 3D Surface / Wireframe / Waterfall spectrogram with Reset Camera and live Min/Max dB + Colormap sync |
+| **Workspace — `Waveform`, `Welch PSD`, `Triton 4-Panel` & `Raven Pro`** | Linked Scripps Triton 4-panel (`LTSA ↔ Spec ↔ Waveform ↔ Mean/Median Welch PSD`) and Raven Pro selection-centric layout |
+| **Flowchart** | Interactive **React Flow** visual DAG pipeline builder (`.sletflow.json`) with **23 node kinds**, full Add/Edit/Delete Node & Edge, Duplicate, Bypass, Auto-Layout, Fit View, Undo/Redo, and live per-node Rust timing/item badges |
+| **Click & DetEdit QA** | Rapid odontocete click QA (`MSN` waveform stack, `MSP` mean spectrum, ICI histogram, bulk Confirm/Reject/Delete/Relabel/Undo, click playback) + **Sperm Whale Cepstral IPI** body-length estimation + GCC-PHAT Bearing-Time |
+| **Soundscape & Diel** | ISO 18405 broadband metrics, empirical exceedance percentiles (L₅–L₉₅), MANTA Hybrid Millidecade Spectra (HMS) + CSV export, **Unbiased Median-Welch (+1.59 dB)** toggle, real **ACI / ADI / BI / NDSI**, **Reef Snap-Rate & Diel Ecology** (Lillis et al. 2017 / Everest et al. 1948) + CSV export, and **24h Diel Activity** |
+| **AI Studio** | **ROCCA** 50-feature Random Forest whistle classification, BirdNET v2.4 ONNX + Geo-Filter & PAMGuard DL framework selector, native Rust Agile MLP / 2D CNN training, interactive 2D PCA Cluster Plot (click dot → jump to time), Cosine Similarity Search, and PyTorch recipe export |
+| **Live Capture** | Real-time scrolling spectrogram, VU meter, Start/Stop Recording, Save WAV, Discard, and 1-click **Open Recording in Workspace** |
+| **Batch Queue** | Multi-file / folder-level queue with Add Files/Folder, per-row Remove, Clear Queue, Cancel, and **9 operations** (`BatchLTSA`, `TriHyb HMS`, `Flowchart`, `Decimate`, `Batch Clips`, etc.) |
+| **Proof & References** | Live **10/10** numerical self-verification, 20-benchmark metrology scorecard, dataset provenance, **69** CrossRef/DataCite-verified BibTeX references, PDF/JSON Verification Certificate, and 1-click `.zip` Reproducibility Pack |
+| **Tutorial** | Embedded offline 10-chapter searchable guide + native embedded PDF viewer & external launcher for `Tutorial.pdf`, `Verification_Dossier.pdf`, and `Engineering_Chronicle.pdf` (Desktop & WebAssembly) |
 
-### Pro Studio Ergonomics, `Ctrl+K` Palette, `A/B` Bypass & 4 Studio Themes
-- **`Ctrl+K` Command Palette:** Press `Ctrl+K` (or `Cmd+K` on macOS) from anywhere to jump to any view, apply an Arabian Sea species preset, toggle Snapping-Shrimp Veto, switch themes, or run the live self-test without touching a nested menu.
-- **Instant `A/B` Bypass:** Toggle **`A/B` Bypass** in the top bar or Inspector to compare raw unfiltered audio vs. your active zero-phase bandpass filter, **Spectral Gating / Wiener Denoise**, and **Snapping-Shrimp Impulse Veto** in real time—both visually on the WebGL2 spectrogram and audibly during playback.
-- **Harmonic Cursor (`1x–5x`) & Selection Table (`Ctrl+Z` / `Ctrl+Y`):** Trace fundamental frequencies and harmonic overtone stacks directly on the spectrogram, with full Undo/Redo selection history.
-- **4 Studio Themes & RAM Manager:** Switch between **Obsidian Studio**, **Triton Deep Ocean**, **Raven Daylight**, and **Ship Bridge Night-Watch**—and tune your RAM cache budget (`512 MB → 32 GB` on Desktop).
+### Pro Studio Ergonomics, 13 Keyboard Shortcuts (`?`), `Ctrl+K`, `A/B` Bypass & Saved Workspaces
+- **13 Focus-Safe Keyboard Shortcuts (`?` Modal):** Press **`?`** anywhere (outside text inputs) to inspect all 13 live shortcuts: `Space` (Play/Pause), `B` (`A/B` Filter/Denoise/Shrimp-Veto Bypass), `Ctrl+K` (Command Palette), `Ctrl+B` (Inspector Drawer), `Ctrl+O` (Open File), `Ctrl+Z` / `Ctrl+Shift+Z` (Undo/Redo Selection Table or Flowchart), `Delete`/`Backspace` (Delete selected Annotation, Flowchart Node, or Wire), `Y` / `N` (Confirm/Reject), `←`/`→` (Pan), `Esc` (Cancel drag / Close modal), and Mouse Wheel / Right-Click Context Menu (`300-DPI PNG/SVG` export).
+- **Instant `A/B` Bypass & Mean vs. Unbiased Median-Welch (`+1.59 dB`):** Toggle **`A/B` Bypass** (`B`) to compare raw unfiltered audio vs. your active zero-phase bandpass filter, **Spectral Gating / Wiener Denoise**, and **2–200 kHz Snapping-Shrimp Cavitation Veto** visually and audibly. Switch Welch PSD averaging between standard ISO Mean and **Unbiased Median-Welch (`+1.5917 dB`)** to eliminate impulsive snapping-shrimp floor bias.
+- **Selection Table Inline CRUD & Calibration:** Drag on the spectrogram with live `Δt | Δf` HUD, inline-edit Label/Time/Freq/Notes, filter by text or review status, sort columns, click to jump, play single selections, import Raven/Audacity/CSV, and export across **7 formats** (Raven TSV, Audacity, CSV, JSON, Tethys XML, SQLite SQL, WAV Clip) with full Undo/Redo. Load/unload Triton `.tf` transfer functions, switch ISO 18405 water/air references, use the inline unit converter, and save/restore full sessions via **`.soniclet.json`**.
+- **4 Studio Themes & RAM Manager:** Switch between **Obsidian Studio**, **Triton Deep Ocean**, **Raven Daylight** (full high-contrast light mode), and **Ship Bridge Night-Watch** — and tune your RAM cache budget (`512 MB → 32 GB` on Desktop).
 
 ![Figure 2.1 — Soniclet's 4 Studio Themes (Obsidian Studio, Triton Deep Ocean, Raven Daylight, Ship Bridge Night-Watch) rendered live on real DCLDE & terrestrial recordings](../assets/screenshots/themes_and_multiwindow.png)
+
+![Figure 2.2 — Raven Daylight Light Theme with the 13-shortcut Keyboard Reference modal (?) active on real DCLDE odontocete audio](../assets/screenshots/daylight_and_shortcuts.png)
 
 ---
 
@@ -66,7 +69,7 @@ Use the left navigation rail to switch views instantaneously without closing you
    - *Arabian Sea Humpback Whale (`Megaptera novaeangliae`, Endangered)* (`80–4,000 Hz`, `NFFT 2048`, `GPL` + `BLED`)
    - *Sri Lankan Pygmy Blue Whale*, *Sperm Whale (`Physeter macrocephalus`)*, and *Coastal Fish Chorus*.
 2. **Open Marine Data & `.tf` Calibration:** Drag a Scripps HARP `.x.wav`/`.hrp`, Ocean Instruments **SoundTrap `.sud`**, or NOAA DCLDE `.wav`/`.flac` recording plus your `.tf` calibration file into Soniclet.
-3. **Enable Snapping-Shrimp Impulse Veto & Wiener Denoise:** In shallow tropical coastal waters (<30 m), broadband *Alpheus*/*Synalpheus* snapping-shrimp clicks saturate spectrograms. Toggle **Shrimp Veto** to suppress broadband impulses before tonal whistle extraction, and toggle **`A/B` Bypass** to verify that narrowband dolphin contours remain intact.
+3. **Enable 2–200 kHz Snapping-Shrimp Cavitation Veto, Coastal Reef Health Advisor & Wiener Denoise:** In shallow tropical coastal waters (<30 m), broadband *Alpheus*/*Synalpheus* cavitation bubble collapses (`2–200 kHz`, Au & Banks 1998; Versluis et al. 2000) elevate broadband PSD floors by `2.29–9.89 dB` and trigger false alarms. Soniclet automatically computes **2–20 kHz Excess Kurtosis (κ)** and **Reef Snap Rate (snaps/min)** in the **Coastal Reef Health Advisor** card. Toggle **Shrimp Veto** to blank broadband impulses using the `2–10 kHz` LF cavitation anchor + precursor-doublet gate, switch Welch PSD to **Unbiased Median-Welch (`+1.5917 dB`)**, and toggle **`A/B` Bypass (`B`)** to verify that narrowband dolphin contours remain intact.
 4. **Switch to `Triton 4-Panel` & `3D Surface`:** Click anywhere on the LTSA overview to jump the high-resolution Spectrogram, Waveform, and Welch PSD to that timestamp, or switch to **3D Surface** to inspect harmonic structure in 3D.
 
 ![Figure 3.1 — Linked Triton 4-Panel Workspace (LTSA + Spectrogram + Waveform + Welch PSD) on real NOAA DCLDE marine audio](../assets/screenshots/triton_4panel.png)
@@ -75,15 +78,15 @@ Use the left navigation rail to switch views instantaneously without closing you
 
 ---
 
-## Chapter 4: Tutorial 2 — Odontocete Clicks, Sperm Whale IPI, 2D Localization & React Flow DAG
+## Chapter 4: Tutorial 2 — 19 Detectors, Odontocete Clicks, Reef Ecology & 23-Node React Flow DAG
 
-1. **Click QA & Sperm Whale Cepstral IPI:** Load a high-sample-rate odontocete recording (e.g., DCLDE 2011 `01_bottlenose_dolphin_dclde2011.wav`). Switch to **Click & DetEdit QA** to inspect the concatenated click spectrogram, mean power spectrum (`MSP`), normalized waveform stack (`MSN`), Inter-Click Interval (ICI) histogram, and **Sperm Whale Cepstral IPI** (estimating body length in meters via Gordon 1991 / Growcott et al. 2011 equations).
-2. **Soundscape, 24h Diel Activity & 2D Localization:** Load a multi-channel recording (e.g., DCLDE 2027 `02_cape_cod_whale_stereo_dclde2027.flac`) and open **Soundscape & Diel** to inspect MANTA Hybrid Millidecade Spectra, **24h Diel Activity** patterns, **Fish Chorus** bouts, **Stereo Bearing-Time**, and **Multi-Pair 2D TDOA Localization / Delay-and-Sum Beamforming**.
-3. **Build & Execute a React Flow Visual Flowchart:** Open **Flowchart**, load a preset (e.g., *Arabian Sea Coastal Dolphin Chain* or *Marine PAM All-in-One*), drag nodes, connect ports, and click **Run Flowchart**. Every node reports live execution time (`ms`) and detection count, flowing directly into the Selection Table.
+1. **19 Integrated Detectors & Click QA / Sperm Whale IPI:** Choose from **19 detectors** directly in the Workspace toolbar (`BLED Energy`, `SPICE Clicks`, `PAMGuard Click Delphinid`, `Beaked Whale Sweep`, `NBHF Porpoise`, `Whistle & Moan`, `ROCCA 50-Feature`, `PAMGuard GPL`, `Triton Airgun`, `Fin Whale 20Hz`, `Ship Passage`, `Fish Chorus`, `Sperm Whale IPI`, `Right Whale Upcall`, `Spectrogram XCorr`, `Stereo TDOA Bearing`, `2D Beamformer`, `Reef Snap Ecology`, `VAD Segmenter`). Load a high-sample-rate odontocete recording (e.g., DCLDE 2011 `01_bottlenose_dolphin_dclde2011.wav`) and switch to **Click & DetEdit QA** to inspect the concatenated click spectrogram, mean power spectrum (`MSP`), normalized waveform stack (`MSN`), Inter-Click Interval (ICI) histogram, bulk QA actions, and **Sperm Whale Cepstral IPI** (Gordon 1991 / Growcott et al. 2011).
+2. **Soundscape, Reef Snap-Rate Ecology & 24h Diel Activity:** Load a multi-channel recording (e.g., DCLDE 2027 `02_cape_cod_whale_stereo_dclde2027.flac`) and open **Soundscape & Diel** to inspect empirical exceedance percentiles (`L05–L95`), MANTA Hybrid Millidecade Spectra (HMS + CSV export), **Unbiased Median-Welch (`+1.59 dB`)**, real **ACI / ADI / BI / NDSI**, **Reef Snap-Rate & Diel Ecology** (Lillis et al. 2017 / Everest et al. 1948 + CSV export), and **24h Diel Activity**.
+3. **Build & Execute a 23-Node React Flow Visual Flowchart:** Open **Flowchart**, load a canonical Rust preset (e.g., *Arabian Sea Coastal PAM + Shrimp Veto* or *Marine PAM All-in-One*), add any of the **23 node kinds**, edit typed node parameters in the right Inspector, duplicate or bypass nodes, delete nodes or wires via toolbar/Inspector/`Delete` key, auto-layout or fit view, undo/redo, save/load `.sletflow.json`, and click **Run Pipeline**. Every node reports real Rust execution time (`ms`) and produced item count.
 
 ![Figure 4.1 — Click & DetEdit QA displaying concatenated click spectra, mean MSP, waveform stack, ICI distribution, and Sperm Whale IPI](../assets/screenshots/labelvis_click_qa.png)
 
-![Figure 4.2 — Soundscape, 24h Diel Activity & Stereo Bearing-Time Display on real DCLDE 2027 Cape Cod Bay marine FLAC](../assets/screenshots/pamguard_bearing_time.png)
+![Figure 4.2 — Soundscape Ecology, Empirical Percentiles (L05–L95), MANTA HMS, Real ACI/ADI/BI/NDSI & Reef Snap-Rate Card on real DCLDE 2027 Cape Cod Bay marine FLAC](../assets/screenshots/soundscape_diel.png)
 
 ![Figure 4.3 — Interactive React Flow Visual Model Flowchart DAG executed live on real audio with per-node timing and hit badges](../assets/screenshots/flowchart_builder.png)
 
@@ -102,36 +105,36 @@ Use the left navigation rail to switch views instantaneously without closing you
 
 ---
 
-## Chapter 6: Tutorial 4 — Live Monitoring & Headless Multi-Core CLI (`soniclet`)
+## Chapter 6: Tutorial 4 — Live Monitoring & Headless Multi-Core CLI (`soniclet-cli`)
 
-- **Time-Expansion & Heterodyne Listening:** Adjust playback speed (`0.1x–10x`) for infrasonic baleen whales (`8x–10x`) or ultrasonic dolphins/bats (`0.1x–0.2x`), or toggle the **Heterodyne Mixer**—supported on both Desktop (`cpal`) and Browser (**Web Audio API**).
-- **Headless Multi-Core CLI (`soniclet`):** Run the exact same Rust engine on Linux servers and HPC clusters:
+- **Time-Expansion, Heterodyne Listening & Live Capture:** Adjust playback speed (`0.05x–20x`) for infrasonic baleen whales or ultrasonic dolphins/bats, toggle the **Heterodyne Mixer**, or open **Live Capture** to monitor a live scrolling spectrogram, record to WAV, save/discard, or click **Open Recording in Workspace** — supported on both Desktop (`cpal`) and Browser (**Web Audio API**).
+- **Headless Multi-Core CLI (`soniclet-cli`):** Run the exact same Rust engine on Linux servers, Windows terminals, and HPC clusters (separated from the `Soniclet` GUI binary to prevent case-insensitive filesystem collisions):
 
 ```bash
 # 1. Inspect any audio/LTSA/SUD/HRP file (magic-byte sniff, HARP/GUANO headers, health check)
-soniclet inspect recording.x.wav
+soniclet-cli inspect recording.x.wav
 
 # 2. Build multi-core BatchLTSA (.ltsa v4 Triton-compatible OR lossless .ltsa64)
-soniclet ltsa ./deployment_folder/ --output site_a.ltsa64 --tave 5.0 --nfft 1024 --tf hydrophone.tf
+soniclet-cli ltsa ./deployment_folder/ --output site_a.ltsa64 --tave 5.0 --nfft 1024 --tf hydrophone.tf
 
 # 3. Compute ISO 18405 broadband metrics, decidecade bands & ecoacoustic indices -> JSON/Excel/PDF
-soniclet metrics recording.wav --tf hydrophone.tf --medium water --json metrics.json --xlsx report.xlsx --pdf report.pdf
+soniclet-cli metrics recording.wav --tf hydrophone.tf --medium water --json metrics.json --xlsx report.xlsx --pdf report.pdf
 
 # 4. Run automated detectors (bled | click | ship | vad) -> SQLite, Raven TSV, Audacity, CSV, Excel, PDF
-soniclet detect recording.wav --mode bled --low-hz 70 --high-hz 300 --snr-db 6.0 \
+soniclet-cli detect recording.wav --mode bled --low-hz 70 --high-hz 300 --snr-db 6.0 \
   --raven detections_raven.txt --db project.sqlite --xlsx summary.xlsx --pdf summary.pdf
 
 # 5. Execute all 10/10 live metrology self-verification checks and emit a PDF 1.4 certificate
-soniclet verify --pdf cert.pdf --json cert.json --bib refs.bib
+soniclet-cli verify --pdf cert.pdf --json cert.json --bib refs.bib
 ```
 
 ---
 
 ## Chapter 7: Gold-Standard Proof Hub, Embedded Tutorial & Complete Bibliography
 
-1. Open **Proof & References** from the left rail and click **Run Live Self-Verification** to execute all **10/10** analytical DSP, calibration, zero-phase filter, TDOA/2D localization, ROCCA, Shrimp Veto, Sperm IPI, Wiener Denoise, and ONNX parity checks live on your hardware.
-2. Export a **1-Click Journal Reproducibility Pack (`.zip`)** containing session parameters, detection tables, PDF 1.4 Verification Certificate, and all **65** CrossRef-verified BibTeX entries (`docs/REFERENCES.bib`).
-3. Open **Tutorial** from the left rail for offline searchable documentation and 1-click access to `Tutorial.pdf`, `Verification_Dossier.pdf`, and `Engineering_Chronicle.pdf`.
+1. Open **Proof & References** from the left rail and click **Run Live 10-Check Self-Test** to execute all **10/10** analytical DSP, calibration, zero-phase filter, TDOA/2D localization, ROCCA, Shrimp Veto, Sperm IPI, Wiener Denoise, and ONNX parity checks live on your hardware.
+2. Export a **Verification Certificate (PDF / JSON)** or a **1-Click Journal Reproducibility Pack (`.zip`)** containing session parameters, detection tables, PDF 1.4 Verification Certificate, and all **69** CrossRef/DataCite-verified BibTeX entries (`docs/REFERENCES.bib`).
+3. Open **Tutorial** from the left rail for offline searchable 10-chapter documentation and native embedded PDF viewing + 1-click Open External / Download of `Tutorial.pdf`, `Verification_Dossier.pdf`, and `Engineering_Chronicle.pdf` in both standalone `Soniclet.exe` and WebAssembly.
 
 ![Figure 7.1 — Soniclet Proof & References Hub displaying live 10/10 self-verification residuals, cross-software scorecard, and 1-click PDF export](../assets/screenshots/gold_standard_hub.png)
 

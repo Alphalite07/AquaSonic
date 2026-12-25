@@ -52,7 +52,7 @@ def start_server():
     return httpd, port
 
 
-def capture_one(page, base_url: str, query: str, dest: Path, wait_sec: float = 3.5):
+def capture_one(page, base_url: str, query: str, dest: Path, wait_sec: float = 3.5, post_action=None):
     errors = []
     page.on("pageerror", lambda err: errors.append(f"PAGEERROR ({dest.name}): {err}"))
     page.on(
@@ -73,10 +73,47 @@ def capture_one(page, base_url: str, query: str, dest: Path, wait_sec: float = 3
     page.goto(url, wait_until="networkidle", timeout=30000)
     page.wait_for_selector("#root > *", state="attached", timeout=20000)
     time.sleep(wait_sec)
+    if post_action is not None:
+        post_action(page)
+        time.sleep(1.8)
     page.screenshot(path=str(dest))
     if errors:
         print(f"  [WARN] Errors on {dest.name}: {errors}")
     return errors
+
+
+def _run_flowchart(page):
+    btn = page.get_by_role("button", name="Run Pipeline")
+    if btn.count() > 0:
+        btn.first.click()
+        time.sleep(1.5)
+
+
+def _run_ai_pca_and_train(page):
+    # First run BLED detector on the loaded Workspace so real selections exist
+    det_sel = page.locator("select[aria-label='Select Detector']").first
+    if det_sel.count() > 0:
+        det_sel.select_option(value="bled")
+        time.sleep(0.3)
+    run_btn = page.get_by_role("button", name="Run Detector")
+    if run_btn.count() > 0:
+        run_btn.first.click()
+        time.sleep(2.0)
+    # Navigate to AI Studio via left activity rail
+    ai_nav = page.locator("button[title*='AI Studio']").first
+    if ai_nav.count() > 0:
+        ai_nav.click()
+        time.sleep(1.0)
+    # Run Compute PCA & Similarity on real selections
+    pca_btn = page.get_by_role("button", name="Compute PCA & Similarity")
+    if pca_btn.count() > 0 and pca_btn.first.is_enabled():
+        pca_btn.first.click()
+        time.sleep(2.2)
+
+
+def _open_shortcuts_modal(page):
+    page.keyboard.press("?")
+    time.sleep(0.6)
 
 
 def main():
@@ -108,22 +145,29 @@ def main():
             )
 
             shots = [
-                ("welcome_studio.png", "welcome=1&theme=obsidian", 2.5),
-                ("hero_studio_pro.png", "demo=2&view=workspace&submode=studio&autorun=1&theme=obsidian", 3.5),
-                ("triton_4panel.png", "demo=2&view=workspace&submode=triton&theme=ocean", 3.5),
-                ("surface_3d.png", "demo=2&view=workspace&submode=surface3d&theme=obsidian", 3.5),
-                ("flowchart_builder.png", "demo=1&view=flowchart&autorun=1&theme=obsidian", 3.5),
-                ("labelvis_click_qa.png", "demo=1&view=clickqa&autorun=1&theme=obsidian", 3.5),
-                ("pamguard_bearing_time.png", "demo=2&view=soundscape&autorun=1&theme=ocean", 3.5),
-                ("ai_studio.png", "demo=1&view=ai&autorun=1&theme=obsidian", 4.0),
-                ("gold_standard_hub.png", "demo=1&view=proof&hubtab=1&autorun=1&theme=obsidian", 3.5),
-                ("in_app_user_guide.png", "demo=1&view=tutorial&theme=obsidian", 3.0),
+                ("welcome_studio.png", "welcome=1&theme=obsidian", 2.5, None),
+                ("hero_studio_pro.png", "demo=2&view=workspace&submode=studio&autorun=1&theme=obsidian", 3.5, None),
+                ("triton_4panel.png", "demo=2&view=workspace&submode=triton&theme=ocean", 3.5, None),
+                ("surface_3d.png", "demo=2&view=workspace&submode=surface3d&theme=obsidian", 3.5, None),
+                ("flowchart_builder.png", "demo=1&view=flowchart&autorun=1&theme=obsidian", 3.0, _run_flowchart),
+                ("labelvis_click_qa.png", "demo=1&view=clickqa&autorun=1&theme=obsidian", 3.5, None),
+                ("soundscape_diel.png", "demo=2&view=soundscape&autorun=1&theme=ocean", 3.5, None),
+                ("ai_studio.png", "demo=3&view=workspace&submode=studio&theme=obsidian", 3.0, _run_ai_pca_and_train),
+                ("gold_standard_hub.png", "demo=1&view=proof&hubtab=1&autorun=1&theme=obsidian", 3.5, None),
+                ("in_app_user_guide.png", "demo=1&view=tutorial&theme=obsidian", 3.0, None),
+                ("daylight_and_shortcuts.png", "demo=1&view=workspace&submode=studio&autorun=1&theme=daylight", 3.2, _open_shortcuts_modal),
             ]
-            for fname, query, wait_s in shots:
+            for fname, query, wait_s, action in shots:
                 page = context.new_page()
-                errs = capture_one(page, base_url, query, OUT / fname, wait_sec=wait_s)
+                errs = capture_one(page, base_url, query, OUT / fname, wait_sec=wait_s, post_action=action)
                 all_errors.extend(errs)
                 page.close()
+
+            # Remove obsolete pamguard_bearing_time.png if present
+            stale = OUT / "pamguard_bearing_time.png"
+            if stale.exists():
+                stale.unlink()
+                print(f"[CLEAN] Removed obsolete {stale.name}")
 
             # Capture 4 themes for a crisp 2x2 studio theme showcase
             theme_imgs = []
@@ -161,7 +205,7 @@ def main():
         for e in all_errors:
             print(" ", e)
         raise SystemExit(1)
-    print("\n[PASS] All 11 high-DPI Soniclet screenshots captured with ZERO errors!")
+    print("\n[PASS] All 12 high-DPI Soniclet screenshots captured with ZERO errors!")
 
 
 if __name__ == "__main__":

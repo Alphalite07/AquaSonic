@@ -50,10 +50,15 @@
 | ![Triton 4-Panel](assets/screenshots/triton_4panel.png) | ![3D Surface Spectrogram](assets/screenshots/surface_3d.png) |
 | **React Flow Visual Model Flowchart DAG** | **Click & DetEdit QA (`MSN`/`MSP` + ICI + Sperm IPI)** |
 | ![Visual Model Flowchart](assets/screenshots/flowchart_builder.png) | ![Click & DetEdit QA](assets/screenshots/labelvis_click_qa.png) |
-| **Soundscape, 24h Diel Activity & Bearing-Time** | **AI Studio (ROCCA, ONNX, Agile MLP, 2D CNN & PCA)** |
-| ![Soundscape & Bearing-Time](assets/screenshots/pamguard_bearing_time.png) | ![AI Studio](assets/screenshots/ai_studio.png) |
+| **Soundscape, 24h Diel Activity & Reef Snap-Rate** | **AI Studio (ROCCA, ONNX, Agile MLP, 2D CNN & PCA)** |
+| ![Soundscape & Diel Ecology](assets/screenshots/soundscape_diel.png) | ![AI Studio](assets/screenshots/ai_studio.png) |
 | **Gold-Standard Proof Hub & Live Self-Test (10/10 PASS)** | **Embedded Searchable Tutorial & 1-Click PDFs** |
 | ![Gold-Standard Hub](assets/screenshots/gold_standard_hub.png) | ![In-App Tutorial](assets/screenshots/in_app_user_guide.png) |
+
+<p align="center">
+  <img src="assets/screenshots/daylight_and_shortcuts.png" width="90%" alt="Daylight Light Theme & 13 Keyboard Shortcuts Modal"/>
+  <br/><em><strong>Daylight Light Theme &amp; Keyboard Shortcuts Reference (<code>?</code>)</strong> — full high-contrast light mode, 13 focus-safe keyboard shortcuts, and <code>Ctrl+K</code> Command Palette.</em>
+</p>
 
 <p align="center">
   <img src="assets/screenshots/themes_and_multiwindow.png" width="90%" alt="4 Studio Themes Showcase"/>
@@ -66,9 +71,18 @@
 
 1. **Zero Silent Errors:** Built-in **Diagnostics Drawer**, byte-offset typed errors, **Audio File Health Inspector**, persistent crash logs (`soniclet_logs/crash-*.log`), and automatic **Lossy Calibration Integrity Warnings** for `.mp3`/`.ogg`/`.m4a`.
 2. **Universal Audio Ingestion (Any Format, Any Filename):** Magic-byte container sniffing across `WAV`, `RF64` (>4 GB), `.x.wav`, `.x.flac`, **SoundTrap `.sud`**, **Scripps HARP `.hrp`**, `FLAC`, `MP3`, `OGG`, `M4A/AAC`, `AIFF`, `.ltsa`, `.ltsa64`, and `.tf` calibration files.
-3. **Regional Marine Bioacoustics Ready:** Built-in **Arabian Sea & Indian Ocean** species presets (*Sousa plumbea*, *Tursiops aduncus*, *Neophocaena phocaenoides*, Arabian Sea Humpback, Sri Lankan Blue Whale), **ROCCA** 50-feature Random Forest whistle classification, **Snapping-Shrimp Impulse Veto**, **Sperm Whale Cepstral IPI**, **Fish Chorus**, **Multi-Pair 2D TDOA Localization & Beamforming**, **Spectral Gating / Wiener Denoise**, and **Morlet Wavelet / Cepstrogram** views.
-4. **Pro Studio Ergonomics:** WebGL2 `R32F` 120 FPS spectrograms, **`Ctrl+K` Command Palette**, instant **`A/B` Filter/Denoise Bypass**, **Harmonic Cursor (`1x–5x`)**, **24h Diel Activity**, **4 Studio Themes**, user-configurable RAM caching (`512 MB → 32 GB`), and native multi-monitor pop-outs on Desktop.
-5. **1-Click Journal Reproducibility Pack (`.zip`) & Live 10-Check Self-Verification:** Click **Run Live Self-Verification** inside **Proof & References** (Desktop or Browser!) or run `soniclet verify --pdf cert.pdf --json cert.json --bib refs.bib` to verify 10/10 physics, calibration, ROCCA, Shrimp Veto, Sperm IPI, 2D TDOA, and ONNX checks live on your machine.
+3. **Regional Marine Bioacoustics & 5 Snapping-Shrimp Cavitation Physics Upgrades:** Built-in **Arabian Sea & Indian Ocean** species presets (*Sousa plumbea*, *Tursiops aduncus*, *Neophocaena phocaenoides*, Arabian Sea Humpback, Sri Lankan Blue Whale), **ROCCA** 50-feature Random Forest whistle classification, **2–200 kHz Snapping-Shrimp Cavitation Veto** (Au & Banks 1998 LF-anchor + precursor-doublet blanking), **2–20 kHz Excess Kurtosis (κ)** (Versluis et al. 2000), **Unbiased Median-Welch PSD (+1.5917 dB** exact Rayleigh/χ²₂ median-bias correction), **Dual-Mode Reef Snap-Rate & Diel Ecology** (Everest et al. 1948; Lillis et al. 2017) + Coastal Reef Health Advisor, **Sperm Whale Cepstral IPI**, **Fish Chorus**, **Multi-Pair 2D TDOA Localization & Beamforming**, **Spectral Gating / Wiener Denoise**, and **Morlet Wavelet / Cepstrogram** views. Verified on anonymized 96 kHz SoundTrap coastal reef deployments (opening 345 MB files in `< 200 ms` and removing `2.29–9.89 dB` of impulsive snapping-shrimp PSD bias).
+4. **Pro Studio Ergonomics & 76-Defect Zero-Mock Completeness:** **11 Workspace view modes**, **19 detectors**, **23 React Flow Flowchart node kinds** with full symmetric CRUD (Add/Edit/Delete Node & Edge, Duplicate, Bypass, Auto-Layout, Fit View, Undo/Redo, `.sletflow.json`), **13 focus-safe keyboard shortcuts (`?` modal + `Ctrl+K` Command Palette)**, instant **`A/B` Filter/Denoise/Shrimp-Veto Bypass**, **Harmonic Cursor (`1x–5x`)**, **Selection Table inline CRUD + 7 exports + Undo/Redo**, **4 Studio Themes** (including contrast-audited `Daylight` Light Mode), Saved Workspaces (`.soniclet.json`), user-configurable RAM caching (`512 MB → 32 GB`), and native multi-monitor pop-outs on Desktop — with **zero mocked curves or silent catches** across 1-to-1 synchronized Desktop & WASM engines.
+5. **1-Click Journal Reproducibility Pack (`.zip`) & Live 10-Check Self-Verification:** Click **Run Live Self-Verification** inside **Proof & References** (Desktop or Browser!) or run `soniclet-cli verify --pdf cert.pdf --json cert.json --bib refs.bib` to verify 10/10 physics, calibration, ROCCA, Shrimp Veto, Sperm IPI, 2D TDOA, and ONNX checks live on your machine.
+
+### Headless Multi-Core CLI (`soniclet-cli`)
+```bash
+soniclet-cli inspect recording.x.wav
+soniclet-cli verify --pdf cert.pdf --json cert.json --bib refs.bib
+soniclet-cli ltsa ./deployment_folder/ --output site_a.ltsa64 --tave 5.0 --nfft 1024 --tf hydrophone.tf
+soniclet-cli metrics recording.wav --tf hydrophone.tf --medium water --json metrics.json --xlsx report.xlsx --pdf report.pdf
+soniclet-cli detect recording.wav --mode bled --low-hz 70 --high-hz 300 --snr-db 6.0 --raven detections.txt --db project.sqlite
+```
 
 ---
 
@@ -124,7 +138,7 @@ flowchart LR
 - `soniclet-store` — Bundled SQLite WAL, Raven TSV, Tethys XML (ITIS), ImageSet PNG, Audacity, CSV, JSON, Excel `.xlsx`, Zero-Font PDF 1.4, Reproducibility Pack `.zip`
 - `soniclet-audio` — Cross-platform `cpal` (Desktop) & Web Audio API (`wasm32`) playback with Speed Scaling, Heterodyne, `A/B` Bypass & live capture
 - `soniclet-ai` — Pure-Rust `tract-onnx`, BirdNET Geo-Filter, Agile MLP & 2D CNN trainers, ONNX writer, PAMGuard DL & Visual Flowchart DAG
-- `soniclet-cli` — Multi-core headless CLI (`soniclet`) + 10-check `soniclet verify` self-test
+- `soniclet-cli` — Multi-core headless CLI (`soniclet-cli`) + 10-check `soniclet-cli verify` self-test
 - `soniclet-desktop` — Tauri v2 native desktop shell (`Soniclet`) with binary WebGL2 tile IPC & multi-monitor pop-outs
 - `soniclet-wasm` — `wasm-pack` WebAssembly engine powering the live GitHub Pages app
 
@@ -134,7 +148,7 @@ flowchart LR
 - **[Complete Tutorial (PDF)](docs/Tutorial.pdf)** • **[Editable Word (.docx)](docs/Tutorial.docx)** • **[Markdown Source](docs/Tutorial.md)**
 - **[Verification Dossier (PDF)](docs/Verification_Dossier.pdf)** • **[Markdown Dossier](docs/Verification_Dossier.md)** • **[Real-Data Validation Report](docs/Validation_and_References.md)**
 - **[Engineering Chronicle & Viva Defense (PDF)](docs/Engineering_Chronicle.pdf)** • **[Markdown Chronicle](docs/Engineering_Chronicle.md)**
-- **[Complete Bibliography (`REFERENCES.bib` — 65 Entries)](docs/REFERENCES.bib)**
+- **[Complete Bibliography (`REFERENCES.bib` — 69 Entries)](docs/REFERENCES.bib)**
 - **[Architecture & Design Decisions](docs/Architecture_and_Decisions.md)**
 - **[1-Page Quick Start](docs/Quick_Start.md)**
 
